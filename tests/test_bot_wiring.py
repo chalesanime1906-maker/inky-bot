@@ -174,3 +174,46 @@ def test_noitu_reaction_custom_tick_cross_retry_no_unicode():
     _a.run(neko._react_mark(Msg(), ok=False))
     assert seen == ["<a:yan6_tick:111>", "<a:yan6_tick:111>",
                     "<a:yan6_cross:222>"]
+
+
+def test_noitu_each_correct_move_rewards_gold_no_self_farm():
+    """VN/EN: từ đúng +10 vào store; tự nối/lặp/sai không cộng."""
+    from inky.store import MemoryStore
+    bot = _ready_bot(); neko = bot.get_cog("Neko")
+    bot.store = neko.store = MemoryStore()  # cách ly dữ liệu local/Pika
+    marks = []
+
+    async def fake_mark(message, ok):
+        marks.append(ok)
+    neko._react_mark = fake_mark
+
+    def msg(channel_id, author_id, content):
+        return SimpleNamespace(
+            author=SimpleNamespace(id=author_id, bot=False,
+                                   mention=f"<@{author_id}>"),
+            guild=SimpleNamespace(emojis=[]),
+            channel=SimpleNamespace(id=channel_id,
+                                    send=lambda *a, **k: asyncio.sleep(0)),
+            content=content)
+
+    bot.store.put("games", "910101", {
+        "mode": "vn", "waiting": "loài", "used": ["chủng loài"],
+        "last": None, "chain": 0})
+    asyncio.run(neko.on_message(msg(910101, 910001, "loài người")))   # đúng +10
+    asyncio.run(neko.on_message(msg(910101, 910001, "người nhà")))   # tự nối, 0
+    asyncio.run(neko.on_message(msg(910101, 910002, "người nhà")))   # đúng +10
+    asyncio.run(neko.on_message(msg(910101, 910001, "nhà zzz")))      # từ lạ, 0
+    assert bot.store.user(910001)["gold"] == 10
+    assert bot.store.user(910002)["gold"] == 10
+    assert bot.store.user(910001)["noitu_moves"] == 1
+    assert bot.store.user(910001)["noitu_gold_earned"] == 10
+
+    bot.store.put("games", "910102", {
+        "mode": "en", "waiting": "e", "used": ["apple"],
+        "last": None, "chain": 0})
+    asyncio.run(neko.on_message(msg(910102, 910003, "egg")))         # đúng +10
+    asyncio.run(neko.on_message(msg(910102, 910003, "grape")))       # tự nối, 0
+    asyncio.run(neko.on_message(msg(910102, 910004, "grape")))       # đúng +10
+    assert bot.store.user(910003)["gold"] == 10
+    assert bot.store.user(910004)["gold"] == 10
+    assert marks == [True, False, True, False, True, False, True]

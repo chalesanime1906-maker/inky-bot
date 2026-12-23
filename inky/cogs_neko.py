@@ -205,9 +205,12 @@ class Neko(commands.Cog):
     async def bal(self, ctx, member: discord.Member = None):
         member = member or ctx.author
         user = self._user(member.id)
+        earned = int(user.get("noitu_gold_earned", 0))
+        suffix = (f" • nối từ đã kiếm **{earned:,}** "
+                  f"{self._gold(ctx.guild)}") if earned else ""
         await ctx.send(f"{self.emoji.get('yan5_bag', ctx.guild)} "
                        f"{member.mention} có **{nk.gold_of(user):,}** "
-                       f"{self._gold(ctx.guild)}.")
+                       f"{self._gold(ctx.guild)}{suffix}.")
 
     @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
     async def goldtop(self, ctx):
@@ -238,7 +241,9 @@ class Neko(commands.Cog):
         e.set_thumbnail(url=member.display_avatar.url)
         e.add_field(name="Nối từ",
                     value=f"Thắng: **{int(user.get('noitu_wins', 0))}** ván\n"
-                          f"Đã nối: **{int(user.get('noitu_moves', 0))}** từ",
+                          f"Đã nối: **{int(user.get('noitu_moves', 0))}** từ\n"
+                          f"Xu nối từ: **{int(user.get('noitu_gold_earned', 0)):,}** "
+                          f"{self._gold(ctx.guild)}",
                     inline=True)
         e.add_field(name="Vua Tiếng Việt",
                     value=f"Đúng: **{int(user.get('vua_round_wins', 0))}** hiệp\n"
@@ -546,12 +551,11 @@ class Neko(commands.Cog):
 
     async def _win(self, message, word, mode):
         user = self._user(message.author.id)
-        nk.add_gold(user, nk.WIN_GOLD)
-        user["noitu_wins"] = int(user.get("noitu_wins", 0)) + 1
-        user["noitu_moves"] = int(user.get("noitu_moves", 0)) + 1
+        total = nk.reward_noitu_move(user, won=True)
         self._save(user)
         trophy = self.emoji.get("yan5_trophy", message.guild)
-        reward = (f"+{nk.WIN_GOLD:,} {self._gold(message.guild)} "
+        reward = (f"+{nk.WIN_GOLD:,} thắng ván +{nk.MOVE_GOLD:,} từ đúng "
+                  f"= +{total:,} {self._gold(message.guild)} "
                   f"(số dư {nk.gold_of(user):,})")
         if mode == "en":
             opening = nk.en_opening()
@@ -704,6 +708,6 @@ class Neko(commands.Cog):
                 "used": sorted(game["used"]), "last": game["last"],
                 "chain": game["chain"]})
             user = self._user(message.author.id)
-            user["noitu_moves"] = int(user.get("noitu_moves", 0)) + 1
+            nk.reward_noitu_move(user)
             self._save(user)
             await self._react_mark(message, ok=True)

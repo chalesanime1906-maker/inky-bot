@@ -261,7 +261,7 @@ def test_masoi_spyfall_mine():
     assert gl.mine_multiplier(3, 5) > gl.mine_multiplier(3, 1) > 0
 
 
-def test_noitu_win_gold_850_persists(tmp_path):
+def test_noitu_move_and_win_gold_persists(tmp_path):
     from inky import neko_logic as nk
     path = tmp_path / "inky_store.json"
     store = JsonFileStore(path)
@@ -269,14 +269,20 @@ def test_noitu_win_gold_850_persists(tmp_path):
     nk.claim_daily(user, date(2026, 12, 23))
     store.save_user(user)
     assert nk.gold_of(store.user(42)) == 1000
-    # Thắng nối từ VN + EN: mỗi ván +850, ghi bền qua restart.
-    for _ in range(2):
-        user = store.user(42)
-        nk.add_gold(user, nk.WIN_GOLD)
-        store.save_user(user)
-    reopened = JsonFileStore(path)
-    assert nk.WIN_GOLD == 850
-    assert nk.gold_of(reopened.user(42)) == 1000 + 2 * 850
+    # Chơi bình thường: mỗi từ đúng +10. Từ thắng +10 của nước đúng
+    # cộng +850 thắng ván, tất cả ghi bền qua restart.
+    user = store.user(42)
+    assert nk.reward_noitu_move(user) == 10
+    store.save_user(user)
+    user = store.user(42)
+    assert nk.reward_noitu_move(user, won=True) == 860
+    store.save_user(user)
+    reopened = JsonFileStore(path).user(42)
+    assert nk.MOVE_GOLD == 10 and nk.WIN_GOLD == 850
+    assert nk.gold_of(reopened) == 1000 + 10 + 860
+    assert reopened["noitu_moves"] == 2
+    assert reopened["noitu_wins"] == 1
+    assert reopened["noitu_gold_earned"] == 870
 
 
 def test_yan5_emoji_files():

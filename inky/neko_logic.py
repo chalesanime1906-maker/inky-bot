@@ -11,7 +11,8 @@ from pathlib import Path
 
 from . import noi_tu
 
-WIN_GOLD = 850            # thưởng thắng ván nối từ (VN + EN)
+MOVE_GOLD = 10            # mỗi từ nối đúng VN/EN
+WIN_GOLD = 850            # thưởng thắng ván nối từ (VN + EN), cộng thêm MOVE_GOLD
 DAILY_BASE = 1000         # điểm danh /daily
 DAILY_STREAK_BONUS = 100  # cộng thêm mỗi ngày chuỗi, tối đa +1000
 VUA_ROUNDS = 5
@@ -34,6 +35,23 @@ def gold_of(user: dict) -> int:
 def add_gold(user: dict, amount: int) -> int:
     user["gold"] = max(0, gold_of(user) + int(amount))
     return user["gold"]
+
+
+def reward_noitu_move(user: dict, won: bool = False) -> int:
+    """Cộng xu cho một nước nối đã được chấm đúng; trả tổng xu nhận.
+
+    Chỉ gọi sau khi vn_move/en_move trả ok/win: nước sai, lặp từ và tự nối
+    liên tiếp đều wrong nên không farm được. Từ thắng nhận MOVE_GOLD của
+    nước đúng cộng WIN_GOLD thắng ván.
+    """
+    reward = MOVE_GOLD + (WIN_GOLD if won else 0)
+    add_gold(user, reward)
+    user["noitu_moves"] = int(user.get("noitu_moves", 0)) + 1
+    user["noitu_gold_earned"] = \
+        int(user.get("noitu_gold_earned", 0)) + reward
+    if won:
+        user["noitu_wins"] = int(user.get("noitu_wins", 0)) + 1
+    return reward
 
 
 def claim_daily(user: dict, today: date) -> tuple[int, int] | None:
