@@ -9,6 +9,13 @@
   nội dung Wiktionary thuộc về các cộng tác viên Wiktionary, giấy phép
   CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
 
+- Cụm 2 âm tiết lọc từ `Viet74K.txt` của dự án VNTK
+  (https://github.com/vntk/dictionary), giấy phép MIT.
+- Headword 2 âm tiết lọc từ Wiktionary tiếng Việt qua Kaikki.org
+  (https://kaikki.org/dictionary/Vietnamese/), nội dung Wiktionary thuộc
+  về các cộng tác viên Wiktionary, giấy phép CC BY-SA 4.0.
+
 Chỉ giữ cụm đúng 2 âm tiết tiếng Việt viết thường, bỏ tên riêng, từ chứa
-ký tự lạ/nước ngoài và mục hỏng. Từ trong wordlist chưa chắc được bot
-Neko trong game chấp nhận hết.
+ký tự lạ/nước ngoài và mục hỏng; âm tiết được đối chiếu với danh sách âm
+tiết tiếng Việt của Hunspell vi_VN. Từ đã kiểm chứng trong game giữ ở đầu
+mỗi nhóm. Từ trong wordlist chưa chắc được bot Neko trong game chấp nhận hết.
