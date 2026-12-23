@@ -1,10 +1,10 @@
 """Game của Inky: nối từ VN/EN, Vua Tiếng Việt, Gold, tài xỉu.
 
 Slash `/` + prefix `iy` dự phòng (iy daily, iy bal, iy gold, iy taixiu…).
-Emoji GoldCoinomy/tuivang/check_nk/no_nk/loadingbc: ưu tiên application
-emoji của bot / emoji cùng tên trong server / ID trong env, không có thì
-unicode. Thả file PNG vào assets/emoji/<tên>.png là bot tự gắn làm
-application emoji khi khởi động.
+Emoji đẹp tải từ emoji.gg trong assets/emoji/ (inky_gold, inky_bag,
+inky_check, inky_no, inky_loading, inky_dice, inky_trophy,
+inky_calendar, inky_heart): bot tự gắn làm application emoji khi khởi
+động và in đúng cú pháp <:tên:id> / <a:tên:id>, không hiện tên chữ.
 """
 import asyncio
 import io
@@ -20,8 +20,10 @@ from discord.ext import commands
 from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel
 
-EMOJI_FALLBACK = {"GoldCoinomy": "🪙", "tuivang": "👛", "check_nk": "✅",
-                  "no_nk": "❌", "loadingbc": "⏳"}
+EMOJI_FALLBACK = {"inky_gold": "🪙", "inky_bag": "💰", "inky_check": "✅",
+                  "inky_no": "❌", "inky_loading": "⏳", "inky_dice": "🎲",
+                  "inky_trophy": "🏆", "inky_calendar": "📅",
+                  "inky_heart": "🩷"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 
 
@@ -40,7 +42,9 @@ class Emoji:
             print(f"[inky] Không đọc được application emoji: {exc}")
         # Gắn file PNG có sẵn trong assets/emoji/ thành application emoji.
         if _EMOJI_DIR.is_dir():
-            for path in _EMOJI_DIR.glob("*.png"):
+            for path in sorted(_EMOJI_DIR.glob("inky_*.*")):
+                if path.suffix not in (".png", ".gif"):
+                    continue
                 if path.stem in EMOJI_FALLBACK and path.stem not in self.app:
                     try:
                         e = await self.bot.create_application_emoji(
@@ -53,7 +57,8 @@ class Emoji:
     def get(self, name: str, guild=None) -> str:
         env_id = os.environ.get(f"EMOJI_{name.upper()}_ID", "").strip()
         if env_id.isdigit():
-            return f"<:{name}:{env_id}>"
+            prefix = "a" if name == "inky_loading" else ""
+            return f"<{prefix}:{name}:{env_id}>"
         if name in self.app:
             return self.app[name]
         if guild:
@@ -103,7 +108,7 @@ class Neko(commands.Cog):
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
-        return self.emoji.get("GoldCoinomy", guild)
+        return self.emoji.get("inky_gold", guild)
 
     def _user(self, user_id: int) -> dict:
         return self.store.user(user_id)
@@ -131,10 +136,12 @@ class Neko(commands.Cog):
         reward, streak = result
         self._save(user)
         await ctx.send(embed=embed(
-            "📅 Điểm danh", f"{ctx.author.mention} nhận "
-            f"**{reward:,}** {self._gold(ctx.guild)} GoldCoinomy\n"
+            f"{self.emoji.get('inky_calendar', ctx.guild)} Điểm danh",
+            f"{ctx.author.mention} nhận "
+            f"**{reward:,}** {self._gold(ctx.guild)}\n"
             f"Chuỗi điểm danh: **{streak} ngày** • Số dư: "
-            f"**{nk.gold_of(user):,}** {self._gold(ctx.guild)}"))
+            f"**{nk.gold_of(user):,}** {self._gold(ctx.guild)} "
+            f"{self.emoji.get('inky_heart', ctx.guild)}"))
 
     @commands.hybrid_command(name="bal", description="Xem số dư Gold",
                              aliases=["gold", "balance", "sodu"])
@@ -143,7 +150,7 @@ class Neko(commands.Cog):
         user = self._user(member.id)
         await ctx.send(f"{self.emoji.get('tuivang', ctx.guild)} "
                        f"{member.mention} có **{nk.gold_of(user):,}** "
-                       f"{self._gold(ctx.guild)} GoldCoinomy.")
+                       f"{self._gold(ctx.guild)}.")
 
     @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
     async def goldtop(self, ctx):
@@ -156,7 +163,7 @@ class Neko(commands.Cog):
             name = member.display_name if member else u["_id"]
             lines.append(f"**{i}.** {name} — {nk.gold_of(u):,} "
                          f"{self._gold(ctx.guild)}")
-        await ctx.send(embed=embed("🏆 Đại gia GoldCoinomy",
+        await ctx.send(embed=embed(f"{self.emoji.get('inky_trophy', ctx.guild)} Đại gia Gold",
                                    "\n".join(lines) or "Chưa ai có Gold."))
 
     # -- Tài xỉu ------------------------------------------------------------
@@ -174,11 +181,11 @@ class Neko(commands.Cog):
             "user_id": ctx.author.id, "amount": amount,
             "channel_id": ctx.channel.id, "done": False})
         msg = await ctx.send(embed=embed(
-            "🎲 Tài xỉu", f"{ctx.author.mention} cược **{amount:,}** "
-            f"{self._gold(ctx.guild)} GoldCoinomy\n"
+            f"{self.emoji.get('inky_dice', ctx.guild)} Tài xỉu", f"{ctx.author.mention} cược **{amount:,}** "
+            f"{self._gold(ctx.guild)}\n"
             "Chọn **Tài** (11–17) hay **Xỉu** (4–10). Bộ ba là bão, nhà ăn cả hai.",
-            fields=[("💰 Số dư", f"{nk.gold_of(user):,} Gold", True),
-                    ("🏆 Thắng", f"nhận {amount * 2:,} Gold", True)]),
+            fields=[(f"{self.emoji.get('inky_bag', ctx.guild)} Số dư", f"{nk.gold_of(user):,} Gold", True),
+                    (f"{self.emoji.get('inky_trophy', ctx.guild)} Thắng", f"nhận {amount * 2:,} Gold", True)]),
             view=TaiXiuView(self))
         doc = self.store.get("taixiu_bets", bet_id)
         doc["message_id"] = msg.id
@@ -190,14 +197,14 @@ class Neko(commands.Cog):
         lines = []
         for h in stats.get("history", []):
             dice = " ".join(str(d) for d in h["dice"])
-            lines.append(f"{'✅' if h['won'] else '❌'} {dice} = {h['side']} • "
+            lines.append(f"{self.emoji.get('inky_check' if h['won'] else 'inky_no')} {dice} = {h['side']} • "
                          f"cược {h['bet']:,} • chọn {h['choice']}")
         return embed("📜 Lịch sử tài xỉu",
                      "\n".join(lines) or "Chưa chơi ván nào.",
-                     fields=[("🎲 Đã chơi", str(stats.get("plays", 0)), True),
-                             ("🏆 Thắng", str(stats.get("wins", 0)), True),
-                             ("💰 Lãi/lỗ", f"{stats.get('net', 0):,} Gold", True),
-                             ("👛 Số dư", f"{nk.gold_of(user):,} Gold", True)])
+                     fields=[(f"{self.emoji.get('inky_dice')} Đã chơi", str(stats.get("plays", 0)), True),
+                             (f"{self.emoji.get('inky_trophy')} Thắng", str(stats.get("wins", 0)), True),
+                             (f"{self.emoji.get('inky_gold')} Lãi/lỗ", f"{stats.get('net', 0):,} Gold", True),
+                             (f"{self.emoji.get('inky_bag')} Số dư", f"{nk.gold_of(user):,} Gold", True)])
 
     @commands.hybrid_command(name="taixiustats",
                              description="Lịch sử + thống kê tài xỉu")
@@ -241,7 +248,7 @@ class Neko(commands.Cog):
                    f"{self._gold(interaction.guild)}."))
         text += f"\nSố dư: **{nk.gold_of(user):,}** {self._gold(interaction.guild)}"
         await interaction.edit_original_response(
-            embed=embed("🎲 Tài xỉu — kết quả", text), view=TaiXiuView(self))
+            embed=embed(f"{self.emoji.get('inky_dice', interaction.guild)} Tài xỉu — kết quả", text), view=TaiXiuView(self))
 
     # -- Nối từ VN / EN ------------------------------------------------------
     @commands.hybrid_group(name="noitu", description="Chơi nối từ",
@@ -286,7 +293,7 @@ class Neko(commands.Cog):
         user["noitu_wins"] = int(user.get("noitu_wins", 0)) + 1
         self._save(user)
         await message.channel.send(
-            f"🏆 {message.author.mention} +{nk.WIN_GOLD:,} "
+            f"{self.emoji.get('inky_trophy', message.guild)} {message.author.mention} +{nk.WIN_GOLD:,} "
             f"{self._gold(message.guild)}")
         # Tự mở ván mới ngay như Neko.
         if mode == "en":
@@ -360,7 +367,7 @@ class Neko(commands.Cog):
             nk.add_gold(user, nk.VUA_WIN_GOLD)
             user["vua_wins"] = int(user.get("vua_wins", 0)) + 1
             self._save(user)
-            lines.append(f"\n🏆 <@{winner}> là Vua Tiếng Việt, nhận "
+            lines.append(f"\n{self.emoji.get('inky_trophy', channel.guild)} <@{winner}> là Vua Tiếng Việt, nhận "
                          f"**{nk.VUA_WIN_GOLD:,}** {self._gold(channel.guild)}!")
         await channel.send(embed=embed("👑 Vua Tiếng Việt — kết quả",
                                        "\n".join(lines) or "Không ai ghi điểm."))
@@ -382,7 +389,7 @@ class Neko(commands.Cog):
             nk.add_gold(user, nk.VUA_ROUND_GOLD)
             self._save(user)
             await message.add_reaction(
-                self.emoji.get("check_nk", message.guild))
+                self.emoji.get("inky_check", message.guild))
             await message.channel.send(
                 f"🎉 {message.author.mention} đúng rồi! "
                 f"+{nk.VUA_ROUND_GOLD:,} {self._gold(message.guild)} "
@@ -403,9 +410,9 @@ class Neko(commands.Cog):
         if result == "ignore":
             return
         if result == "wrong":
-            await message.add_reaction(self.emoji.get("no_nk", message.guild))
+            await message.add_reaction(self.emoji.get("inky_no", message.guild))
             return
-        await message.add_reaction(self.emoji.get("check_nk", message.guild))
+        await message.add_reaction(self.emoji.get("inky_check", message.guild))
         if result == "win":
             return await self._win(message, word, doc["mode"])
         self.store.put("games", str(message.channel.id), {

@@ -81,9 +81,10 @@ python -m pytest tests/ -q   # test logic + wiring, không cần token
 
 Vào server gõ `/help`, `/stats`, `/noitu start` để kiểm tra.
 
-Emoji kiểu Neko (`GoldCoinomy`, `tuivang`, `check_nk`, `no_nk`, `loadingbc`):
-bot ưu tiên ID trong env `EMOJI_<TÊN>_ID`, rồi application emoji, rồi emoji
-cùng tên trong server, cuối cùng unicode 🪙👛✅❌⏳. Muốn gắn cố định vào
-bot: thả PNG vào `inky/assets/emoji/<tên>.png`, bot tự tạo application
-emoji khi khởi động. Dữ liệu Gold/game lưu cùng store bền trên đĩa host
+Emoji đẹp tải từ emoji.gg trong `inky/assets/emoji/` (`inky_gold`,
+`inky_bag`, `inky_check`, `inky_no`, `inky_loading`, `inky_dice`,
+`inky_trophy`, `inky_calendar`, `inky_heart`): bot tự tạo application
+emoji khi khởi động và in đúng cú pháp `<:tên:id>` / `<a:tên:id>`, không
+hiện tên chữ. Ưu tiên ID trong env `EMOJI_<TÊN>_ID`, rồi application
+emoji, rồi emoji cùng tên trong server, cuối cùng unicode. Dữ liệu Gold/game lưu cùng store bền trên đĩa host
 (Pika `dong-yan/data/inky_store.json`) hoặc Mongo như phần quản lý.
