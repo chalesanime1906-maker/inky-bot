@@ -1,12 +1,8 @@
-# Emoji
+# Emoji bot Inky
 
-Bộ emoji `yan_*` tải từ emoji.gg (Basic License: dùng trên Discord/Slack
-khi không thu phí truy cập emoji), resize 128x128, động + tĩnh:
-gold, bag, check (động), no, spin/roll/shake (động), dice, trophy,
-calendar, heart (động), bầu cua nai/bau/ga/ca/cua/tom, slot
-cherry/lemon/bell/star/gem, farm seedling/wheat/carrot/corn, rod/fish/
-shark, wolf, spy, bomb, coin, sword, shield, moon, sun.
-Tên mới `yan_*` thay bộ `inky_*` cũ để tránh cache application emoji.
+Bộ `yan2_*` đã kiểm tra ảnh từng file: gà là gà, gold là đồng vàng,
+bag là túi tiền, nai/bầu/cá/cua/tôm đúng con.
 
-Bot tự gắn làm application emoji khi khởi động, in cú pháp
-<:tên:id> (emoji động: <a:tên:id>).
+- Emoji tĩnh: Twemoji 14.0.2, CC BY 4.0.
+- Emoji động check/coin/roll/shake/spin: emoji.gg, Basic License.
+- Tên `yan2_*` thay bộ `yan_*` cũ bị lệch nội dung để tránh cache.

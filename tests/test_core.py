@@ -279,10 +279,10 @@ def test_noitu_win_gold_850_persists(tmp_path):
     assert nk.gold_of(reopened.user(42)) == 1000 + 2 * 850
 
 
-def test_yan_emoji_files():
+def test_yan2_emoji_files():
     from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
     emoji_dir = Path(__file__).parent.parent / "inky" / "assets" / "emoji"
-    files = {p.stem: p for p in emoji_dir.glob("yan_*.*")}
+    files = {p.stem: p for p in emoji_dir.glob("yan2_*.*")}
     assert set(files) == set(EMOJI_FALLBACK), set(EMOJI_FALLBACK) ^ set(files)
     for name, path in files.items():
         assert path.stat().st_size < 256 * 1024, name
