@@ -21,8 +21,8 @@ from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel
 
 EMOJI_FALLBACK = {"inky_gold": "🪙", "inky_bag": "💰", "inky_check": "✅",
-                  "inky_no": "❌", "inky_loading": "⏳", "inky_dice": "🎲",
-                  "inky_dice_roll": "🎲", "inky_trophy": "🏆",
+                  "inky_no": "❌", "inky_spin": "🎲", "inky_dice": "🎲",
+                  "inky_roll": "🎲", "inky_shake": "🦀", "inky_trophy": "🏆",
                   "inky_calendar": "📅", "inky_heart": "🩷",
                   "inky_nai": "🦌", "inky_bau": "🎃", "inky_ga": "🐔",
                   "inky_ca": "🐟", "inky_cua": "🦀", "inky_tom": "🦐",
@@ -33,7 +33,7 @@ EMOJI_FALLBACK = {"inky_gold": "🪙", "inky_bag": "💰", "inky_check": "✅",
                   "inky_wolf": "🐺", "inky_spy": "🕵️", "inky_bomb": "💣",
                   "inky_coin": "🪙", "inky_sword": "⚔️", "inky_shield": "🛡️",
                   "inky_moon": "🌙", "inky_sun": "☀️"}
-ANIMATED_EMOJI = {"inky_loading", "inky_dice_roll"}
+ANIMATED_EMOJI = {"inky_spin", "inky_roll", "inky_shake"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(52, 152, 219)    # embed tài xỉu/profile
 PINK = discord.Color.from_rgb(255, 105, 180)   # embed Vua Tiếng Việt
@@ -102,6 +102,7 @@ class TaiXiuView(discord.ui.View):
 
     def __init__(self, cog, disabled: bool = False):
         super().__init__(timeout=None)
+        self.cog = cog
         styles = {"xiu": discord.ButtonStyle.primary,
                   "tai": discord.ButtonStyle.danger,
                   "chan": discord.ButtonStyle.success,
@@ -166,7 +167,7 @@ class Neko(commands.Cog):
         result = nk.claim_daily(user, now.date())
         bag = self.emoji.get("inky_bag", ctx.guild)
         cal = self.emoji.get("inky_calendar", ctx.guild)
-        load = self.emoji.get("inky_loading", ctx.guild)
+        load = self.emoji.get("inky_spin", ctx.guild)
         if result is None:
             tomorrow = (now + timedelta(days=1)).replace(
                 hour=0, minute=0, second=0, microsecond=0)
@@ -273,7 +274,7 @@ class Neko(commands.Cog):
             bet_text = "Chưa ai cược."
         status = (f"{self.emoji.get('inky_no', guild)} **Đã khóa cược!**"
                   if locked else
-                  f"{self.emoji.get('inky_loading', guild)} "
+                  f"{self.emoji.get('inky_spin', guild)} "
                   f"Còn **{left} giây** để cược.")
         e = discord.Embed(
             title=f"{self.emoji.get('inky_dice', guild)} Tài Xỉu Inky",
@@ -376,12 +377,22 @@ class Neko(commands.Cog):
         if channel is None:
             return
         await self._edit_room(room, locked=True)
-        # 3 emoji xúc xắc động, gửi riêng cho jumbo.
-        roll = self.emoji.get("inky_dice_roll", channel.guild)
-        await channel.send(f"{roll} {roll} {roll}")
+        # 3 xúc xắc quay động jumbo, rồi edit chính tin đó thành kết quả.
+        roll = self.emoji.get("inky_roll", channel.guild)
+        loading = await channel.send(f"{roll} {roll} {roll}")
         await asyncio.sleep(2.5)
         dice = [random.randint(1, 6) for _ in range(3)]
-        await channel.send(self.taixiu_result_text(room, dice, channel.guild))
+        faces = " ".join(DICE_FACES[d - 1] for d in dice)
+        result = self.taixiu_result_text(room, dice, channel.guild)
+        try:
+            await loading.edit(content=f"{faces} = **{sum(dice)}**")
+            await channel.send("\n".join(result.split("\n")[1:]))
+        except discord.HTTPException:
+            try:
+                await loading.delete()
+            except discord.HTTPException:
+                pass
+            await channel.send(result)
         self.store.delete("taixiu_rooms", room_id)
         self._rooms.pop(room_id, None)
 

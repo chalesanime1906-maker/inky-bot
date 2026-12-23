@@ -90,7 +90,7 @@ class Games(commands.Cog):
                  f"{self.em('inky_' + b['choice'], guild)} "
                  f"**{gl.BAUCUA_LABELS[b['choice']]}**" for b in bets]
         status = (f"{self.em('inky_no', guild)} **Đã khóa cược!**" if locked
-                  else f"{self.em('inky_loading', guild)} Còn **{left} giây** "
+                  else f"{self.em('inky_spin', guild)} Còn **{left} giây** "
                        "để cược.")
         icons = " ".join(f"{self.em('inky_' + c, guild)} "
                          f"{gl.BAUCUA_LABELS[c]}" for c in gl.BAUCUA)
@@ -187,11 +187,21 @@ class Games(commands.Cog):
                     view=BauCuaView(self, disabled=True))
             except discord.HTTPException:
                 pass
-        shake = self.em("inky_loading", channel.guild)
-        await channel.send(f"{shake} {shake} {shake}")
+        shake = self.em("inky_shake", channel.guild)
+        loading = await channel.send(f"{shake} {shake} {shake}")
         await asyncio.sleep(2)
         dice = [random.choice(gl.BAUCUA) for _ in range(3)]
-        await channel.send(self.baucua_result(room, dice, channel.guild))
+        faces = " ".join(self.em("inky_" + d, channel.guild) for d in dice)
+        result = self.baucua_result(room, dice, channel.guild)
+        try:
+            await loading.edit(content=faces)
+            await channel.send("\n".join(result.split("\n")[1:]))
+        except discord.HTTPException:
+            try:
+                await loading.delete()
+            except discord.HTTPException:
+                pass
+            await channel.send(result)
         self.store.delete("baucua_rooms", room_id)
 
     def baucua_result(self, room, dice, guild=None):
@@ -1006,6 +1016,7 @@ class BauCuaView(discord.ui.View):
 
     def __init__(self, cog, disabled=False):
         super().__init__(timeout=None)
+        self.cog = cog
         for i, choice in enumerate(gl.BAUCUA):
             button = discord.ui.Button(
                 label=gl.BAUCUA_LABELS[choice],

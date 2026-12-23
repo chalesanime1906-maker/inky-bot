@@ -71,3 +71,51 @@ def test_taixiu_view_20_buttons_and_no_params():
                if c.name == "taixiu")
     assert cmd.parameters == []
     assert bot.get_command("profile") is bot.get_command("me")
+
+
+def test_bet_buttons_open_modal_immediately():
+    """Nút Tài/Cua phải mở modal ngay (view giữ cog, custom_id đúng)."""
+    import time as _time
+    from inky.cogs_games import BauCuaView
+    from inky.cogs_neko import TaiXiuView
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    now = _time.time()
+    bot.store.put("taixiu_rooms", "r1", {"channel_id": 1, "message_id": 111,
+                                         "status": "open",
+                                         "deadline": now + 45, "bets": []})
+    bot.store.put("baucua_rooms", "r2", {"channel_id": 1, "message_id": 222,
+                                         "status": "open",
+                                         "deadline": now + 30, "bets": []})
+    sent = {}
+
+    class Resp:
+        async def send_modal(self, modal):
+            sent["modal"] = modal
+
+        async def send_message(self, *a, **k):
+            sent["msg"] = a
+
+    for view, label, mid in ((TaiXiuView(neko), "Tài", 111),
+                             (BauCuaView(games), "Cua", 222)):
+        sent.clear()
+        button = next(b for b in view.children if b.label == label)
+        assert button.custom_id.startswith(("inky_taixiu:", "inky_baucua:"))
+        interaction = SimpleNamespace(
+            message=SimpleNamespace(id=mid), response=Resp())
+        asyncio.run(button.callback(interaction))
+        assert "modal" in sent, (label, sent)
+        assert sent["modal"].choice in ("tai", "cua")
+
+
+def test_animated_emoji_files_and_names():
+    from pathlib import Path as _P
+    from PIL import Image
+    from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
+    d = _P("inky/assets/emoji")
+    for name in ("inky_roll", "inky_shake", "inky_spin"):
+        assert name in ANIMATED_EMOJI and name in EMOJI_FALLBACK
+        im = Image.open(d / f"{name}.gif")
+        assert getattr(im, "n_frames", 1) > 5
+        assert (d / f"{name}.gif").stat().st_size < 256_000
+    assert not (d / "inky_loading.gif").exists()
