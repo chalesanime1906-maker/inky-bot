@@ -46,12 +46,17 @@ pick, thông…) hoặc đặt ID trong env (xem `.env.example`). Role mốc đ�
    (Người lạ… Không thể rời đi) và role ping, nếu không bot không gắn
    được role. Cho bot xem kênh nhật・ký/confession/ticket.
 
-## 2. MongoDB (lưu XP, quest, ticket…)
+## 2. Lưu dữ liệu (XP, quest, ticket…)
 
-Dùng MongoDB Atlas gói free: tạo cluster → Database Access tạo user →
-Network Access cho phép `0.0.0.0/0` (Render free IP động) → copy chuỗi
-`mongodb+srv://…` làm `MONGODB_URI`. Không đặt thì bot chạy bộ nhớ tạm,
-restart là mất XP — chỉ để test.
+Mặc định bot lưu bền vào file JSON `data/inky_store.json` cạnh thư mục code
+(trên Pika là `dong-yan/data/inky_store.json`), ghi atomic sau mỗi thay đổi
+nên restart không mất. Đổi vị trí bằng env `DATA_DIR` hoặc `STORE_PATH`.
+Thư mục `data/` đã nằm trong `.gitignore`, không đẩy dữ liệu lên GitHub.
+
+Muốn dùng MongoDB thay file: đặt `MONGODB_URI` (MongoDB Atlas gói free:
+tạo cluster → Database Access tạo user → Network Access cho phép
+`0.0.0.0/0` → copy chuỗi `mongodb+srv://…`). Có `MONGODB_URI` thì bot
+dùng Mongo, không thì dùng file JSON trên đĩa host.
 
 ## 3. Host Render (free)
 

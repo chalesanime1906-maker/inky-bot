@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from inky import cards, noi_tu, util, xp
-from inky.store import MemoryStore
+from inky.store import JsonFileStore, MemoryStore, default_store_path
 
 
 def test_xp_curve_and_level_up():
@@ -88,6 +88,39 @@ def test_memory_store_roundtrip():
     assert store.get("config", "triggers")["map"] == {"a": "b"}
     store.delete("config", "triggers")
     assert store.get("config", "triggers") is None
+
+
+def test_json_store_persists_across_restart(tmp_path):
+    path = tmp_path / "dong-yan" / "data" / "inky_store.json"
+    store = JsonFileStore(path)  # tự tạo thư mục data
+    user = store.user(42)
+    user["xp"] = 777
+    store.save_user(user)
+    store.put("config", "triggers", {"map": {"yan": "🖤"}})
+    assert path.exists()
+    assert not list(path.parent.glob("*.tmp"))  # ghi atomic, không sót file tạm
+
+    reopened = JsonFileStore(path)  # mô phỏng restart bot
+    assert reopened.user(42)["xp"] == 777
+    assert reopened.get("config", "triggers")["map"] == {"yan": "🖤"}
+    reopened.delete("config", "triggers")
+    assert JsonFileStore(path).get("config", "triggers") is None
+
+
+def test_json_store_corrupt_file_kept_as_backup(tmp_path):
+    path = tmp_path / "inky_store.json"
+    path.write_text("{hỏng", encoding="utf-8")
+    store = JsonFileStore(path)
+    assert store.list_all("users") == []
+    assert (tmp_path / "inky_store.json.corrupt").exists()
+
+
+def test_default_store_path_env(monkeypatch, tmp_path):
+    monkeypatch.delenv("STORE_PATH", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    assert default_store_path() == tmp_path / "data" / "inky_store.json"
+    monkeypatch.setenv("STORE_PATH", str(tmp_path / "custom.json"))
+    assert default_store_path() == tmp_path / "custom.json"
 
 
 def test_cards_render_png():
