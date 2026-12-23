@@ -23,7 +23,16 @@ from .common import embed, find_channel
 EMOJI_FALLBACK = {"inky_gold": "🪙", "inky_bag": "💰", "inky_check": "✅",
                   "inky_no": "❌", "inky_loading": "⏳", "inky_dice": "🎲",
                   "inky_dice_roll": "🎲", "inky_trophy": "🏆",
-                  "inky_calendar": "📅", "inky_heart": "🩷"}
+                  "inky_calendar": "📅", "inky_heart": "🩷",
+                  "inky_nai": "🦌", "inky_bau": "🎃", "inky_ga": "🐔",
+                  "inky_ca": "🐟", "inky_cua": "🦀", "inky_tom": "🦐",
+                  "inky_cherry": "🍒", "inky_lemon": "🍋", "inky_bell": "🔔",
+                  "inky_star": "⭐", "inky_gem": "💎", "inky_seedling": "🌱",
+                  "inky_wheat": "🌾", "inky_carrot": "🥕", "inky_corn": "🌽",
+                  "inky_rod": "🎣", "inky_fish": "🐠", "inky_shark": "🦈",
+                  "inky_wolf": "🐺", "inky_spy": "🕵️", "inky_bomb": "💣",
+                  "inky_coin": "🪙", "inky_sword": "⚔️", "inky_shield": "🛡️",
+                  "inky_moon": "🌙", "inky_sun": "☀️"}
 ANIMATED_EMOJI = {"inky_loading", "inky_dice_roll"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(52, 152, 219)    # embed tài xỉu/profile

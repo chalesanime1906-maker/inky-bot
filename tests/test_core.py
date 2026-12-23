@@ -198,3 +198,64 @@ def test_neko_vua_scramble():
 def test_vua_round_gold_500():
     from inky import neko_logic as nk
     assert nk.VUA_ROUND_GOLD == 500 and nk.VUA_ROUNDS == 5
+
+
+def test_baucua_slot_cf_txx():
+    from inky import games_logic as gl
+    assert gl.baucua_payout("cua", 100, ["cua", "ga", "ca"]) == 200
+    assert gl.baucua_payout("cua", 100, ["cua", "cua", "cua"]) == 400
+    assert gl.baucua_payout("tom", 100, ["cua", "ga", "ca"]) == 0
+    import random
+    rng = random.Random(7)
+    for _ in range(50):
+        reels, mult = gl.slot_spin(rng)
+        assert len(reels) == 3 and mult >= 0
+    assert gl.coinflip("up", random.Random(1))[0] in ("up", "ngua")
+    dice, won = gl.txx_roll(11, random.Random(2))
+    assert won == (sum(dice) == 11)
+
+
+def test_farm_fish_army_boss_pvp():
+    from inky import games_logic as gl
+    user = {"_id": "1", "gold": 5000}
+    farm = gl.farm_of(user); farm["seeds"]["lua"] = 2
+    assert gl.plant(user, "lua", 1000) is None
+    assert gl.harvest(user, 1000) == {}
+    got = gl.harvest(user, 1000 + gl.CROPS["lua"]["grow"])
+    assert got == {"lua": 2} and gl.sell_crops(user) == 180
+    data = gl.fish_of(user); data["bag"]["ca_chep"] = 1
+    assert gl.army_add(user, "ca_chep") is None
+    assert gl.army_power(user) == 3
+    assert gl.army_remove(user, "ca_chep") is None
+    kind, err = gl.catch_fish(user, 5000, __import__("random").Random(3))
+    assert kind in gl.FISH and err is None
+    from datetime import datetime
+    boss = gl.new_boss(datetime(2026, 12, 23))
+    boss["hp"] = 10
+    dmg, err = gl.boss_hit(boss, user, 9000)
+    assert dmg == 10 and boss["killed_by"] == "1"
+    assert gl.boss_rewards(boss)["1"] == boss["reward_pool"]
+    other = {"_id": "2", "gold": 0}
+    a_wins, delta = gl.pvp_fight(user, other, __import__("random").Random(4))
+    assert delta > 0 and gl.pvp_of(user)["elo"] != 1000
+
+
+def test_masoi_spyfall_mine():
+    from inky import games_logic as gl
+    import random
+    roles = gl.ww_assign(list(range(8)), random.Random(5))
+    assert list(roles.values()).count("soi") == 2
+    assert "tien_tri" in roles.values() and "bao_ve" in roles.values()
+    assert gl.ww_winner(roles, {u for u, r in roles.items() if r != "soi"}) == "dan"
+    assert gl.ww_night_kill({1: 9, 2: 9}, protected=9) is None
+    assert gl.ww_night_kill({1: 9}, protected=8) == 9
+    assert gl.ww_day_vote({1: 9, 2: 8}) is None
+    assert gl.ww_day_vote({1: 9, 2: 9, 3: 8}) == 9
+    spy, place = gl.spy_assign([1, 2, 3, 4], random.Random(6))
+    assert spy in (1, 2, 3, 4) and place in gl.SPY_PLACES
+    game = gl.mine_new(1000, 3, random.Random(7))
+    safe = next(c for c in range(25) if c not in game["mines"])
+    assert gl.mine_open(game, safe) == "safe"
+    assert gl.mine_cashout(game) > 900
+    assert gl.mine_open(game, game["mines"][0]) == "boom"
+    assert gl.mine_multiplier(3, 5) > gl.mine_multiplier(3, 1) > 0

@@ -15,3 +15,7 @@ Tải từ emoji.gg (Basic License: dùng trên Discord/Slack khi không thu ph�
 Bot tự gắn làm application emoji khi khởi động, in cú pháp <:tên:id> (loading động: <a:tên:id>).
 
 - inky_dice_roll.gif — xúc xắc hồng tự vẽ bằng Pillow (bot Inky), emoji động lúc khóa cược tài xỉu.
+
+Emoji game (Twemoji 14.0.2, CC BY 4.0, resize 128x128): inky_nai/bau/ga/ca/cua/tom
+(bầu cua), cherry/lemon/bell/star/gem (slot), seedling/wheat/carrot/corn (farm),
+rod/fish/shark (câu cá/boss), wolf/spy/bomb/coin/sword/shield/moon/sun.

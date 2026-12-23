@@ -15,6 +15,8 @@ EXPECTED_COMMANDS = {
     "schedules", "unschedule", "pickroles", "trigger", "tag", "snipe",
     "mute", "unmute", "clear", "lock", "unlock",
     "daily", "bal", "goldtop", "taixiu", "taixiustats", "vua", "me",
+    "baucua", "slot", "cf", "txx", "farm", "fish", "craft", "army",
+    "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mine",
 }
 REMOVED_COMMANDS = {"rank", "top", "quest", "topweek", "level"}
 
@@ -29,7 +31,7 @@ def test_bot_builds_with_all_commands():
     bot = _ready_bot()
     names = {c.name for c in bot.commands}
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
-    assert set(bot.cogs) == {"Moderation", "Community", "Stats", "Neko"}
+    assert set(bot.cogs) == {"Moderation", "Community", "Stats", "Neko", "Games"}
     assert not (REMOVED_COMMANDS & names)
     # Slash: mọi lệnh chính có mặt trong app command tree (guild sync khi chạy)
     import discord

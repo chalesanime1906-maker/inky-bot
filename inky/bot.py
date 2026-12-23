@@ -5,6 +5,7 @@ from discord.ext import commands
 from . import config
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
+from .cogs_games import BauCuaView, Games, LobbyView
 from .cogs_neko import Neko, TaiXiuView
 from .cogs_stats import Stats
 from .common import embed
@@ -22,6 +23,11 @@ HELP_FIELDS = [
      "`/mute` `/unmute` `/clear` `/lock` `/unlock` • `/trigger add`", False),
     ("📣 Thông báo & lịch",
      "`/announce` • `/schedule` • `/schedules` • `/unschedule`", False),
+    ("🎰 Casino", "`/baucua` • `/taixiu` • `iy slot <cược>` • "
+     "`iy cf up <cược>` • `iy txx <số> <cược>` • `iy mine <cược> <mìn>`", False),
+    ("🌾 Farm & cá", "`iy farm` • `iy fish` • `iy craft` • `iy army` • "
+     "`iy boss fight` • `iy pvp @user` • `/pvptop`", False),
+    ("🐺 Party", "`/masoi` ma sói • `/spyfall` gián điệp", False),
     ("🎁 Giveaway & ticket",
      "`/giveaway` • `/reroll` • `/ticketpanel` • `/pickroles`", False),
 ]
@@ -42,15 +48,20 @@ class InkyBot(commands.Bot):
     async def setup_hook(self):
         community = Community(self)
         neko = Neko(self)
+        games = Games(self)
         await self.add_cog(Moderation(self))
         await self.add_cog(neko)
         await self.add_cog(community)
+        await self.add_cog(games)
         await self.add_cog(Stats(self))
         # View persistent để nút/select sống qua restart.
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
         self.add_view(CloseTicketView(community))
         self.add_view(TaiXiuView(neko))
+        self.add_view(BauCuaView(games))
+        self.add_view(LobbyView(games, "ww"))
+        self.add_view(LobbyView(games, "spy"))
         # Slash đồng bộ riêng guild Động Yan: hiện ngay, không chờ global.
         guild = discord.Object(id=config.GUILD_ID)
         self.tree.copy_global_to(guild=guild)
