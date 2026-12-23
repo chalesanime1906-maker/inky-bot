@@ -1,17 +1,17 @@
-"""Game của Inky: nối từ VN/EN, Vua Tiếng Việt, Gold, tài xỉu.
+"""Game của Inky copy kiểu Neko, chỉ đổi tên Inky + lệnh slash/`iy`.
 
-Slash `/` + prefix `iy` dự phòng (iy daily, iy bal, iy gold, iy taixiu…).
-Emoji đẹp tải từ emoji.gg trong assets/emoji/ (inky_gold, inky_bag,
-inky_check, inky_no, inky_loading, inky_dice, inky_trophy,
-inky_calendar, inky_heart): bot tự gắn làm application emoji khi khởi
-động và in đúng cú pháp <:tên:id> / <a:tên:id>, không hiện tên chữ.
+Tài xỉu phòng cược 20 nút đếm ngược 45s, daily/bal text thường,
+profile `/me`, nối từ VN/EN, Vua Tiếng Việt `start!`.
+Emoji đẹp `inky_*` trong assets/emoji/: bot tự gắn application emoji
+khi khởi động và in đúng cú pháp <:tên:id> / <a:tên:id>.
 """
 import asyncio
 import io
 import os
 import random
+import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import discord
@@ -22,9 +22,13 @@ from .common import embed, find_channel
 
 EMOJI_FALLBACK = {"inky_gold": "🪙", "inky_bag": "💰", "inky_check": "✅",
                   "inky_no": "❌", "inky_loading": "⏳", "inky_dice": "🎲",
-                  "inky_trophy": "🏆", "inky_calendar": "📅",
-                  "inky_heart": "🩷"}
+                  "inky_dice_roll": "🎲", "inky_trophy": "🏆",
+                  "inky_calendar": "📅", "inky_heart": "🩷"}
+ANIMATED_EMOJI = {"inky_loading", "inky_dice_roll"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
+BLUE = discord.Color.from_rgb(52, 152, 219)    # embed tài xỉu/profile
+PINK = discord.Color.from_rgb(255, 105, 180)   # embed Vua Tiếng Việt
+DICE_FACES = "⚀⚁⚂⚃⚄⚅"
 
 
 class Emoji:
@@ -40,7 +44,6 @@ class Emoji:
                 self.app[e.name] = str(e)
         except Exception as exc:
             print(f"[inky] Không đọc được application emoji: {exc}")
-        # Gắn file PNG có sẵn trong assets/emoji/ thành application emoji.
         if _EMOJI_DIR.is_dir():
             for path in sorted(_EMOJI_DIR.glob("inky_*.*")):
                 if path.suffix not in (".png", ".gif"):
@@ -57,7 +60,7 @@ class Emoji:
     def get(self, name: str, guild=None) -> str:
         env_id = os.environ.get(f"EMOJI_{name.upper()}_ID", "").strip()
         if env_id.isdigit():
-            prefix = "a" if name == "inky_loading" else ""
+            prefix = "a" if name in ANIMATED_EMOJI else ""
             return f"<{prefix}:{name}:{env_id}>"
         if name in self.app:
             return self.app[name]
@@ -68,35 +71,52 @@ class Emoji:
         return EMOJI_FALLBACK[name]
 
 
+class BetModal(discord.ui.Modal):
+    """Modal nhập Gold khi bấm một nút cược tài xỉu."""
+
+    def __init__(self, cog, room_id: str, choice: str):
+        super().__init__(title=f"Cược {nk.CHOICE_LABELS[choice]}")
+        self.cog, self.room_id, self.choice = cog, room_id, choice
+        self.amount = discord.ui.TextInput(
+            label="Số Gold muốn cược",
+            placeholder=f"Tối đa {nk.TAIXIU_MAX_BET:,} Gold",
+            max_length=9, required=True)
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.cog.place_bet(interaction, self.room_id, self.choice,
+                                 self.amount.value)
+
+
 class TaiXiuView(discord.ui.View):
-    """Nút Tài/Xỉu/Lịch sử — persistent, cược lưu store qua restart."""
+    """20 nút: Xỉu/Tài/Chẵn/Lẻ + Số 3–18. Persistent qua restart."""
 
-    def __init__(self, cog):
+    def __init__(self, cog, disabled: bool = False):
         super().__init__(timeout=None)
-        self.cog = cog
+        styles = {"xiu": discord.ButtonStyle.primary,
+                  "tai": discord.ButtonStyle.danger,
+                  "chan": discord.ButtonStyle.success,
+                  "le": discord.ButtonStyle.secondary}
+        for i, choice in enumerate(nk.TAIXIU_CHOICES):
+            button = discord.ui.Button(
+                label=nk.CHOICE_LABELS[choice],
+                style=styles.get(choice, discord.ButtonStyle.secondary),
+                custom_id=f"inky_taixiu:{choice}",
+                row=0 if i < 4 else 1 + (i - 4) // 4,
+                disabled=disabled)
+            button.callback = self._make_callback(choice)
+            self.add_item(button)
 
-    async def _bet(self, interaction, choice):
-        await self.cog.settle_taixiu(interaction, choice)
-
-    @discord.ui.button(label="Tài (11–17)", emoji="🔺",
-                       style=discord.ButtonStyle.danger,
-                       custom_id="inky_taixiu:tai")
-    async def tai(self, interaction, _b):
-        await self._bet(interaction, "tai")
-
-    @discord.ui.button(label="Xỉu (4–10)", emoji="🔻",
-                       style=discord.ButtonStyle.primary,
-                       custom_id="inky_taixiu:xiu")
-    async def xiu(self, interaction, _b):
-        await self._bet(interaction, "xiu")
-
-    @discord.ui.button(label="Lịch sử", emoji="📜",
-                       style=discord.ButtonStyle.secondary,
-                       custom_id="inky_taixiu:history")
-    async def history(self, interaction, _b):
-        await interaction.response.send_message(
-            embed=self.cog.taixiu_history_embed(interaction.user),
-            ephemeral=True)
+    def _make_callback(self, choice):
+        async def callback(interaction: discord.Interaction):
+            room = self.cog.room_by_message(interaction.message.id)
+            if not room or room.get("status") != "open" \
+                    or time.time() >= room["deadline"]:
+                return await interaction.response.send_message(
+                    "Phòng này khóa cược rồi.", ephemeral=True)
+            await interaction.response.send_modal(
+                BetModal(self.cog, room["_id"], choice))
+        return callback
 
 
 class Neko(commands.Cog):
@@ -104,7 +124,8 @@ class Neko(commands.Cog):
         self.bot = bot
         self.store = bot.store
         self.emoji = Emoji(bot)
-        self._vua: dict[int, dict] = {}  # channel_id -> ván Vua Tiếng Việt
+        self._vua: dict[int, dict] = {}
+        self._rooms: dict[str, asyncio.Task] = {}
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
@@ -119,38 +140,49 @@ class Neko(commands.Cog):
     @commands.Cog.listener()
     async def on_ready(self):
         await self.emoji.load()
-        # Kênh nối từ luôn có ván đang chạy như Neko.
         guild = self.bot.get_guild(config.GUILD_ID)
         channel = find_channel(guild, "noitu") if guild else None
         if channel and not self.store.get("games", str(channel.id)):
             await self._open_vn(channel)
+        # Phòng tài xỉu đang mở dở thì chạy tiếp đếm ngược/khóa cược.
+        for room in self.store.list_all("taixiu_rooms"):
+            if room.get("status") == "open":
+                self._schedule_room(room["_id"])
 
-    # -- Gold: /daily, /bal (iy daily, iy bal, iy gold) -------------------
+    # -- Daily / bal: text thường kiểu Neko --------------------------------
     @commands.hybrid_command(name="daily", description="Điểm danh nhận Gold")
     async def daily(self, ctx):
+        now = datetime.now(util.TZ)
         user = self._user(ctx.author.id)
-        result = nk.claim_daily(user, datetime.now(util.TZ).date())
+        result = nk.claim_daily(user, now.date())
+        bag = self.emoji.get("inky_bag", ctx.guild)
+        cal = self.emoji.get("inky_calendar", ctx.guild)
+        load = self.emoji.get("inky_loading", ctx.guild)
         if result is None:
+            tomorrow = (now + timedelta(days=1)).replace(
+                hour=0, minute=0, second=0, microsecond=0)
+            left = tomorrow - now
+            hours, minutes = divmod(int(left.total_seconds()) // 60, 60)
             return await ctx.send(
-                f"{ctx.author.mention} hôm nay điểm danh rồi, mai quay lại nhé.")
+                f"{cal} {ctx.author.mention} hôm nay điểm danh rồi "
+                f"(chuỗi **{int(user.get('daily_streak', 0))} ngày**).\n"
+                f"{load} Lần nhận tiếp theo: sau **{hours} giờ {minutes} phút**.")
         reward, streak = result
         self._save(user)
-        await ctx.send(embed=embed(
-            f"{self.emoji.get('inky_calendar', ctx.guild)} Điểm danh",
-            f"{ctx.author.mention} nhận "
-            f"**{reward:,}** {self._gold(ctx.guild)}\n"
-            f"Chuỗi điểm danh: **{streak} ngày** • Số dư: "
-            f"**{nk.gold_of(user):,}** {self._gold(ctx.guild)} "
-            f"{self.emoji.get('inky_heart', ctx.guild)}"))
+        await ctx.send(
+            f"{bag} {ctx.author.mention} nhận **{reward:,}** "
+            f"{self._gold(ctx.guild)} Gold\n"
+            f"{cal} Điểm danh: **{streak} ngày**\n"
+            f"{load} Lần nhận tiếp theo: **ngày mai**.")
 
     @commands.hybrid_command(name="bal", description="Xem số dư Gold",
                              aliases=["gold", "balance", "sodu"])
     async def bal(self, ctx, member: discord.Member = None):
         member = member or ctx.author
         user = self._user(member.id)
-        await ctx.send(f"{self.emoji.get('tuivang', ctx.guild)} "
+        await ctx.send(f"{self.emoji.get('inky_bag', ctx.guild)} "
                        f"{member.mention} có **{nk.gold_of(user):,}** "
-                       f"{self._gold(ctx.guild)}.")
+                       f"{self._gold(ctx.guild)} Gold.")
 
     @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
     async def goldtop(self, ctx):
@@ -163,33 +195,226 @@ class Neko(commands.Cog):
             name = member.display_name if member else u["_id"]
             lines.append(f"**{i}.** {name} — {nk.gold_of(u):,} "
                          f"{self._gold(ctx.guild)}")
-        await ctx.send(embed=embed(f"{self.emoji.get('inky_trophy', ctx.guild)} Đại gia Gold",
-                                   "\n".join(lines) or "Chưa ai có Gold."))
+        await ctx.send(embed=embed(
+            f"{self.emoji.get('inky_trophy', ctx.guild)} Đại gia Gold",
+            "\n".join(lines) or "Chưa ai có Gold."))
 
-    # -- Tài xỉu ------------------------------------------------------------
-    @commands.hybrid_command(name="taixiu", description="Cược tài xỉu bằng Gold")
-    async def taixiu(self, ctx, amount: int = 100):
-        if amount <= 0:
-            return await ctx.send("Cược phải lớn hơn 0 Gold.")
-        user = self._user(ctx.author.id)
-        if nk.gold_of(user) < amount:
-            return await ctx.send(
-                f"Không đủ Gold: cậu có {nk.gold_of(user):,}, cược {amount:,}. "
-                "Gõ `/daily` (hoặc `iy daily`) điểm danh nhận Gold nhé.")
-        bet_id = uuid.uuid4().hex[:10]
-        self.store.put("taixiu_bets", bet_id, {
-            "user_id": ctx.author.id, "amount": amount,
-            "channel_id": ctx.channel.id, "done": False})
-        msg = await ctx.send(embed=embed(
-            f"{self.emoji.get('inky_dice', ctx.guild)} Tài xỉu", f"{ctx.author.mention} cược **{amount:,}** "
-            f"{self._gold(ctx.guild)}\n"
-            "Chọn **Tài** (11–17) hay **Xỉu** (4–10). Bộ ba là bão, nhà ăn cả hai.",
-            fields=[(f"{self.emoji.get('inky_bag', ctx.guild)} Số dư", f"{nk.gold_of(user):,} Gold", True),
-                    (f"{self.emoji.get('inky_trophy', ctx.guild)} Thắng", f"nhận {amount * 2:,} Gold", True)]),
-            view=TaiXiuView(self))
-        doc = self.store.get("taixiu_bets", bet_id)
-        doc["message_id"] = msg.id
-        self.store.put("taixiu_bets", bet_id, doc)
+    # -- Profile /me ---------------------------------------------------------
+    @commands.hybrid_command(name="me", description="Xem profile của cậu",
+                             aliases=["profile"])
+    async def me(self, ctx, member: discord.Member = None):
+        member = member or ctx.author
+        user = self._user(member.id)
+        tickets = int(user.get("tickets_opened", 0)) or sum(
+            1 for t in self.store.list_all("tickets")
+            if t.get("owner_id") == member.id)
+        e = discord.Embed(title=f"👤 {member.display_name}",
+                          color=BLUE)
+        e.set_thumbnail(url=member.display_avatar.url)
+        e.add_field(name="🔤 Nối từ",
+                    value=f"Thắng: **{int(user.get('noitu_wins', 0))}** ván\n"
+                          f"Đã nối: **{int(user.get('noitu_moves', 0))}** từ",
+                    inline=True)
+        e.add_field(name="👑 Vua Tiếng Việt",
+                    value=f"Đúng: **{int(user.get('vua_round_wins', 0))}** hiệp\n"
+                          f"Thắng ván: **{int(user.get('vua_wins', 0))}**",
+                    inline=True)
+        e.add_field(name=f"{self.emoji.get('inky_bag', ctx.guild)} Gold",
+                    value=f"**{nk.gold_of(user):,}** {self._gold(ctx.guild)}",
+                    inline=True)
+        e.add_field(name="📩 Ticket", value=f"Đã mở: **{tickets}**",
+                    inline=True)
+        e.add_field(name=f"{self.emoji.get('inky_calendar', ctx.guild)} Điểm danh",
+                    value=f"Chuỗi: **{int(user.get('daily_streak', 0))} ngày**",
+                    inline=True)
+        stats = user.get("taixiu") or {}
+        e.add_field(name=f"{self.emoji.get('inky_dice', ctx.guild)} Tài xỉu",
+                    value=f"Chơi: **{stats.get('plays', 0)}** • "
+                          f"Thắng: **{stats.get('wins', 0)}**\n"
+                          f"Lãi/lỗ: **{stats.get('net', 0):,}** Gold",
+                    inline=True)
+        e.set_footer(text="Động Yan của Inky 🖤")
+        await ctx.send(embed=e)
+
+    # -- Tài xỉu: phòng cược 20 nút, đếm ngược 45s ---------------------------
+    @commands.hybrid_command(name="taixiu",
+                             description="Mở phòng tài xỉu cược Gold")
+    async def taixiu(self, ctx):
+        room_id = uuid.uuid4().hex[:10]
+        room = {"channel_id": ctx.channel.id, "status": "open",
+                "deadline": time.time() + nk.TAIXIU_SECONDS, "bets": []}
+        self.store.put("taixiu_rooms", room_id, room)
+        msg = await ctx.send(embed=self.taixiu_embed(room, ctx.guild),
+                             view=TaiXiuView(self))
+        room = self.store.get("taixiu_rooms", room_id)
+        room["message_id"] = msg.id
+        self.store.put("taixiu_rooms", room_id, room)
+        self._schedule_room(room_id)
+
+    def taixiu_embed(self, room: dict, guild=None,
+                     locked: bool = False) -> discord.Embed:
+        left = max(0, int(room["deadline"] - time.time()))
+        bets = room.get("bets", [])
+        if bets:
+            lines = [f"<@{b['user_id']}> cược **{b['amount']:,}** "
+                     f"{self._gold(guild)} vào **{nk.CHOICE_LABELS[b['choice']]}**"
+                     for b in bets]
+            bet_text = "\n".join(lines)
+        else:
+            bet_text = "Chưa ai cược."
+        status = (f"{self.emoji.get('inky_no', guild)} **Đã khóa cược!**"
+                  if locked else
+                  f"{self.emoji.get('inky_loading', guild)} "
+                  f"Còn **{left} giây** để cược.")
+        e = discord.Embed(
+            title=f"{self.emoji.get('inky_dice', guild)} Tài Xỉu Inky",
+            description=(f"{status}\n"
+                         "Bấm nút để cược. Xỉu 4–10 • Tài 11–17 • "
+                         "Chẵn/Lẻ theo tổng.\n"
+                         "Tỉ lệ **1:1**, cược đúng số tổng **1:10**. "
+                         f"Tối đa **{nk.TAIXIU_MAX_BET:,}** Gold/lần."),
+            color=BLUE)
+        e.add_field(name=f"{self.emoji.get('inky_bag', guild)} Cược trong phòng",
+                    value=bet_text, inline=False)
+        e.set_footer(text="Động Yan của Inky 🖤")
+        return e
+
+    def room_by_message(self, message_id: int) -> dict | None:
+        for room in self.store.list_all("taixiu_rooms"):
+            if room.get("message_id") == message_id:
+                return room
+        return None
+
+    async def place_bet(self, interaction: discord.Interaction,
+                        room_id: str, choice: str, raw_amount: str):
+        room = self.store.get("taixiu_rooms", room_id)
+        if not room or room.get("status") != "open" \
+                or time.time() >= room["deadline"]:
+            return await interaction.response.send_message(
+                "Phòng này khóa cược rồi.", ephemeral=True)
+        user = self._user(interaction.user.id)
+        amount, error = nk.parse_bet(raw_amount, nk.gold_of(user))
+        if error:
+            return await interaction.response.send_message(
+                error, ephemeral=True)
+        nk.add_gold(user, -amount)
+        self._save(user)
+        bets = room.get("bets", [])
+        for bet in bets:
+            if bet["user_id"] == interaction.user.id \
+                    and bet["choice"] == choice:
+                bet["amount"] += amount
+                break
+        else:
+            bets.append({"user_id": interaction.user.id,
+                         "choice": choice, "amount": amount})
+        room["bets"] = bets
+        self.store.put("taixiu_rooms", room_id, room)
+        await interaction.response.send_message(
+            f"{self.emoji.get('inky_check', interaction.guild)} Đã cược "
+            f"**{amount:,}** {self._gold(interaction.guild)} Gold vào "
+            f"**{nk.CHOICE_LABELS[choice]}**. Số dư còn "
+            f"**{nk.gold_of(user):,}** Gold.", ephemeral=True)
+        # Cập nhật danh sách cược trên embed phòng.
+        try:
+            channel = interaction.channel
+            msg = await channel.fetch_message(room["message_id"])
+            await msg.edit(embed=self.taixiu_embed(room, interaction.guild),
+                           view=TaiXiuView(self))
+        except discord.HTTPException:
+            pass
+
+    def _schedule_room(self, room_id: str):
+        if room_id not in self._rooms or self._rooms[room_id].done():
+            self._rooms[room_id] = asyncio.create_task(
+                self._room_countdown(room_id))
+
+    async def _room_countdown(self, room_id: str):
+        while True:
+            room = self.store.get("taixiu_rooms", room_id)
+            if not room or room.get("status") != "open":
+                return
+            left = room["deadline"] - time.time()
+            if left <= 0:
+                return await self._lock_and_roll(room_id)
+            await asyncio.sleep(min(5, left))
+            room = self.store.get("taixiu_rooms", room_id)
+            if not room or room.get("status") != "open":
+                return
+            if time.time() < room["deadline"]:
+                await self._edit_room(room)
+
+    async def _edit_room(self, room: dict, locked: bool = False):
+        channel = self.bot.get_channel(room["channel_id"])
+        if not channel or not room.get("message_id"):
+            return None
+        try:
+            msg = await channel.fetch_message(room["message_id"])
+            await msg.edit(
+                embed=self.taixiu_embed(room, channel.guild, locked=locked),
+                view=TaiXiuView(self, disabled=locked))
+            return msg
+        except discord.HTTPException:
+            return None
+
+    async def _lock_and_roll(self, room_id: str):
+        room = self.store.get("taixiu_rooms", room_id)
+        if not room or room.get("status") != "open":
+            return
+        room["status"] = "locked"
+        self.store.put("taixiu_rooms", room_id, room)
+        channel = self.bot.get_channel(room["channel_id"])
+        if channel is None:
+            return
+        await self._edit_room(room, locked=True)
+        # 3 emoji xúc xắc động, gửi riêng cho jumbo.
+        roll = self.emoji.get("inky_dice_roll", channel.guild)
+        await channel.send(f"{roll} {roll} {roll}")
+        await asyncio.sleep(2.5)
+        dice = [random.randint(1, 6) for _ in range(3)]
+        await channel.send(self.taixiu_result_text(room, dice, channel.guild))
+        self.store.delete("taixiu_rooms", room_id)
+        self._rooms.pop(room_id, None)
+
+    def taixiu_result_text(self, room: dict, dice: list[int],
+                           guild=None) -> str:
+        total = sum(dice)
+        faces = " ".join(DICE_FACES[d - 1] for d in dice)
+        side = {"tai": "Tài", "xiu": "Xỉu"}.get(nk.taixiu_side(dice),
+                                                 "Không Tài/Xỉu")
+        parity = "Chẵn" if total % 2 == 0 else "Lẻ"
+        lines = [f"{faces} = **{total}**",
+                 f"**{side}** • **{parity}**"]
+        bets = room.get("bets", [])
+        if not bets:
+            lines.append("Không ai cược ván này.")
+            return "\n".join(lines)
+        per_user: dict[int, dict] = {}
+        for bet in bets:
+            user = self._user(bet["user_id"])
+            result = nk.settle_taixiu(user, bet["amount"], bet["choice"], dice)
+            self._save(user)
+            row = per_user.setdefault(bet["user_id"],
+                                      {"net": 0, "detail": []})
+            row["net"] += result["net"]
+            row["detail"].append(
+                f"{nk.CHOICE_LABELS[bet['choice']]} {bet['amount']:,}")
+        lines.append("— Tổng kết —")
+        for uid, row in per_user.items():
+            detail = ", ".join(row["detail"])
+            if row["net"] > 0:
+                lines.append(
+                    f"{self.emoji.get('inky_check', guild)} <@{uid}> "
+                    f"({detail}) thắng **+{row['net']:,}** "
+                    f"{self._gold(guild)} Gold")
+            elif row["net"] < 0:
+                lines.append(
+                    f"{self.emoji.get('inky_no', guild)} <@{uid}> "
+                    f"({detail}) toạch **{row['net']:,}** "
+                    f"{self._gold(guild)} Gold")
+            else:
+                lines.append(f"➖ <@{uid}> ({detail}) hòa vốn")
+        return "\n".join(lines)
 
     def taixiu_history_embed(self, author) -> discord.Embed:
         user = self._user(author.id)
@@ -197,58 +422,27 @@ class Neko(commands.Cog):
         lines = []
         for h in stats.get("history", []):
             dice = " ".join(str(d) for d in h["dice"])
-            lines.append(f"{self.emoji.get('inky_check' if h['won'] else 'inky_no')} {dice} = {h['side']} • "
-                         f"cược {h['bet']:,} • chọn {h['choice']}")
-        return embed("📜 Lịch sử tài xỉu",
-                     "\n".join(lines) or "Chưa chơi ván nào.",
-                     fields=[(f"{self.emoji.get('inky_dice')} Đã chơi", str(stats.get("plays", 0)), True),
-                             (f"{self.emoji.get('inky_trophy')} Thắng", str(stats.get("wins", 0)), True),
-                             (f"{self.emoji.get('inky_gold')} Lãi/lỗ", f"{stats.get('net', 0):,} Gold", True),
-                             (f"{self.emoji.get('inky_bag')} Số dư", f"{nk.gold_of(user):,} Gold", True)])
+            lines.append(
+                f"{self.emoji.get('inky_check' if h['won'] else 'inky_no')} "
+                f"{dice} = {h.get('total', sum(h['dice']))} • "
+                f"cược {h['bet']:,} • chọn "
+                f"{nk.CHOICE_LABELS.get(h['choice'], h['choice'])}")
+        e = discord.Embed(title="📜 Lịch sử tài xỉu",
+                          description="\n".join(lines) or "Chưa chơi ván nào.",
+                          color=BLUE)
+        e.add_field(name="🎲 Đã chơi", value=str(stats.get("plays", 0)),
+                    inline=True)
+        e.add_field(name="🏆 Thắng", value=str(stats.get("wins", 0)),
+                    inline=True)
+        e.add_field(name="🪙 Lãi/lỗ",
+                    value=f"{stats.get('net', 0):,} Gold", inline=True)
+        e.set_footer(text="Động Yan của Inky 🖤")
+        return e
 
     @commands.hybrid_command(name="taixiustats",
                              description="Lịch sử + thống kê tài xỉu")
     async def taixiustats(self, ctx):
         await ctx.send(embed=self.taixiu_history_embed(ctx.author))
-
-    async def settle_taixiu(self, interaction: discord.Interaction, choice):
-        # Tìm cược đang chờ của chính người bấm trong kênh này.
-        bets = [b for b in self.store.list_all("taixiu_bets")
-                if not b.get("done") and b["user_id"] == interaction.user.id
-                and b.get("message_id") == interaction.message.id]
-        if not bets:
-            return await interaction.response.send_message(
-                "Ván này không phải của cậu hoặc đã kết thúc.", ephemeral=True)
-        bet = bets[0]
-        bet["done"] = True
-        self.store.put("taixiu_bets", bet["_id"], bet)
-        user = self._user(interaction.user.id)
-        if nk.gold_of(user) < bet["amount"]:
-            return await interaction.response.send_message(
-                "Số dư không còn đủ cho cược này.", ephemeral=True)
-        nk.add_gold(user, -bet["amount"])
-        self._save(user)
-        await interaction.response.edit_message(
-            embed=embed("🎲 Tài xỉu",
-                        f"{self.emoji.get('loadingbc', interaction.guild)} "
-                        f"{interaction.user.mention} chọn "
-                        f"**{'Tài' if choice == 'tai' else 'Xỉu'}**, đang lắc…"),
-            view=None)
-        await asyncio.sleep(1.5)
-        dice = [random.randint(1, 6) for _ in range(3)]
-        result = nk.settle_taixiu(user, bet["amount"], choice, dice)
-        self._save(user)
-        faces = " ".join("⚀⚁⚂⚃⚄⚅"[d - 1] for d in dice)
-        side = {"tai": "Tài", "xiu": "Xỉu", "bao": "Bão (bộ ba)"}[result["side"]]
-        text = (f"{faces} = **{sum(dice)} ({side})**\n"
-                + (f"🎉 {interaction.user.mention} thắng, nhận "
-                   f"**{result['payout']:,}** {self._gold(interaction.guild)}!"
-                   if result["won"] else
-                   f"💸 {interaction.user.mention} thua **{bet['amount']:,}** "
-                   f"{self._gold(interaction.guild)}."))
-        text += f"\nSố dư: **{nk.gold_of(user):,}** {self._gold(interaction.guild)}"
-        await interaction.edit_original_response(
-            embed=embed(f"{self.emoji.get('inky_dice', interaction.guild)} Tài xỉu — kết quả", text), view=TaiXiuView(self))
 
     # -- Nối từ VN / EN ------------------------------------------------------
     @commands.hybrid_group(name="noitu", description="Chơi nối từ",
@@ -286,26 +480,35 @@ class Neko(commands.Cog):
             "mode": "vn", "waiting": opening.split()[1], "used": [opening],
             "last": None, "chain": 0})
         await channel.send(f"🔤 **{opening}**\nNối **{opening.split()[1]}**")
+        return opening
 
     async def _win(self, message, word, mode):
         user = self._user(message.author.id)
         nk.add_gold(user, nk.WIN_GOLD)
         user["noitu_wins"] = int(user.get("noitu_wins", 0)) + 1
+        user["noitu_moves"] = int(user.get("noitu_moves", 0)) + 1
         self._save(user)
-        await message.channel.send(
-            f"{self.emoji.get('inky_trophy', message.guild)} {message.author.mention} +{nk.WIN_GOLD:,} "
-            f"{self._gold(message.guild)}")
-        # Tự mở ván mới ngay như Neko.
+        trophy = self.emoji.get("inky_trophy", message.guild)
         if mode == "en":
             opening = nk.en_opening()
             self.store.put("games", str(message.channel.id), {
                 "mode": "en", "waiting": opening[-1], "used": [opening],
                 "last": None, "chain": 0})
-            await message.channel.send(f"🔤 **{opening}** — **{opening[-1]}**")
+            await message.channel.send(
+                f"{trophy} {message.author.mention} thắng ván nối từ với "
+                f"**{word}**! Không còn từ bắt đầu bằng **{word[-1]}**.\n"
+                f"🔤 Lượt mới: **{opening}** — **{opening[-1]}**")
         else:
-            await self._open_vn(message.channel)
+            opening = nk.vn_opening()
+            self.store.put("games", str(message.channel.id), {
+                "mode": "vn", "waiting": opening.split()[1],
+                "used": [opening], "last": None, "chain": 0})
+            await message.channel.send(
+                f"{trophy} {message.author.mention} thắng ván nối từ với "
+                f"**{word}**! Âm **{word.split()[1]}** không còn từ nối tiếp.\n"
+                f"🔤 Lượt mới: **{opening}** — nối **{opening.split()[1]}**")
 
-    # -- Vua Tiếng Việt ------------------------------------------------------
+    # -- Vua Tiếng Việt: start! / /vua / iy vua -------------------------------
     @commands.hybrid_command(name="vua",
                              description="Chơi Vua Tiếng Việt 5 hiệp",
                              aliases=["vuatiengviet"])
@@ -316,12 +519,6 @@ class Neko(commands.Cog):
         if channel.id in self._vua:
             return await channel.send("Ván Vua Tiếng Việt đang chạy rồi.")
         self._vua[channel.id] = {"round": 0, "scores": {}}
-        await channel.send(embed=embed(
-            "👑 Vua Tiếng Việt",
-            f"{nk.VUA_ROUNDS} hiệp, mỗi hiệp 1 ảnh chữ xáo trộn. "
-            "Gõ đáp án đúng nhanh nhất để ghi điểm. "
-            f"Thắng hiệp +{nk.VUA_ROUND_GOLD:,} Gold, thắng chung cuộc "
-            f"+{nk.VUA_WIN_GOLD:,} Gold!"))
         await self._vua_round(channel)
 
     async def _vua_round(self, channel):
@@ -333,15 +530,17 @@ class Neko(commands.Cog):
             return await self._vua_finish(channel)
         answer = nk.vua_word()
         game["answer"] = answer
-        game["deadline"] = asyncio.get_event_loop().time() + 60
         png = cards.render_vua_card(nk.scramble(answer), game["round"],
                                     nk.VUA_ROUNDS)
-        await channel.send(
-            file=discord.File(io.BytesIO(png), "vua.png"),
-            embed=embed(f"👑 Hiệp {game['round']}/{nk.VUA_ROUNDS}",
-                        "Chữ cái trên ảnh sắp xếp thành từ gì? "
-                        "60 giây, gõ đáp án vào kênh!",
-                        image="attachment://vua.png"))
+        e = discord.Embed(
+            title=f"👑 Vua Tiếng Việt — Hiệp {game['round']}/{nk.VUA_ROUNDS}",
+            description="Sắp xếp các chữ cái thành từ có nghĩa, "
+                        "gõ đáp án vào kênh! Đúng +500 Gold.",
+            color=PINK)
+        e.set_image(url="attachment://vua.png")
+        e.set_footer(text="Động Yan của Inky 🩷")
+        await channel.send(file=discord.File(io.BytesIO(png), "vua.png"),
+                           embed=e)
         asyncio.create_task(self._vua_timeout(channel, game["round"]))
 
     async def _vua_timeout(self, channel, round_no):
@@ -356,21 +555,25 @@ class Neko(commands.Cog):
         game = self._vua.pop(channel.id, {"scores": {}})
         scores = sorted(game["scores"].items(), key=lambda kv: kv[1],
                         reverse=True)
-        lines, winner = [], None
+        if not scores:
+            return await channel.send(
+                "👑 Vua Tiếng Việt kết thúc — không ai đúng hiệp nào.")
+        lines = []
         for uid, score in scores:
             member = channel.guild.get_member(uid)
             lines.append(f"{member.display_name if member else uid} — "
-                         f"{score} điểm")
-        if scores and (len(scores) == 1 or scores[0][1] > scores[1][1]):
+                         f"{score} hiệp đúng")
+        if len(scores) == 1 or scores[0][1] > scores[1][1]:
             winner = scores[0][0]
             user = self._user(winner)
-            nk.add_gold(user, nk.VUA_WIN_GOLD)
             user["vua_wins"] = int(user.get("vua_wins", 0)) + 1
             self._save(user)
-            lines.append(f"\n{self.emoji.get('inky_trophy', channel.guild)} <@{winner}> là Vua Tiếng Việt, nhận "
-                         f"**{nk.VUA_WIN_GOLD:,}** {self._gold(channel.guild)}!")
-        await channel.send(embed=embed("👑 Vua Tiếng Việt — kết quả",
-                                       "\n".join(lines) or "Không ai ghi điểm."))
+            lines.append(f"{self.emoji.get('inky_trophy', channel.guild)} "
+                         f"<@{winner}> là Vua Tiếng Việt!")
+        e = discord.Embed(title="👑 Vua Tiếng Việt — kết quả",
+                          description="\n".join(lines), color=PINK)
+        e.set_footer(text="Động Yan của Inky 🩷")
+        await channel.send(embed=e)
 
     # -- Chấm nước đi trong kênh ---------------------------------------------
     @commands.Cog.listener()
@@ -378,23 +581,29 @@ class Neko(commands.Cog):
         if message.author.bot or not message.guild:
             return
         content = message.content.strip()
-        # Vua Tiếng Việt: đáp án đúng 2 âm tiết.
+        if content.lower() == "start!":
+            return await self._start_vua(message.channel)
+        # Vua Tiếng Việt: đúng +500, sai im lặng.
         vua = self._vua.get(message.channel.id)
-        if vua and vua.get("answer") \
-                and noi_tu.normalize(content) == vua["answer"]:
-            vua["answer"] = None
-            uid = message.author.id
-            vua["scores"][uid] = vua["scores"].get(uid, 0) + 1
-            user = self._user(uid)
-            nk.add_gold(user, nk.VUA_ROUND_GOLD)
-            self._save(user)
-            await message.add_reaction(
-                self.emoji.get("inky_check", message.guild))
-            await message.channel.send(
-                f"🎉 {message.author.mention} đúng rồi! "
-                f"+{nk.VUA_ROUND_GOLD:,} {self._gold(message.guild)} "
-                f"(điểm: {vua['scores'][uid]})")
-            return await self._vua_round(message.channel)
+        if vua and vua.get("answer"):
+            if noi_tu.normalize(content) == vua["answer"]:
+                vua["answer"] = None
+                uid = message.author.id
+                vua["scores"][uid] = vua["scores"].get(uid, 0) + 1
+                user = self._user(uid)
+                nk.add_gold(user, nk.VUA_ROUND_GOLD)
+                user["vua_round_wins"] = \
+                    int(user.get("vua_round_wins", 0)) + 1
+                self._save(user)
+                await message.add_reaction(
+                    self.emoji.get("inky_check", message.guild))
+                await message.channel.send(
+                    f"{self.emoji.get('inky_check', message.guild)} "
+                    f"{message.author.mention} đúng rồi! "
+                    f"+{nk.VUA_ROUND_GOLD:,} {self._gold(message.guild)} Gold")
+                return await self._vua_round(message.channel)
+            if len(content.split()) == 2:
+                return  # đoán sai: im, không chấm nối từ chen vào
         # Nối từ VN/EN.
         doc = self.store.get("games", str(message.channel.id))
         if not doc:
@@ -415,6 +624,9 @@ class Neko(commands.Cog):
         await message.add_reaction(self.emoji.get("inky_check", message.guild))
         if result == "win":
             return await self._win(message, word, doc["mode"])
+        user = self._user(message.author.id)
+        user["noitu_moves"] = int(user.get("noitu_moves", 0)) + 1
+        self._save(user)
         self.store.put("games", str(message.channel.id), {
             "mode": doc["mode"], "waiting": game["waiting"],
             "used": sorted(game["used"]), "last": game["last"],

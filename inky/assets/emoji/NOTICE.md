@@ -13,3 +13,5 @@ Tải từ emoji.gg (Basic License: dùng trên Discord/Slack khi không thu ph�
 - inky_heart.png — HeartPink, https://emoji.gg/emoji/60669-heartpink
 
 Bot tự gắn làm application emoji khi khởi động, in cú pháp <:tên:id> (loading động: <a:tên:id>).
+
+- inky_dice_roll.gif — xúc xắc hồng tự vẽ bằng Pillow (bot Inky), emoji động lúc khóa cược tài xỉu.

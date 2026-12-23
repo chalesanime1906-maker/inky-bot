@@ -124,13 +124,32 @@ def test_neko_taixiu_settle_and_history():
     from inky import neko_logic as nk
     assert nk.taixiu_side([6, 6, 5]) == "tai"
     assert nk.taixiu_side([1, 2, 3]) == "xiu"
-    assert nk.taixiu_side([4, 4, 4]) == "bao"
-    user = {"gold": 900}  # đã trừ cược 100 lúc đặt
+    assert nk.taixiu_side([1, 1, 1]) == "bao"   # tổng 3: chỉ Số 3 ăn
+    assert nk.taixiu_side([6, 6, 6]) == "bao"   # tổng 18: chỉ Số 18 ăn
+    # Chẵn/Lẻ theo tổng, số cụ thể 1:10, còn lại 1:1
+    assert nk.choice_wins("chan", [2, 2, 2]) and nk.choice_wins("le", [6, 6, 5])
+    assert nk.choice_wins("so17", [6, 6, 5]) and not nk.choice_wins("so16", [6, 6, 5])
+    assert nk.payout_for("tai", 100, [6, 6, 5]) == 200
+    assert nk.payout_for("so17", 100, [6, 6, 5]) == 1100
+    assert nk.payout_for("xiu", 100, [6, 6, 5]) == 0
+    assert len(nk.TAIXIU_CHOICES) == 20
+    assert nk.TAIXIU_CHOICES[:4] == ("xiu", "tai", "chan", "le")
+    assert nk.TAIXIU_CHOICES[4:] == tuple(f"so{n}" for n in range(3, 19))
+    # Modal nhập Gold: tối đa 250.000, không quá số dư
+    assert nk.parse_bet("10000", 50000) == (10000, None)
+    assert nk.parse_bet("250000", 250000) == (250000, None)
+    assert nk.parse_bet("250001", 999999)[0] is None
+    assert nk.parse_bet("abc", 999999)[0] is None
+    assert nk.parse_bet("0", 999999)[0] is None
+    assert nk.parse_bet("60000", 50000)[0] is None
+    user = {"gold": 900}  # đã trừ cược 100 lúc đặt modal
     result = nk.settle_taixiu(user, 100, "tai", [6, 6, 5])
-    assert result["won"] and nk.gold_of(user) == 1100
-    result = nk.settle_taixiu(user, 100, "xiu", [3, 3, 3])  # bão thua
-    assert not result["won"] and user["taixiu"]["plays"] == 2
-    assert user["taixiu"]["wins"] == 1 and len(user["taixiu"]["history"]) == 2
+    assert result["won"] and result["net"] == 100 and nk.gold_of(user) == 1100
+    result = nk.settle_taixiu(user, 100, "so9", [3, 3, 3])
+    assert result["won"] and result["payout"] == 1100
+    result = nk.settle_taixiu(user, 100, "xiu", [6, 6, 6])
+    assert not result["won"] and user["taixiu"]["plays"] == 3
+    assert user["taixiu"]["wins"] == 2 and len(user["taixiu"]["history"]) == 3
 
 
 def test_neko_vn_chain_win_and_no_self_connect():
@@ -174,3 +193,8 @@ def test_neko_vua_scramble():
     assert sorted(shuffled) == sorted(word.replace(" ", ""))
     assert shuffled != word.replace(" ", "")
     assert cards.render_vua_card(shuffled, 1).startswith(b"\x89PNG")
+
+
+def test_vua_round_gold_500():
+    from inky import neko_logic as nk
+    assert nk.VUA_ROUND_GOLD == 500 and nk.VUA_ROUNDS == 5

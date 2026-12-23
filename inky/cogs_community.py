@@ -249,6 +249,9 @@ class Community(commands.Cog):
             f"ticket-{kind}-{interaction.user.name}"[:90],
             category=category, overwrites=overwrites,
             topic=f"{TICKET_TYPES[kind]} • {interaction.user.id}")
+        opener = self.store.user(interaction.user.id)
+        opener["tickets_opened"] = int(opener.get("tickets_opened", 0)) + 1
+        self.store.save_user(opener)
         self.store.put("tickets", str(channel.id), {
             "owner_id": interaction.user.id, "kind": kind,
             "opened_at": datetime.now(timezone.utc).isoformat()})

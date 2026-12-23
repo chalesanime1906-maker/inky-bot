@@ -15,8 +15,10 @@ WIN_GOLD = 850            # thưởng thắng ván nối từ (VN + EN)
 DAILY_BASE = 1000         # điểm danh /daily
 DAILY_STREAK_BONUS = 100  # cộng thêm mỗi ngày chuỗi, tối đa +1000
 VUA_ROUNDS = 5
-VUA_ROUND_GOLD = 200      # thắng 1 hiệp Vua Tiếng Việt
-VUA_WIN_GOLD = 850        # thắng chung cuộc 5 hiệp
+VUA_ROUND_GOLD = 500      # đúng 1 hiệp Vua Tiếng Việt
+VUA_WIN_GOLD = 0          # không thưởng chung cuộc, chỉ +500/hiệp đúng
+TAIXIU_SECONDS = 45       # phòng tài xỉu đếm ngược 45 giây
+TAIXIU_MAX_BET = 250_000  # cược tối đa mỗi lần nhập modal
 
 _EN_PATH = Path(__file__).parent / "assets" / "english_words.txt.gz"
 _en_cache: set[str] | None = None
@@ -48,21 +50,64 @@ def claim_daily(user: dict, today: date) -> tuple[int, int] | None:
     return reward, streak
 
 
-# -- Tài xỉu ---------------------------------------------------------------
+# -- Tài xỉu (phòng cược nhiều người kiểu Neko) ---------------------------
+
+TAIXIU_CHOICES = ("xiu", "tai", "chan", "le") + tuple(
+    f"so{n}" for n in range(3, 19))
+CHOICE_LABELS = {"xiu": "Xỉu", "tai": "Tài", "chan": "Chẵn", "le": "Lẻ",
+                 **{f"so{n}": f"Số {n}" for n in range(3, 19)}}
+
+
+def parse_bet(text, balance: int) -> tuple[int | None, str | None]:
+    """Modal nhập Gold: số nguyên 1..250.000 và không quá số dư."""
+    raw = str(text or "").replace(",", "").replace(".", "").strip()
+    if not raw.isdigit():
+        return None, "Nhập số Gold nguyên nhé, vd `10000`."
+    amount = int(raw)
+    if amount <= 0:
+        return None, "Cược phải lớn hơn 0 Gold."
+    if amount > TAIXIU_MAX_BET:
+        return None, f"Cược tối đa {TAIXIU_MAX_BET:,} Gold thôi."
+    if amount > balance:
+        return None, f"Không đủ Gold: cậu có {balance:,} Gold."
+    return amount, None
+
 
 def taixiu_side(dice: list[int]) -> str:
-    """3 xúc xắc: tổng 4–10 Xỉu, 11–17 Tài; bộ ba (bão) nhà ăn cả hai."""
-    if len(set(dice)) == 1:
-        return "bao"
-    return "tai" if sum(dice) >= 11 else "xiu"
+    """Tổng 4–10 Xỉu, 11–17 Tài; 3/18 (bộ ba 1/6) không thuộc Tài/Xỉu."""
+    total = sum(dice)
+    if 4 <= total <= 10:
+        return "xiu"
+    if 11 <= total <= 17:
+        return "tai"
+    return "bao"
+
+
+def choice_wins(choice: str, dice: list[int]) -> bool:
+    total = sum(dice)
+    if choice in ("tai", "xiu"):
+        return taixiu_side(dice) == choice
+    if choice == "chan":
+        return total % 2 == 0
+    if choice == "le":
+        return total % 2 == 1
+    if choice.startswith("so"):
+        return total == int(choice[2:])
+    return False
+
+
+def payout_for(choice: str, amount: int, dice: list[int]) -> int:
+    """Tiền nhận về (gồm vốn): Tài/Xỉu/Chẵn/Lẻ 1:1, số cụ thể 1:10."""
+    if not choice_wins(choice, dice):
+        return 0
+    return amount * (11 if choice.startswith("so") else 2)
 
 
 def settle_taixiu(user: dict, bet: int, choice: str,
                   dice: list[int]) -> dict:
-    """Trừ cược đã làm lúc đặt; ở đây cộng thưởng 2x nếu thắng, ghi lịch sử."""
-    side = taixiu_side(dice)
-    won = side == choice
-    payout = bet * 2 if won else 0
+    """Cược đã trừ lúc đặt modal; cộng tiền nhận về nếu thắng, ghi lịch sử."""
+    won = choice_wins(choice, dice)
+    payout = payout_for(choice, bet, dice)
     if payout:
         add_gold(user, payout)
     stats = user.setdefault("taixiu", {"plays": 0, "wins": 0, "net": 0,
@@ -71,9 +116,11 @@ def settle_taixiu(user: dict, bet: int, choice: str,
     stats["wins"] += int(won)
     stats["net"] += payout - bet
     stats["history"] = ([{"dice": dice, "choice": choice, "bet": bet,
-                           "won": won, "side": side}]
+                           "won": won, "side": taixiu_side(dice),
+                           "total": sum(dice), "payout": payout}]
                          + stats.get("history", []))[:10]
-    return {"side": side, "won": won, "payout": payout, "net": payout - bet}
+    return {"side": taixiu_side(dice), "won": won, "payout": payout,
+            "net": payout - bet, "total": sum(dice)}
 
 
 # -- Nối từ tiếng Việt (người nối người, bot chỉ chấm) ----------------------
