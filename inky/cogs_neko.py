@@ -139,6 +139,7 @@ class Neko(commands.Cog):
         self.emoji = Emoji(bot)
         self._vua: dict[int, dict] = {}
         self._rooms: dict[str, asyncio.Task] = {}
+        self._game_locks: dict[int, asyncio.Lock] = {}
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
@@ -149,6 +150,19 @@ class Neko(commands.Cog):
 
     def _save(self, user: dict):
         self.store.save_user(user)
+
+    async def _react_mark(self, message, ok: bool):
+        """Tick/X unicode rõ ràng cho nối từ; thử lại khi bị rate-limit
+        để không còn tin đúng/sai mà thiếu reaction."""
+        for attempt in range(3):
+            try:
+                await message.add_reaction("✅" if ok else "❌")
+                return
+            except Exception as exc:
+                if attempt == 2:
+                    print(f"[inky] Reaction nối từ lỗi: {exc}")
+                else:
+                    await asyncio.sleep(1.5 * (attempt + 1))
 
     async def _react(self, message, name):
         """Thả reaction emoji custom; lỗi reaction không được chặn thưởng."""
@@ -665,30 +679,43 @@ class Neko(commands.Cog):
                 return await self._vua_round(message.channel)
             if len(content.split()) == 2:
                 return  # đoán sai: im, không chấm nối từ chen vào
-        # Nối từ VN/EN.
-        doc = self.store.get("games", str(message.channel.id))
-        if not doc:
+        # Nối từ VN/EN. Lệnh iy/... không phải nước nối.
+        if content.lower().startswith((f"{config.PREFIX} ", "/")):
             return
-        game = {"waiting": doc["waiting"], "used": set(doc["used"]),
-                "last": doc.get("last"), "chain": doc.get("chain", 0)}
-        if doc["mode"] == "en":
-            result = nk.en_move(game, content, message.author.id)
-            word = content.strip().lower()
-        else:
-            result = nk.vn_move(game, content, message.author.id)
-            word = noi_tu.normalize(content)
-        if result == "ignore":
-            return
-        if result == "wrong":
-            await self._react(message, "yan5_no")
-            return
-        await self._react(message, "yan5_check")
-        if result == "win":
-            return await self._win(message, word, doc["mode"])
-        user = self._user(message.author.id)
-        user["noitu_moves"] = int(user.get("noitu_moves", 0)) + 1
-        self._save(user)
-        self.store.put("games", str(message.channel.id), {
-            "mode": doc["mode"], "waiting": game["waiting"],
-            "used": sorted(game["used"]), "last": game["last"],
-            "chain": game["chain"]})
+        # Khóa theo kênh + lưu ván TRƯỚC khi thả reaction: trước đây reaction
+        # await xong mới lưu, tin gửi nhanh đọc trạng thái cũ nên lặp từ /
+        # cùng người nối liên tiếp vẫn lọt.
+        lock = self._game_locks.setdefault(message.channel.id,
+                                           asyncio.Lock())
+        async with lock:
+            doc = self.store.get("games", str(message.channel.id))
+            if not doc:
+                return
+            last = doc.get("last")
+            game = {"waiting": doc["waiting"], "used": set(doc["used"]),
+                    "last": int(last) if last is not None else None,
+                    "chain": doc.get("chain", 0)}
+            if doc["mode"] == "en":
+                result = nk.en_move(game, content, message.author.id)
+                word = content.strip().lower()
+            else:
+                result = nk.vn_move(game, content, message.author.id)
+                word = noi_tu.normalize(content)
+            if result == "ignore":
+                return
+            if result == "wrong":
+                # Sai âm/lặp từ/tự nối/từ lạ: X rõ, chain giữ nguyên.
+                await self._react_mark(message, ok=False)
+                return
+            if result == "win":
+                await self._win(message, word, doc["mode"])
+                await self._react_mark(message, ok=True)
+                return
+            self.store.put("games", str(message.channel.id), {
+                "mode": doc["mode"], "waiting": game["waiting"],
+                "used": sorted(game["used"]), "last": game["last"],
+                "chain": game["chain"]})
+            user = self._user(message.author.id)
+            user["noitu_moves"] = int(user.get("noitu_moves", 0)) + 1
+            self._save(user)
+            await self._react_mark(message, ok=True)

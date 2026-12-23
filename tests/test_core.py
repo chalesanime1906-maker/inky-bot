@@ -177,7 +177,7 @@ def test_neko_en_chain():
     from inky import neko_logic as nk
     words = {"apple", "egg", "grape", "eagle"}
     game = {"waiting": "e", "used": {"apple"}, "last": None, "chain": 0}
-    assert nk.en_move(game, "hello", 1, words) == "ignore"
+    assert nk.en_move(game, "hello", 1, words) == "wrong"  # sai chữ chờ
     assert nk.en_move(game, "elephant", 1, words) == "wrong"  # không trong kho
     assert nk.en_move(game, "egg", 1, words) == "ok"
     assert nk.en_move(game, "grape", 1, words) == "wrong"  # tự nối
@@ -288,3 +288,32 @@ def test_yan5_emoji_files():
         assert path.stat().st_size < 256 * 1024, name
         if name in ANIMATED_EMOJI:
             assert path.suffix == ".gif", name
+
+
+def test_noitu_repeat_self_and_wrong_syllable_rejected():
+    from inky import neko_logic as nk
+    dictionary = {"loài": ["loài người"], "người": ["người loài", "người nhà"],
+                  "nhà": ["nhà hát"], "hát": ["hát hay"], "hay": []}
+    game = {"waiting": "loài", "used": {"chủng loài"}, "last": None,
+            "chain": 0}
+    # Từ lạ/sai âm chờ: wrong (X), chain không đổi.
+    assert nk.vn_move(game, "loài cá", 1, dictionary) == "wrong"
+    assert nk.vn_move(game, "loại cá", 1, dictionary) == "wrong"
+    assert game["waiting"] == "loài" and game["chain"] == 0
+    assert nk.vn_move(game, "Loài Người", 1, dictionary) == "ok"
+    # Cùng người nối tiếp: wrong dù từ hợp lệ.
+    assert nk.vn_move(game, "người nhà", 1, dictionary) == "wrong"
+    assert game["waiting"] == "người" and game["last"] == 1
+    assert nk.vn_move(game, "người loài", 2, dictionary) == "win"  # loài người đã dùng, cụt
+    # Lặp từ đã đặt trong ván: wrong dù khớp âm chờ, chain giữ nguyên.
+    assert nk.vn_move(game, "loài người", 1, dictionary) == "wrong"
+    assert game["waiting"] == "loài" and game["chain"] == 2
+    assert nk.vn_move(game, "chat thường thôi", 1, dictionary) == "ignore"
+    # EN: lặp từ + tự nối + sai chữ đều wrong.
+    words = {"apple", "egg", "grape", "eagle", "emu"}
+    game = {"waiting": "e", "used": {"apple"}, "last": None, "chain": 0}
+    assert nk.en_move(game, "egg", 1, words) == "ok"
+    assert nk.en_move(game, "grape", 1, words) == "wrong"  # tự nối
+    assert nk.en_move(game, "grape", 2, words) == "ok"
+    assert nk.en_move(game, "egg", 1, words) == "wrong"  # lặp từ
+    assert game["waiting"] == "e" and game["chain"] == 2
