@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: inky-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: GUILD_ID
+        value: "1584611519042162832"
+      - key: PYTHON_VERSION
+        value: "3.12.0"
