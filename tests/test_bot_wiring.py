@@ -59,7 +59,7 @@ def test_taixiu_view_20_buttons_and_no_params():
     cog = bot.get_cog("Neko")
     view = TaiXiuView(cog)
     labels = [b.label for b in view.children]
-    assert labels[:4] == ["Xỉu", "Tài", "Chẵn", "Lẻ"]
+    assert labels[:4] == ["Xỉu (3-10)", "Tài (11-18)", "Chẵn", "Lẻ"]
     assert labels[4:] == [f"Số {n}" for n in range(3, 19)]
     assert len(view.children) == 20
     assert all(not b.disabled for b in view.children)
@@ -96,7 +96,7 @@ def test_bet_buttons_open_modal_immediately():
         async def send_message(self, *a, **k):
             sent["msg"] = a
 
-    for view, label, mid in ((TaiXiuView(neko), "Tài", 111),
+    for view, label, mid in ((TaiXiuView(neko), "Tài (11-18)", 111),
                              (BauCuaView(games), "Cua", 222)):
         sent.clear()
         button = next(b for b in view.children if b.label == label)
@@ -119,3 +119,33 @@ def test_animated_emoji_files_and_names():
         assert getattr(im, "n_frames", 1) > 5
         assert (d / f"{name}.gif").stat().st_size < 256_000
     assert not (d / "inky_loading.gif").exists()
+
+
+def test_neko_layout_embeds_and_buttons():
+    """Bố cục y hệt Neko: embed gọn, nút đúng màu/nhãn/emoji."""
+    import discord
+    from inky.cogs_games import BauCuaView
+    from inky.cogs_neko import TaiXiuView
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    room = {"deadline": 9999999999, "bets": []}
+    e = neko.taixiu_embed(room)
+    assert e.title == "🎲 Tài Xỉu Inky - Nhà cái đến từ Châu Á! 🔥🔥🔥"
+    assert not e.fields and not e.footer.text
+    locked = neko.taixiu_embed(room, locked=True)
+    assert locked.title == "🎲 Tài Xỉu Inky - Đã khóa cược!"
+    be = games.baucua_embed(room)
+    assert be.title.startswith("🦀 Bầu Cua Inky")
+    assert not be.fields and not be.footer.text
+    assert games.baucua_embed(room, locked=True).title == \
+        "🦀 Bầu Cua Inky - Đã khóa cược!"
+    styles = [b.style for b in TaiXiuView(neko).children]
+    assert styles[:4] == [discord.ButtonStyle.success] * 2 + \
+        [discord.ButtonStyle.danger] * 2
+    assert all(s == discord.ButtonStyle.primary for s in styles[4:])
+    rows = [b.row for b in TaiXiuView(neko).children]
+    assert rows == [0]*4 + [1]*5 + [2]*5 + [3]*5 + [4]
+    bc = BauCuaView(games).children
+    assert [b.label for b in bc] == ["Nai", "Bầu", "Gà", "Cá", "Cua", "Tôm"]
+    assert all(b.emoji for b in bc)
+    assert all(b.style == discord.ButtonStyle.primary for b in bc)

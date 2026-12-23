@@ -48,7 +48,7 @@ class Games(commands.Cog):
         return self.emoji.get(name, guild) if self.emoji else ""
 
     def gold(self, guild=None):
-        return self.em("yan2_gold", guild)
+        return self.em("yan3_gold", guild)
 
     def _user(self, uid):
         return self.store.user(uid)
@@ -72,38 +72,49 @@ class Games(commands.Cog):
     # -- Bầu cua: phòng 30s, 6 nút, modal Gold --------------------------------
     @commands.hybrid_command(name="baucua", description="Mở phòng bầu cua")
     async def baucua(self, ctx):
+        for room in self.store.list_all("baucua_rooms"):
+            if room.get("status") == "open" \
+                    and room.get("channel_id") == ctx.channel.id \
+                    and time.time() < room["deadline"]:
+                left = max(0, int(room["deadline"] - time.time()))
+                return await ctx.send(
+                    f"🦀 Phòng bầu cua đang mở rồi, còn **{left} giây** "
+                    "để cược ở tin phía trên nhé.", ephemeral=True)
+        if ctx.interaction:
+            await ctx.defer()
         room_id = uuid.uuid4().hex[:10]
         room = {"channel_id": ctx.channel.id, "status": "open",
                 "deadline": time.time() + gl.BAUCUA_SECONDS, "bets": []}
         self.store.put("baucua_rooms", room_id, room)
         msg = await ctx.send(embed=self.baucua_embed(room, ctx.guild),
-                             view=BauCuaView(self))
-        room["message_id"] = msg.id
+                             view=BauCuaView(self, ctx.guild))
+        countdown = await ctx.send(f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
+        shake = self.em("yan2_shake", ctx.guild)
+        dice_msg = await ctx.send(f"{shake} {shake} {shake}")
+        room.update(message_id=msg.id, countdown_id=countdown.id,
+                    dice_id=dice_msg.id)
         self.store.put("baucua_rooms", room_id, room)
         self._schedule(f"bc:{room_id}", self._baucua_countdown(room_id))
 
     def baucua_embed(self, room, guild=None, locked=False):
-        left = max(0, int(room["deadline"] - time.time()))
-        bets = room.get("bets", [])
-        lines = [f"<@{b['user_id']}> cược **{b['amount']:,}** "
-                 f"{self.gold(guild)} vào "
-                 f"{self.em('yan2_' + b['choice'], guild)} "
-                 f"**{gl.BAUCUA_LABELS[b['choice']]}**" for b in bets]
-        status = (f"{self.em('yan2_no', guild)} **Đã khóa cược!**" if locked
-                  else f"{self.em('yan2_spin', guild)} Còn **{left} giây** "
-                       "để cược.")
-        icons = " ".join(f"{self.em('yan2_' + c, guild)} "
-                         f"{gl.BAUCUA_LABELS[c]}" for c in gl.BAUCUA)
-        e = discord.Embed(
-            title=f"{self.em('yan2_cua', guild)} Bầu Cua Inky",
-            description=(f"{status}\n{icons}\nBấm nút con vật để cược. "
-                         "Trúng 1/2/3 con nhận vốn + 1/2/3 lần cược. "
-                         f"Tối đa **{gl.BAUCUA_MAX_BET:,}** Gold/lần."),
-            color=GREEN)
-        e.add_field(name=f"{self.em('yan2_bag', guild)} Cược trong phòng",
-                    value="\n".join(lines) or "Chưa ai cược.", inline=False)
-        e.set_footer(text="Động Yan của Inky 🖤")
-        return e
+        if locked:
+            return discord.Embed(
+                title="🦀 Bầu Cua Inky - Đã khóa cược!",
+                description="Đã hết thời gian đặt cược. Đang lắc bầu cua...",
+                color=discord.Color.dark_grey())
+        return discord.Embed(
+            title="🦀 Bầu Cua Inky - Nhà cái đến từ Việt Nam! 🔥🔥🔥",
+            description=(
+                "Chọn **Nai, Bầu, Gà, Cá, Cua, Tôm** để đặt cược.\n"
+                "Sau khi chọn, nhập số gold bạn muốn cược (tối đa "
+                f"{gl.BAUCUA_MAX_BET:,} {self.gold(guild)}).\n"
+                "• Nếu bot đứng, hãy sử dụng lại lệnh (không cược) để "
+                "tiếp tục ván chơi\n"
+                "⚠️ **LƯU Ý:** Không spam bấm nút để tránh lập form làm "
+                "độn tiền cược!\n"
+                "Trò chơi sẽ bắt đầu ngay lập tức và đếm ngược "
+                "**30 giây**."),
+            color=BLUE)
 
     def baucua_room_by_message(self, message_id):
         for room in self.store.list_all("baucua_rooms"):
@@ -141,12 +152,6 @@ class Games(commands.Cog):
             f"**{amount:,}** {self.gold(interaction.guild)} Gold vào "
             f"{self.em('yan2_' + choice, interaction.guild)} "
             f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
-        try:
-            msg = await interaction.channel.fetch_message(room["message_id"])
-            await msg.edit(embed=self.baucua_embed(room, interaction.guild),
-                           view=BauCuaView(self))
-        except discord.HTTPException:
-            pass
 
     async def _baucua_countdown(self, room_id):
         while True:
@@ -161,12 +166,11 @@ class Games(commands.Cog):
             if room and room.get("status") == "open" \
                     and time.time() < room["deadline"]:
                 channel = self.bot.get_channel(room["channel_id"])
-                if channel and room.get("message_id"):
+                if channel and room.get("countdown_id"):
                     try:
-                        msg = await channel.fetch_message(room["message_id"])
-                        await msg.edit(
-                            embed=self.baucua_embed(room, channel.guild),
-                            view=BauCuaView(self))
+                        left = max(0, int(room["deadline"] - time.time()))
+                        msg = await channel.fetch_message(room["countdown_id"])
+                        await msg.edit(content=f"Đếm ngược: {left} giây")
                     except discord.HTTPException:
                         pass
 
@@ -184,11 +188,24 @@ class Games(commands.Cog):
                 msg = await channel.fetch_message(room["message_id"])
                 await msg.edit(
                     embed=self.baucua_embed(room, channel.guild, locked=True),
-                    view=BauCuaView(self, disabled=True))
+                    view=BauCuaView(self, channel.guild, disabled=True))
+            except discord.HTTPException:
+                pass
+        if room.get("countdown_id"):
+            try:
+                cd = await channel.fetch_message(room["countdown_id"])
+                await cd.delete()
             except discord.HTTPException:
                 pass
         shake = self.em("yan2_shake", channel.guild)
-        loading = await channel.send(f"{shake} {shake} {shake}")
+        loading = None
+        if room.get("dice_id"):
+            try:
+                loading = await channel.fetch_message(room["dice_id"])
+            except discord.HTTPException:
+                loading = None
+        if loading is None:
+            loading = await channel.send(f"{shake} {shake} {shake}")
         await asyncio.sleep(2)
         dice = [random.choice(gl.BAUCUA) for _ in range(3)]
         faces = " ".join(self.em("yan2_" + d, channel.guild) for d in dice)
@@ -287,7 +304,7 @@ class Games(commands.Cog):
         self._save(user)
         label = {"up": "Sấp", "ngua": "Ngửa"}
         await ctx.send(
-            f"{self.em('yan2_coin', ctx.guild)} Xu ra **{label[result]}**! "
+            f"{self.em('yan3_gold', ctx.guild)} Xu ra **{label[result]}**! "
             f"{ctx.author.mention} "
             + (f"thắng **+{amount:,}** {self.gold(ctx.guild)} Gold"
                if won else
@@ -1014,13 +1031,16 @@ class BauCuaModal(discord.ui.Modal):
 class BauCuaView(discord.ui.View):
     """6 nút Nai Bầu Gà Cá Cua Tôm, persistent qua restart."""
 
-    def __init__(self, cog, disabled=False):
+    def __init__(self, cog, guild=None, disabled=False):
         super().__init__(timeout=None)
         self.cog = cog
         for i, choice in enumerate(gl.BAUCUA):
+            raw = cog.em("yan2_" + choice, guild)
+            emoji = discord.PartialEmoji.from_str(raw) \
+                if raw.startswith("<") else raw
             button = discord.ui.Button(
-                label=gl.BAUCUA_LABELS[choice],
-                style=discord.ButtonStyle.success,
+                label=gl.BAUCUA_LABELS[choice], emoji=emoji,
+                style=discord.ButtonStyle.primary,
                 custom_id=f"yan2_baucua:{choice}",
                 row=i // 3, disabled=disabled)
             button.callback = self._make(choice)
