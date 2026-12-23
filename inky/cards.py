@@ -43,3 +43,26 @@ def render_welcome_card(name: str, member_count: int) -> bytes:
     d.text((50, 205), f"Cậu là thành viên thứ {member_count}. Đọc luật, "
            "chọn vai trò rồi ở lại với Inky nhé 🖤", font=_font(27), fill=MUTED)
     return _png(img)
+
+
+def render_vua_card(letters: str, round_no: int, total: int = 5) -> bytes:
+    """Ảnh Vua Tiếng Việt: ô chữ cái xáo trộn kiểu thẻ Yan tối."""
+    tiles = list(letters.upper())
+    tile, gap, pad = 86, 14, 50
+    w = max(900, pad * 2 + len(tiles) * (tile + gap) - gap)
+    img = _canvas(w, 340)
+    d = ImageDraw.Draw(img)
+    d.text((pad, 36), f"VUA TIẾNG VIỆT — Hiệp {round_no}/{total}",
+           font=_font(38, True), fill=TEXT)
+    d.text((pad, 92), "Sắp xếp các chữ cái thành từ có nghĩa, gõ đáp án vào kênh!",
+           font=_font(25), fill=MUTED)
+    x = pad
+    for ch in tiles:
+        d.rounded_rectangle([x, 150, x + tile, 150 + tile], radius=16,
+                            fill=(38, 16, 28), outline=ACCENT, width=3)
+        box = d.textbbox((0, 0), ch, font=_font(46, True))
+        d.text((x + (tile - (box[2] - box[0])) / 2 - box[0],
+                150 + (tile - (box[3] - box[1])) / 2 - box[1]),
+               ch, font=_font(46, True), fill=TEXT)
+        x += tile + gap
+    return _png(img)

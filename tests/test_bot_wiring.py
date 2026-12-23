@@ -14,6 +14,7 @@ EXPECTED_COMMANDS = {
     "ticketpanel", "close", "giveaway", "reroll", "announce", "schedule",
     "schedules", "unschedule", "pickroles", "trigger", "tag", "snipe",
     "mute", "unmute", "clear", "lock", "unlock",
+    "daily", "bal", "goldtop", "taixiu", "taixiustats", "vuatiengviet",
 }
 REMOVED_COMMANDS = {"rank", "top", "quest", "topweek", "level"}
 
@@ -28,7 +29,7 @@ def test_bot_builds_with_all_commands():
     bot = _ready_bot()
     names = {c.name for c in bot.commands}
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
-    assert set(bot.cogs) == {"Moderation", "Community", "Stats"}
+    assert set(bot.cogs) == {"Moderation", "Community", "Stats", "Neko"}
     assert not (REMOVED_COMMANDS & names)
     # Slash: mọi lệnh chính có mặt trong app command tree (guild sync khi chạy)
     import discord
@@ -42,4 +43,4 @@ def test_prefix_is_iy():
     bot = _ready_bot()
     bot._connection.user = SimpleNamespace(id=1)
     prefixes = bot.command_prefix(bot, None)
-    assert "iy " in prefixes
+    assert "iy " in prefixes and "N" in prefixes and "n" in prefixes

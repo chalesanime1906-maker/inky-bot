@@ -1,4 +1,4 @@
-"""Thống kê kênh, YouTube stats, nối từ."""
+"""Thống kê kênh, YouTube stats. (Nối từ ở cogs_neko.)"""
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -7,7 +7,7 @@ import aiohttp
 import discord
 from discord.ext import commands
 
-from . import config, noi_tu, util
+from . import config, util
 from .common import embed, staff_only
 
 
@@ -15,7 +15,6 @@ class Stats(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.store = bot.store
-        self._games: dict[int, dict] = {}  # channel_id -> {waiting, used, last}
 
     # -- thống kê kênh ----------------------------------------------------
     @commands.Cog.listener()
@@ -27,7 +26,6 @@ class Stats(commands.Cog):
         key = str(message.channel.id)
         doc["counts"][key] = doc["counts"].get(key, 0) + 1
         self.store.put("channel_stats", day, doc)
-        await self._noitu_on_message(message)
 
     @commands.hybrid_command(name="stats", description="Thống kê kênh hôm nay", aliases=["thongke"])
     async def stats(self, ctx):
@@ -106,53 +104,3 @@ class Stats(commands.Cog):
             return await ctx.send("Channel ID dạng UC… (24 ký tự).")
         self.store.put("config", "youtube", {"channel_id": channel_id})
         await ctx.send(f"Đã đặt kênh YouTube `{channel_id}`.")
-
-    # -- nối từ -----------------------------------------------------------
-    @commands.hybrid_group(name="noitu", description="Chơi nối từ", invoke_without_command=True)
-    async def noitu(self, ctx):
-        await ctx.send("`/noitu start` bắt đầu ván, `/noitu stop` dừng, "
-                       "`/goiy <âm>` xin gợi ý từ bẫy.")
-
-    @noitu.command(name="start", description="Bắt đầu ván nối từ")
-    async def noitu_start(self, ctx):
-        opening = noi_tu.random_opening()
-        self._games[ctx.channel.id] = {
-            "waiting": opening.split()[1], "used": {opening}, "last": None}
-        await ctx.send(f"🔤 Ván nối từ bắt đầu: **{opening}**\n"
-                       f"Nối tiếp âm **{opening.split()[1]}** đi nào.")
-
-    @noitu.command(name="stop", description="Dừng ván nối từ")
-    async def noitu_stop(self, ctx):
-        self._games.pop(ctx.channel.id, None)
-        await ctx.send("Đã dừng ván nối từ.")
-
-    @commands.hybrid_command(name="goiy", description="Gợi ý từ nối từ")
-    async def goiy(self, ctx, syllable: str):
-        word = noi_tu.suggest(syllable)
-        await ctx.send(f"💡 Âm **{syllable}**: **{word}**" if word
-                       else f"Âm **{syllable}** cụt đường rồi.")
-
-    async def _noitu_on_message(self, message: discord.Message):
-        game = self._games.get(message.channel.id)
-        if not game or message.author.id == game["last"]:
-            return
-        word = noi_tu.normalize(message.content)
-        if len(word.split()) != 2 or not noi_tu.follows(word, game["waiting"]):
-            return
-        if word in game["used"] or not noi_tu.is_valid(word):
-            await message.add_reaction("❌")
-            return
-        await message.add_reaction("✅")
-        game["used"].add(word)
-        reply = noi_tu.suggest(word.split()[1], game["used"])
-        if not reply:
-            await message.channel.send(
-                f"🏆 {message.author.mention} thắng ván nối từ với "
-                f"**{word}**! Âm **{word.split()[1]}** cụt đường rồi.")
-            self._games.pop(message.channel.id, None)
-            return
-        game["used"].add(reply)
-        game["waiting"] = reply.split()[1]
-        game["last"] = None  # bot vừa nối, ai cũng nối tiếp được
-        await message.channel.send(
-            f"**{reply}** — nối âm **{game['waiting']}** đi.")

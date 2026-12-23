@@ -5,6 +5,7 @@ from discord.ext import commands
 from . import config
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
+from .cogs_neko import Neko, TaiXiuView
 from .cogs_stats import Stats
 from .common import embed
 from .store import make_store
@@ -12,7 +13,10 @@ from .store import make_store
 HELP_FIELDS = [
     ("📊 Thống kê", "`/stats` • `/yt`", True),
     ("💌 Cộng đồng", "`/confess` • `/birthday` • `/birthdays`", True),
-    ("🔤 Nối từ", "`/noitu start` • `/noitu stop` • `/goiy`", True),
+    ("🔤 Nối từ kiểu Neko",
+     "`/noitu start` • `/noitu english` • `start!` Vua Tiếng Việt", True),
+    ("🪙 Gold & tài xỉu",
+     "`Ndaily` • `Nbal` • `/taixiu 100` • `/goldtop`", True),
     ("👀 Khác", "`/snipe` • `/tag` • `/ping`", True),
     ("🛡️ Ban kỷ luật",
      "`/mute` `/unmute` `/clear` `/lock` `/unlock` • `/trigger add`", False),
@@ -30,20 +34,24 @@ class InkyBot(commands.Bot):
         intents.members = True
         super().__init__(
             command_prefix=commands.when_mentioned_or(
-                f"{config.PREFIX} ", f"{config.PREFIX.capitalize()} "),
+                f"{config.PREFIX} ", f"{config.PREFIX.capitalize()} ",
+                "N", "n", "N ", "n "),  # N/n cho phần Neko: Ndaily, Nbal…
             intents=intents, help_command=None)
         self.store = make_store()
         self.tree.on_error = self.on_app_command_error
 
     async def setup_hook(self):
         community = Community(self)
+        neko = Neko(self)
         await self.add_cog(Moderation(self))
+        await self.add_cog(neko)
         await self.add_cog(community)
         await self.add_cog(Stats(self))
         # View persistent để nút/select sống qua restart.
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
         self.add_view(CloseTicketView(community))
+        self.add_view(TaiXiuView(neko))
         # Slash đồng bộ riêng guild Động Yan: hiện ngay, không chờ global.
         guild = discord.Object(id=config.GUILD_ID)
         self.tree.copy_global_to(guild=guild)
@@ -88,7 +96,7 @@ def build_bot() -> InkyBot:
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
         await ctx.send(embed=embed("🖤 Lệnh của Inky",
-                                   "Bot hỗ trợ quản lý Động Yan. Prefix `iy` vẫn dùng dự phòng.",
+                                   "Bot hỗ trợ quản lý Động Yan + game kiểu Neko. Prefix `iy`, phần Neko dùng `N` (Ndaily, Nbal).",
                                    fields=HELP_FIELDS))
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")

@@ -19,3 +19,7 @@ Chỉ giữ cụm đúng 2 âm tiết tiếng Việt viết thường, bỏ tên
 ký tự lạ/nước ngoài và mục hỏng; âm tiết được đối chiếu với danh sách âm
 tiết tiếng Việt của Hunspell vi_VN. Từ đã kiểm chứng trong game giữ ở đầu
 mỗi nhóm. Từ trong wordlist chưa chắc được bot Neko trong game chấp nhận hết.
+
+Kho nối từ tiếng Anh `english_words.txt.gz` (~315k từ, lọc 3–12 chữ cái)
+từ danh sách words_alpha của dwyl/english-words
+(https://github.com/dwyl/english-words).

@@ -107,3 +107,70 @@ def test_default_store_path_env(monkeypatch, tmp_path):
 def test_cards_render_png():
     welcome = cards.render_welcome_card("Thành viên mới", 70)
     assert welcome.startswith(b"\x89PNG")
+
+
+def test_neko_daily_streak_and_gold():
+    from datetime import date, timedelta
+    from inky import neko_logic as nk
+    user = {}
+    assert nk.claim_daily(user, date(2026, 12, 23)) == (1000, 1)
+    assert nk.claim_daily(user, date(2026, 12, 23)) is None  # đã nhận
+    assert nk.claim_daily(user, date(2026, 12, 24)) == (1100, 2)  # chuỗi
+    assert nk.claim_daily(user, date(2026, 12, 27)) == (1000, 1)  # đứt chuỗi
+    assert nk.gold_of(user) == 3100
+
+
+def test_neko_taixiu_settle_and_history():
+    from inky import neko_logic as nk
+    assert nk.taixiu_side([6, 6, 5]) == "tai"
+    assert nk.taixiu_side([1, 2, 3]) == "xiu"
+    assert nk.taixiu_side([4, 4, 4]) == "bao"
+    user = {"gold": 900}  # đã trừ cược 100 lúc đặt
+    result = nk.settle_taixiu(user, 100, "tai", [6, 6, 5])
+    assert result["won"] and nk.gold_of(user) == 1100
+    result = nk.settle_taixiu(user, 100, "xiu", [3, 3, 3])  # bão thua
+    assert not result["won"] and user["taixiu"]["plays"] == 2
+    assert user["taixiu"]["wins"] == 1 and len(user["taixiu"]["history"]) == 2
+
+
+def test_neko_vn_chain_win_and_no_self_connect():
+    from inky import neko_logic as nk
+    dictionary = {"sạc": ["sạc pin"], "pin": ["pin sạc"], "nhà": ["nhà hát"],
+                  "hát": ["hát hay"], "hay": []}
+    game = {"waiting": "pin", "used": {"sạc pin"}, "last": None, "chain": 0}
+    assert nk.vn_move(game, "chat thường thôi", 1, dictionary) == "ignore"
+    assert nk.vn_move(game, "pin xyz", 1, dictionary) == "wrong"
+    assert nk.vn_move(game, "pin sạc", 1, dictionary) == "win"  # sạc cụt
+    game = {"waiting": "hát", "used": {"nhà hát"}, "last": 7, "chain": 1}
+    assert nk.vn_move(game, "hát hay", 7, dictionary) == "wrong"  # tự nối
+    assert nk.vn_move(game, "hát hay", 8, dictionary) == "win"
+
+
+def test_neko_vn_opening_has_continuations():
+    from inky import neko_logic as nk
+    dictionary = noi_tu.load_dict()
+    for seed in range(20):
+        opening = nk.vn_opening(rng=random.Random(seed))
+        assert nk.vn_continuations(opening.split()[1], {opening}) >= 8
+
+
+def test_neko_en_chain():
+    from inky import neko_logic as nk
+    words = {"apple", "egg", "grape", "eagle"}
+    game = {"waiting": "e", "used": {"apple"}, "last": None, "chain": 0}
+    assert nk.en_move(game, "hello", 1, words) == "ignore"
+    assert nk.en_move(game, "elephant", 1, words) == "wrong"  # không trong kho
+    assert nk.en_move(game, "egg", 1, words) == "ok"
+    assert nk.en_move(game, "grape", 1, words) == "wrong"  # tự nối
+    assert nk.en_move(game, "grape", 2, words) == "ok"
+    assert nk.en_move(game, "eagle", 1, words) == "win"  # hết từ chữ e chưa dùng
+    assert len(nk.load_english()) > 100000
+
+
+def test_neko_vua_scramble():
+    from inky import neko_logic as nk
+    word = nk.vua_word(rng=random.Random(3))
+    shuffled = nk.scramble(word, random.Random(3))
+    assert sorted(shuffled) == sorted(word.replace(" ", ""))
+    assert shuffled != word.replace(" ", "")
+    assert cards.render_vua_card(shuffled, 1).startswith(b"\x89PNG")
