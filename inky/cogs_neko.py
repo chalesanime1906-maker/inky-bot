@@ -1,6 +1,6 @@
-"""Chức năng kiểu Neko: nối từ VN/EN, Vua Tiếng Việt, Gold, tài xỉu.
+"""Game của Inky: nối từ VN/EN, Vua Tiếng Việt, Gold, tài xỉu.
 
-Slash `/` + prefix `N`/`n` dự phòng (Ndaily, Nbal, Ngold, Ntaixiu…).
+Slash `/` + prefix `iy` dự phòng (iy daily, iy bal, iy gold, iy taixiu…).
 Emoji GoldCoinomy/tuivang/check_nk/no_nk/loadingbc: ưu tiên application
 emoji của bot / emoji cùng tên trong server / ID trong env, không có thì
 unicode. Thả file PNG vào assets/emoji/<tên>.png là bot tự gắn làm
@@ -120,7 +120,7 @@ class Neko(commands.Cog):
         if channel and not self.store.get("games", str(channel.id)):
             await self._open_vn(channel)
 
-    # -- Gold: Ndaily / Nbal / Ngold ---------------------------------------
+    # -- Gold: /daily, /bal (iy daily, iy bal, iy gold) -------------------
     @commands.hybrid_command(name="daily", description="Điểm danh nhận Gold")
     async def daily(self, ctx):
         user = self._user(ctx.author.id)
@@ -168,7 +168,7 @@ class Neko(commands.Cog):
         if nk.gold_of(user) < amount:
             return await ctx.send(
                 f"Không đủ Gold: cậu có {nk.gold_of(user):,}, cược {amount:,}. "
-                "Gõ `Ndaily` điểm danh nhận Gold nhé.")
+                "Gõ `/daily` (hoặc `iy daily`) điểm danh nhận Gold nhé.")
         bet_id = uuid.uuid4().hex[:10]
         self.store.put("taixiu_bets", bet_id, {
             "user_id": ctx.author.id, "amount": amount,
@@ -306,9 +306,9 @@ class Neko(commands.Cog):
             await self._open_vn(message.channel)
 
     # -- Vua Tiếng Việt ------------------------------------------------------
-    @commands.hybrid_command(name="vuatiengviet",
+    @commands.hybrid_command(name="vua",
                              description="Chơi Vua Tiếng Việt 5 hiệp",
-                             aliases=["vua"])
+                             aliases=["vuatiengviet"])
     async def vua_cmd(self, ctx):
         await self._start_vua(ctx.channel)
 
@@ -378,8 +378,6 @@ class Neko(commands.Cog):
         if message.author.bot or not message.guild:
             return
         content = message.content.strip()
-        if content.lower() == "start!":
-            return await self._start_vua(message.channel)
         # Vua Tiếng Việt: đáp án đúng 2 âm tiết.
         vua = self._vua.get(message.channel.id)
         if vua and vua.get("answer") \

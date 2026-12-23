@@ -13,10 +13,10 @@ from .store import make_store
 HELP_FIELDS = [
     ("📊 Thống kê", "`/stats` • `/yt`", True),
     ("💌 Cộng đồng", "`/confess` • `/birthday` • `/birthdays`", True),
-    ("🔤 Nối từ kiểu Neko",
-     "`/noitu start` • `/noitu english` • `start!` Vua Tiếng Việt", True),
+    ("🔤 Nối từ & Vua Tiếng Việt",
+     "`/noitu start` • `/noitu english` • `/vua` (hoặc `iy vua`)", True),
     ("🪙 Gold & tài xỉu",
-     "`Ndaily` • `Nbal` • `/taixiu 100` • `/goldtop`", True),
+     "`/daily` • `/bal` • `/taixiu 100` • `/goldtop`\nDự phòng: `iy daily` • `iy bal` • `iy taixiu 100`", True),
     ("👀 Khác", "`/snipe` • `/tag` • `/ping`", True),
     ("🛡️ Ban kỷ luật",
      "`/mute` `/unmute` `/clear` `/lock` `/unlock` • `/trigger add`", False),
@@ -34,8 +34,7 @@ class InkyBot(commands.Bot):
         intents.members = True
         super().__init__(
             command_prefix=commands.when_mentioned_or(
-                f"{config.PREFIX} ", f"{config.PREFIX.capitalize()} ",
-                "N", "n", "N ", "n "),  # N/n cho phần Neko: Ndaily, Nbal…
+                f"{config.PREFIX} ", f"{config.PREFIX.capitalize()} "),
             intents=intents, help_command=None)
         self.store = make_store()
         self.tree.on_error = self.on_app_command_error
@@ -96,7 +95,7 @@ def build_bot() -> InkyBot:
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
         await ctx.send(embed=embed("🖤 Lệnh của Inky",
-                                   "Bot hỗ trợ quản lý Động Yan + game kiểu Neko. Prefix `iy`, phần Neko dùng `N` (Ndaily, Nbal).",
+                                   "Bot hỗ trợ quản lý Động Yan của Inky. Lệnh slash `/`, dự phòng prefix `iy` (vd `iy daily`, `iy bal`).",
                                    fields=HELP_FIELDS))
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")

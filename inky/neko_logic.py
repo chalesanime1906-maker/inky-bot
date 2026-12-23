@@ -12,7 +12,7 @@ from pathlib import Path
 from . import noi_tu
 
 WIN_GOLD = 850            # thưởng thắng ván nối từ (VN + EN)
-DAILY_BASE = 1000         # điểm danh Ndaily
+DAILY_BASE = 1000         # điểm danh /daily
 DAILY_STREAK_BONUS = 100  # cộng thêm mỗi ngày chuỗi, tối đa +1000
 VUA_ROUNDS = 5
 VUA_ROUND_GOLD = 200      # thắng 1 hiệp Vua Tiếng Việt

@@ -2,7 +2,7 @@
 
 Bot độc quyền cho server **Động Yan của Inky**, kiểu bot nhà riêng của Nhà trẻ:
 một con hỗ trợ quản lý lo ticket, giveaway, thông báo, kiểm duyệt…
-thay vì chục bot rời, cộng game kiểu **Neko**. Lệnh **slash `/`** (gõ `/help`), prefix `iy` dự phòng, phần Neko prefix `N`/`n`,
+thay vì chục bot rời, cộng game nối từ/Gold/tài xỉu. Lệnh **slash `/`** (gõ `/help`), prefix `iy` dự phòng cho mọi lệnh,
 tiếng Việt tông Yan, embed thẻ gọn viền đỏ thẫm đồng bộ. Không cấp độ/XP. Dữ liệu lưu MongoDB,
 token qua biến môi trường — không hard-code secret.
 
@@ -17,9 +17,9 @@ token qua biến môi trường — không hard-code secret.
 | Welcome | Card chào mừng + nút bật/tắt role Ping Video/Event/Gaming/Giveaway ngay trên tin (sống qua restart); `/pickroles` đăng lại bảng nút |
 | Nối từ VN | `/noitu start` bot mở ván (từ mở có nhiều đường nối), người nối người, bot chấm check_nk/no_nk, không tự nối 2 lượt, thắng ván +850 Gold rồi tự mở ván mới; kênh nối・từ luôn có ván khi bot khởi động; `/goiy <âm>` gợi ý từ bẫy (kho 48k từ) |
 | Nối từ EN | `/noitu english` nối theo chữ cái cuối (kho ~315k từ tiếng Anh), thắng +850 Gold, tự mở ván mới |
-| Vua Tiếng Việt | Gõ `start!` (hoặc `/vuatiengviet`): 5 hiệp ảnh chữ xáo trộn, 60 giây/hiệp, thắng hiệp +200 Gold, thắng chung cuộc +850 Gold |
-| Gold | `Ndaily` điểm danh 1.000 Gold + bonus chuỗi ngày, `Nbal`/`Ngold` xem số dư, `/goldtop` bảng đại gia |
-| Tài xỉu | `/taixiu 100` nút Tài/Xỉu/Lịch sử, thắng nhận 2x, bộ ba là bão nhà ăn; `/taixiustats` lịch sử + thống kê |
+| Vua Tiếng Việt | `/vua` (hoặc `iy vua`): 5 hiệp ảnh chữ xáo trộn, 60 giây/hiệp, thắng hiệp +200 Gold, thắng chung cuộc +850 Gold |
+| Gold | `/daily` (hoặc `iy daily`) điểm danh 1.000 Gold + bonus chuỗi ngày, `/bal` (hoặc `iy bal`/`iy gold`) xem số dư, `/goldtop` bảng đại gia |
+| Tài xỉu | `/taixiu 100` (hoặc `iy taixiu 100`) nút Tài/Xỉu/Lịch sử, thắng nhận 2x, bộ ba là bão nhà ăn; `/taixiustats` lịch sử + thống kê |
 | Ticket | `/ticketpanel` menu chọn loại (hỗ trợ/báo cáo/hỏi Inky/giveaway/góp ý) → kênh riêng Ban kỷ luật xem được, nút đóng + lưu transcript vào kênh log |
 | Giveaway | `/giveaway 2h 1 <quà>` thả 🎉 tham gia, không điều kiện, tự quay khi hết giờ, `/reroll <id tin>` |
 | Confession | `/confess <nội dung>` đăng ẩn danh đánh số, bản log riêng chỉ kênh log (Ban kỷ luật) thấy người gửi để chống lạm dụng |

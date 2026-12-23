@@ -14,7 +14,7 @@ EXPECTED_COMMANDS = {
     "ticketpanel", "close", "giveaway", "reroll", "announce", "schedule",
     "schedules", "unschedule", "pickroles", "trigger", "tag", "snipe",
     "mute", "unmute", "clear", "lock", "unlock",
-    "daily", "bal", "goldtop", "taixiu", "taixiustats", "vuatiengviet",
+    "daily", "bal", "goldtop", "taixiu", "taixiustats", "vua",
 }
 REMOVED_COMMANDS = {"rank", "top", "quest", "topweek", "level"}
 
@@ -43,4 +43,9 @@ def test_prefix_is_iy():
     bot = _ready_bot()
     bot._connection.user = SimpleNamespace(id=1)
     prefixes = bot.command_prefix(bot, None)
-    assert "iy " in prefixes and "N" in prefixes and "n" in prefixes
+    assert "iy " in prefixes
+    assert "N" not in prefixes and "n" not in prefixes
+    assert "N " not in prefixes and "n " not in prefixes
+    # Game kiểu Inky: slash + iy, alias iy gold / iy vuatiengviet còn dùng được
+    assert bot.get_command("gold") is bot.get_command("bal")
+    assert bot.get_command("vuatiengviet") is bot.get_command("vua")
