@@ -100,7 +100,7 @@ def test_bet_buttons_open_modal_immediately():
                              (BauCuaView(games), "Cua", 222)):
         sent.clear()
         button = next(b for b in view.children if b.label == label)
-        assert button.custom_id.startswith(("inky_taixiu:", "yan2_baucua:"))
+        assert button.custom_id.startswith(("inky_taixiu:", "yan5_baucua:"))
         interaction = SimpleNamespace(
             message=SimpleNamespace(id=mid), response=Resp())
         asyncio.run(button.callback(interaction))
@@ -113,7 +113,7 @@ def test_animated_emoji_files_and_names():
     from PIL import Image
     from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
     d = _P("inky/assets/emoji")
-    for name in ("yan2_roll", "yan2_shake", "yan2_spin"):
+    for name in ("yan5_roll", "yan5_shake", "yan5_spin"):
         assert name in ANIMATED_EMOJI and name in EMOJI_FALLBACK
         im = Image.open(d / f"{name}.gif")
         assert getattr(im, "n_frames", 1) > 5
@@ -130,15 +130,15 @@ def test_neko_layout_embeds_and_buttons():
     neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
     room = {"deadline": 9999999999, "bets": []}
     e = neko.taixiu_embed(room)
-    assert e.title == "🎲 Tài Xỉu Inky - Nhà cái đến từ Châu Á! 🔥🔥🔥"
+    assert e.title.endswith("Tài Xỉu Inky ✿ Nhà cái Châu Á")
     assert not e.fields and not e.footer.text
     locked = neko.taixiu_embed(room, locked=True)
-    assert locked.title == "🎲 Tài Xỉu Inky - Đã khóa cược!"
+    assert locked.title.endswith("Tài Xỉu Inky · Đã khóa cược")
     be = games.baucua_embed(room)
-    assert be.title.startswith("🦀 Bầu Cua Inky")
+    assert "Bầu Cua Inky" in be.title
     assert not be.fields and not be.footer.text
-    assert games.baucua_embed(room, locked=True).title == \
-        "🦀 Bầu Cua Inky - Đã khóa cược!"
+    assert games.baucua_embed(room, locked=True).title.endswith(
+        "Bầu Cua Inky · Đã khóa cược")
     styles = [b.style for b in TaiXiuView(neko).children]
     assert styles[:4] == [discord.ButtonStyle.success] * 2 + \
         [discord.ButtonStyle.danger] * 2

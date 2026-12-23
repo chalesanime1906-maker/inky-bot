@@ -148,7 +148,7 @@ class Community(commands.Cog):
         counter["n"] += 1
         self.store.put("config", "confession_counter", counter)
         await channel.send(embed=embed(f"💌 Confession #{counter['n']}", text,
-                                       footer="Ẩn danh • Động Yan của Inky 🖤"))
+                                       footer="Ẩn danh • ✿ Động Yan của Inky ♡"))
         log = find_channel(ctx.guild, "log")
         if log:  # chống lạm dụng: chỉ Ban kỷ luật xem được kênh log
             await log.send(embed=embed(

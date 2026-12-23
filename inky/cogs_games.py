@@ -13,7 +13,7 @@ from discord.ext import commands
 from . import games_logic as gl, neko_logic as nk, util
 from .common import embed
 
-BLUE = discord.Color.from_rgb(52, 152, 219)
+BLUE = discord.Color.from_rgb(125, 211, 252)
 GREEN = discord.Color.from_rgb(46, 204, 113)
 RED = discord.Color.from_rgb(231, 76, 60)
 PURPLE = discord.Color.from_rgb(155, 89, 182)
@@ -48,7 +48,7 @@ class Games(commands.Cog):
         return self.emoji.get(name, guild) if self.emoji else ""
 
     def gold(self, guild=None):
-        return self.em("yan4_gold", guild)
+        return self.em("yan5_gold", guild)
 
     def _user(self, uid):
         return self.store.user(uid)
@@ -89,7 +89,7 @@ class Games(commands.Cog):
         msg = await ctx.send(embed=self.baucua_embed(room, ctx.guild),
                              view=BauCuaView(self, ctx.guild))
         countdown = await ctx.send(f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
-        shake = self.em("yan2_shake", ctx.guild)
+        shake = self.em("yan5_shake", ctx.guild)
         dice_msg = await ctx.send(f"{shake} {shake} {shake}")
         room.update(message_id=msg.id, countdown_id=countdown.id,
                     dice_id=dice_msg.id)
@@ -99,18 +99,18 @@ class Games(commands.Cog):
     def baucua_embed(self, room, guild=None, locked=False):
         if locked:
             return discord.Embed(
-                title="🦀 Bầu Cua Inky - Đã khóa cược!",
+                title=f"{self.em('yan5_cua', guild)} Bầu Cua Inky · Đã khóa cược",
                 description="Đã hết thời gian đặt cược. Đang lắc bầu cua...",
-                color=discord.Color.dark_grey())
+                color=discord.Color.from_rgb(196, 181, 253))
         return discord.Embed(
-            title="🦀 Bầu Cua Inky - Nhà cái đến từ Việt Nam! 🔥🔥🔥",
+            title=f"{self.em('yan5_cua', guild)} Bầu Cua Inky ✿ Nhà cái Việt Nam",
             description=(
                 "Chọn **Nai, Bầu, Gà, Cá, Cua, Tôm** để đặt cược.\n"
                 "Sau khi chọn, nhập số gold bạn muốn cược (tối đa "
                 f"{gl.BAUCUA_MAX_BET:,} {self.gold(guild)}).\n"
                 "• Nếu bot đứng, hãy sử dụng lại lệnh (không cược) để "
                 "tiếp tục ván chơi\n"
-                "⚠️ **LƯU Ý:** Không spam bấm nút để tránh lập form làm "
+                "**Lưu ý:** Không spam bấm nút để tránh lập form làm "
                 "độn tiền cược!\n"
                 "Trò chơi sẽ bắt đầu ngay lập tức và đếm ngược "
                 "**30 giây**."),
@@ -148,9 +148,9 @@ class Games(commands.Cog):
         room["bets"] = bets
         self.store.put("baucua_rooms", room_id, room)
         await interaction.response.send_message(
-            f"{self.em('yan2_check', interaction.guild)} Đã cược "
+            f"{self.em('yan5_check', interaction.guild)} Đã cược "
             f"**{amount:,}** {self.gold(interaction.guild)} vào "
-            f"{self.em('yan2_' + choice, interaction.guild)} "
+            f"{self.em('yan5_' + choice, interaction.guild)} "
             f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
 
     async def _baucua_countdown(self, room_id):
@@ -197,7 +197,7 @@ class Games(commands.Cog):
                 await cd.delete()
             except discord.HTTPException:
                 pass
-        shake = self.em("yan2_shake", channel.guild)
+        shake = self.em("yan5_shake", channel.guild)
         loading = None
         if room.get("dice_id"):
             try:
@@ -208,7 +208,7 @@ class Games(commands.Cog):
             loading = await channel.send(f"{shake} {shake} {shake}")
         await asyncio.sleep(2)
         dice = [random.choice(gl.BAUCUA) for _ in range(3)]
-        faces = " ".join(self.em("yan2_" + d, channel.guild) for d in dice)
+        faces = " ".join(self.em("yan5_" + d, channel.guild) for d in dice)
         result = self.baucua_result(room, dice, channel.guild)
         try:
             await loading.edit(content=faces)
@@ -222,7 +222,7 @@ class Games(commands.Cog):
         self.store.delete("baucua_rooms", room_id)
 
     def baucua_result(self, room, dice, guild=None):
-        faces = " ".join(f"{self.em('yan2_' + d, guild)} "
+        faces = " ".join(f"{self.em('yan5_' + d, guild)} "
                          f"**{gl.BAUCUA_LABELS[d]}**" for d in dice)
         lines = [f"Kết quả: {faces}"]
         bets = room.get("bets", [])
@@ -244,11 +244,11 @@ class Games(commands.Cog):
         for uid, row in per_user.items():
             detail = ", ".join(row["d"])
             if row["net"] > 0:
-                lines.append(f"{self.em('yan2_check', guild)} <@{uid}> "
+                lines.append(f"{self.em('yan5_check', guild)} <@{uid}> "
                              f"({detail}) thắng **+{row['net']:,}** "
                              f"{self.gold(guild)}")
             elif row["net"] < 0:
-                lines.append(f"{self.em('yan2_no', guild)} <@{uid}> "
+                lines.append(f"{self.em('yan5_no', guild)} <@{uid}> "
                              f"({detail}) toạch **{row['net']:,}** "
                              f"{self.gold(guild)}")
             else:
@@ -275,15 +275,15 @@ class Games(commands.Cog):
         if payout:
             nk.add_gold(user, payout)
         self._save(user)
-        icons = " | ".join(self.em(f"yan2_{s}", ctx.guild)
+        icons = " | ".join(self.em(f"yan5_{s}", ctx.guild)
                             if s != "seven" else "7️⃣" for s in reels)
-        result = (f"{self.em('yan2_trophy', ctx.guild)} Thắng "
+        result = (f"{self.em('yan5_trophy', ctx.guild)} Thắng "
                   f"**+{payout - amount:,}** {self.gold(ctx.guild)} "
                   f"(x{mult})" if mult else
-                  f"{self.em('yan2_no', ctx.guild)} Toạch **{amount:,}** "
+                  f"{self.em('yan5_no', ctx.guild)} Toạch **{amount:,}** "
                   f"{self.gold(ctx.guild)}")
         await ctx.send(embed=embed(
-            f"{self.em('yan2_star', ctx.guild)} Slot Inky",
+            f"{self.em('yan5_star', ctx.guild)} Slot Inky",
             f"🎰 {icons}\n{ctx.author.mention} cược **{amount:,}** "
             f"{self.gold(ctx.guild)}\n{result}\nSố dư: "
             f"**{nk.gold_of(user):,}** Gold"))
@@ -304,7 +304,7 @@ class Games(commands.Cog):
         self._save(user)
         label = {"up": "Sấp", "ngua": "Ngửa"}
         await ctx.send(
-            f"{self.em('yan4_gold', ctx.guild)} Xu ra **{label[result]}**! "
+            f"{self.em('yan5_gold', ctx.guild)} Xu ra **{label[result]}**! "
             f"{ctx.author.mention} "
             + (f"thắng **+{amount:,}** {self.gold(ctx.guild)}"
                if won else
@@ -324,7 +324,7 @@ class Games(commands.Cog):
         self._save(user)
         faces = " ".join("⚀⚁⚂⚃⚄⚅"[d - 1] for d in dice)
         await ctx.send(
-            f"{self.em('yan2_dice', ctx.guild)} {faces} = **{sum(dice)}** "
+            f"{self.em('yan5_dice', ctx.guild)} {faces} = **{sum(dice)}** "
             f"(cậu đoán {so})\n{ctx.author.mention} "
             + (f"trúng! Thắng **+{amount * 10:,}** {self.gold(ctx.guild)}"
                if won else
@@ -344,7 +344,7 @@ class Games(commands.Cog):
             left = int(plot["ready"] - now)
             state = ("✅ chín, `iy farm harvest`" if left <= 0
                      else f"còn {left // 60} phút {left % 60} giây")
-            lines.append(f"{self.em('yan2_seedling', ctx.guild)} "
+            lines.append(f"{self.em('yan5_seedling', ctx.guild)} "
                          f"{crop['label']}: {state}")
         seeds = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
                           for c, q in farm["seeds"].items() if q)
@@ -356,7 +356,7 @@ class Games(commands.Cog):
         lines.append("`iy farm shop` • `iy farm buy lua 3` • "
                      "`iy farm plant lua` • `iy farm land` mua đất")
         await ctx.send(embed=embed(
-            f"{self.em('yan2_wheat', ctx.guild)} Nông trại của "
+            f"{self.em('yan5_wheat', ctx.guild)} Nông trại của "
             f"{ctx.author.display_name}", "\n".join(lines)))
 
     @farm.command(name="shop", description="Xem shop hạt giống/đất")
@@ -373,7 +373,7 @@ class Games(commands.Cog):
                      f"**{gl.land_price(farm['land'] + 1):,}** Gold "
                      "(`iy farm land`)")
         await ctx.send(embed=embed(
-            f"{self.em('yan2_seedling', ctx.guild)} Shop nông trại",
+            f"{self.em('yan5_seedling', ctx.guild)} Shop nông trại",
             "\n".join(lines)))
 
     @farm.command(name="buy", description="Mua hạt giống")
@@ -390,7 +390,7 @@ class Games(commands.Cog):
         farm = gl.farm_of(user)
         farm["seeds"][hat] = int(farm["seeds"].get(hat, 0)) + soluong
         self._save(user)
-        await ctx.send(f"{self.em('yan2_seedling', ctx.guild)} Đã mua "
+        await ctx.send(f"{self.em('yan5_seedling', ctx.guild)} Đã mua "
                        f"**{soluong} hạt {gl.CROPS[hat]['label']}** "
                        f"(-{cost:,} Gold). Trồng: `iy farm plant {hat}`")
 
@@ -401,7 +401,7 @@ class Games(commands.Cog):
         if error:
             return await ctx.send(error)
         self._save(user)
-        await ctx.send(f"{self.em('yan2_seedling', ctx.guild)} Đã trồng "
+        await ctx.send(f"{self.em('yan5_seedling', ctx.guild)} Đã trồng "
                        f"**{gl.CROPS[hat]['label']}**, chín sau "
                        f"{gl.CROPS[hat]['grow'] // 60} phút.")
 
@@ -414,7 +414,7 @@ class Games(commands.Cog):
         self._save(user)
         text = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
                          for c, q in got.items())
-        await ctx.send(f"{self.em('yan2_wheat', ctx.guild)} Thu hoạch: "
+        await ctx.send(f"{self.em('yan5_wheat', ctx.guild)} Thu hoạch: "
                        f"**{text}**. Bán: `iy farm sell`")
 
     @farm.command(name="sell", description="Bán hết nông sản")
@@ -424,7 +424,7 @@ class Games(commands.Cog):
         if not total:
             return await ctx.send("Không có nông sản để bán.")
         self._save(user)
-        await ctx.send(f"{self.em('yan2_bag', ctx.guild)} Bán nông sản "
+        await ctx.send(f"{self.em('yan5_bag', ctx.guild)} Bán nông sản "
                        f"được **+{total:,}** {self.gold(ctx.guild)}. "
                        f"Số dư **{nk.gold_of(user):,}** Gold.")
 
@@ -456,7 +456,7 @@ class Games(commands.Cog):
                         " (đã có)" if k in data["rods"] else "")
                      for k, r in gl.RODS.items()]
             return await ctx.send(embed=embed(
-                f"{self.em('yan2_rod', ctx.guild)} Craft cần câu",
+                f"{self.em('yan5_rod', ctx.guild)} Craft cần câu",
                 "\n".join(lines) + "\n`iy craft go` để chế tạo/đổi cần."))
         rod = gl.RODS[can]
         if can not in data["rods"]:
@@ -467,7 +467,7 @@ class Games(commands.Cog):
             data["rods"].append(can)
         data["rod"] = can
         self._save(user)
-        await ctx.send(f"{self.em('yan2_rod', ctx.guild)} Đang dùng "
+        await ctx.send(f"{self.em('yan5_rod', ctx.guild)} Đang dùng "
                        f"**{rod['label']}**.")
 
     @commands.hybrid_group(name="fish", description="Câu cá kiếm Gold",
@@ -480,7 +480,7 @@ class Games(commands.Cog):
         self._save(user)
         data = gl.fish_of(user)
         fish = gl.FISH[kind]
-        icon = self.em("yan2_shark" if kind == "ca_map" else "yan2_fish",
+        icon = self.em("yan5_shark" if kind == "ca_map" else "yan5_fish",
                        ctx.guild)
         sold = data.get("autosell") or \
             sum(int(q) for q in data["bag"].values()) >= gl.BAG_MAX
@@ -488,7 +488,7 @@ class Games(commands.Cog):
                 if sold else
                 f"vào túi ({sum(int(q) for q in data['bag'].values())}"
                 f"/{gl.BAG_MAX})")
-        await ctx.send(f"{self.em('yan2_rod', ctx.guild)} "
+        await ctx.send(f"{self.em('yan5_rod', ctx.guild)} "
                        f"{ctx.author.mention} câu được {icon} "
                        f"**{fish['label']}** (sức mạnh {fish['power']}), "
                        f"{tail}.")
@@ -497,7 +497,7 @@ class Games(commands.Cog):
     async def fish_bag(self, ctx):
         user = self._user(ctx.author.id)
         data = gl.fish_of(user)
-        lines = [f"{self.em('yan2_fish', ctx.guild)} {gl.FISH[k]['label']} "
+        lines = [f"{self.em('yan5_fish', ctx.guild)} {gl.FISH[k]['label']} "
                  f"x{q} — bán {gl.FISH[k]['sell']:,}/con, sức mạnh "
                  f"{gl.FISH[k]['power']}"
                  for k, q in data["bag"].items() if q]
@@ -507,7 +507,7 @@ class Games(commands.Cog):
         lines.append("`iy fish sell` bán hết • `iy army add ca_chep` "
                      "cho vào đội")
         await ctx.send(embed=embed(
-            f"{self.em('yan2_bag', ctx.guild)} Túi cá của "
+            f"{self.em('yan5_bag', ctx.guild)} Túi cá của "
             f"{ctx.author.display_name}",
             "\n".join(lines) if len(lines) > 2 else
             "Túi trống.\n" + "\n".join(lines)))
@@ -519,7 +519,7 @@ class Games(commands.Cog):
         if not total:
             return await ctx.send("Túi cá trống.")
         self._save(user)
-        await ctx.send(f"{self.em('yan2_bag', ctx.guild)} Bán cá được "
+        await ctx.send(f"{self.em('yan5_bag', ctx.guild)} Bán cá được "
                        f"**+{total:,}** {self.gold(ctx.guild)}. "
                        f"Số dư **{nk.gold_of(user):,}** Gold.")
 
@@ -539,11 +539,11 @@ class Games(commands.Cog):
         member = member or ctx.author
         user = self._user(member.id)
         data = gl.fish_of(user)
-        lines = [f"{self.em('yan2_fish', ctx.guild)} {gl.FISH[k]['label']} "
+        lines = [f"{self.em('yan5_fish', ctx.guild)} {gl.FISH[k]['label']} "
                  f"(sức mạnh {gl.FISH[k]['power']})"
                  for k in data["army"]]
         await ctx.send(embed=embed(
-            f"{self.em('yan2_shield', ctx.guild)} Đội cá của "
+            f"{self.em('yan5_shield', ctx.guild)} Đội cá của "
             f"{member.display_name}",
             ("\n".join(lines) or "Chưa có cá trong đội.") +
             f"\nTổng sức mạnh: **{gl.army_power(user)}**\n"
@@ -557,7 +557,7 @@ class Games(commands.Cog):
             return await ctx.send(error + " Cá: " +
                                   " ".join(f"`{k}`" for k in gl.FISH))
         self._save(user)
-        await ctx.send(f"{self.em('yan2_shield', ctx.guild)} "
+        await ctx.send(f"{self.em('yan5_shield', ctx.guild)} "
                        f"**{gl.FISH[ca]['label']}** vào đội! Sức mạnh đội: "
                        f"**{gl.army_power(user)}**")
 
@@ -594,7 +594,7 @@ class Games(commands.Cog):
                   for i, (uid, dmg) in enumerate(top, 1)]
         lines.append("`iy boss fight` đánh boss (sức mạnh đội cá quyết định)")
         await ctx.send(embed=embed(
-            f"{self.em('yan2_shark', ctx.guild)} Boss tuần: {boss['name']}",
+            f"{self.em('yan5_shark', ctx.guild)} Boss tuần: {boss['name']}",
             "\n".join(lines)))
 
     @boss.command(name="fight", description="Đánh boss tuần")
@@ -606,7 +606,7 @@ class Games(commands.Cog):
             return await ctx.send(error)
         self._save(user)
         self.store.put("boss", "current", boss)
-        text = (f"{self.em('yan2_sword', ctx.guild)} {ctx.author.mention} "
+        text = (f"{self.em('yan5_sword', ctx.guild)} {ctx.author.mention} "
                 f"gây **{dmg:,}** sát thương lên **{boss['name']}**! "
                 f"HP còn **{boss['hp']:,}/{boss['max_hp']:,}**")
         if boss.get("killed_by"):
@@ -617,7 +617,7 @@ class Games(commands.Cog):
                 nk.add_gold(winner, gold)
                 self._save(winner)
                 lines.append(f"<@{uid}> +**{gold:,}** {self.gold(ctx.guild)}")
-            text += (f"\n{self.em('yan2_trophy', ctx.guild)} **Boss đã bị "
+            text += (f"\n{self.em('yan5_trophy', ctx.guild)} **Boss đã bị "
                      f"hạ!** Chia thưởng:\n" + "\n".join(lines))
         await ctx.send(text)
 
@@ -631,10 +631,10 @@ class Games(commands.Cog):
         self._save(a); self._save(b)
         winner, loser = (ctx.author, member) if a_wins else (member, ctx.author)
         await ctx.send(
-            f"{self.em('yan2_sword', ctx.guild)} {ctx.author.mention} "
+            f"{self.em('yan5_sword', ctx.guild)} {ctx.author.mention} "
             f"(đội {gl.army_power(a)}) vs {member.mention} "
             f"(đội {gl.army_power(b)})\n"
-            f"{self.em('yan2_trophy', ctx.guild)} {winner.mention} thắng! "
+            f"{self.em('yan5_trophy', ctx.guild)} {winner.mention} thắng! "
             f"Elo **+{delta}** (giờ {gl.pvp_of(a if a_wins else b)['elo']}), "
             f"{loser.mention} **-{delta}** elo.")
 
@@ -650,7 +650,7 @@ class Games(commands.Cog):
             lines.append(f"**{i}.** {name} — elo **{u['pvp']['elo']}** "
                          f"(thắng {u['pvp']['wins']}/thua {u['pvp']['losses']})")
         await ctx.send(embed=embed(
-            f"{self.em('yan2_trophy', ctx.guild)} Top PvP",
+            f"{self.em('yan5_trophy', ctx.guild)} Top PvP",
             "\n".join(lines) or "Chưa ai đấu PvP."))
 
     @commands.hybrid_command(name="pvpinfo", description="Xem hồ sơ PvP")
@@ -659,7 +659,7 @@ class Games(commands.Cog):
         user = self._user(member.id)
         stats = gl.pvp_of(user)
         await ctx.send(embed=embed(
-            f"{self.em('yan2_sword', ctx.guild)} PvP của {member.display_name}",
+            f"{self.em('yan5_sword', ctx.guild)} PvP của {member.display_name}",
             f"Elo: **{stats['elo']}** • Thắng **{stats['wins']}** • "
             f"Thua **{stats['losses']}**\nSức mạnh đội cá: "
             f"**{gl.army_power(user)}**"))
@@ -679,7 +679,7 @@ class Games(commands.Cog):
 
     def ww_lobby_embed(self, lobby, guild=None):
         players = "\n".join(f"• <@{uid}>" for uid in lobby["players"])
-        return embed(f"{self.em('yan2_wolf', guild)} Lobby Ma Sói",
+        return embed(f"{self.em('yan5_wolf', guild)} Lobby Ma Sói",
                      f"Chủ phòng <@{lobby['host']}> bấm **Bắt đầu** khi đủ "
                      f"**5-12 người**.\n{players}\n"
                      f"Đã tham gia: **{len(lobby['players'])}**")
@@ -751,11 +751,11 @@ class Games(commands.Cog):
             if role == "soi":
                 mates = ", ".join(f"<@{u}>" for u in wolves if u != uid)
                 extra = f"\nĐồng đội sói: {mates or 'chỉ mình cậu'}"
-            await self._dm(uid, f"{self.em('yan2_wolf')} Vai của cậu: "
+            await self._dm(uid, f"{self.em('yan5_wolf')} Vai của cậu: "
                                 f"**{gl.WW_LABELS[role]}**{extra}\n"
                                 "Giữ bí mật nhé!")
         await channel.send(
-            f"{self.em('yan2_wolf', channel.guild)} **Ma sói bắt đầu!** "
+            f"{self.em('yan5_wolf', channel.guild)} **Ma sói bắt đầu!** "
             f"{len(players)} người chơi, vai đã gửi DM. Đêm đầu tiên buông "
             "xuống...")
         self._schedule(f"ww:{channel.id}", self._ww_night(channel))
@@ -771,7 +771,7 @@ class Games(commands.Cog):
         for uid in alive:
             role = game["roles"][uid]
             if role == "soi":
-                await self._dm(uid, f"{self.em('yan2_moon')} Đêm "
+                await self._dm(uid, f"{self.em('yan5_moon')} Đêm "
                                     f"{game['night']}: chọn người để cắn.",
                                view=TargetView(self, channel.id, "wolf",
                                                [u for u in alive if u != uid]))
@@ -780,11 +780,11 @@ class Games(commands.Cog):
                                view=TargetView(self, channel.id, "seer",
                                                [u for u in alive if u != uid]))
             elif role == "bao_ve":
-                await self._dm(uid, f"{self.em('yan2_shield')} Đêm nay bảo "
+                await self._dm(uid, f"{self.em('yan5_shield')} Đêm nay bảo "
                                     "vệ ai?",
                                view=TargetView(self, channel.id, "guard",
                                                alive))
-        await channel.send(f"{self.em('yan2_moon', channel.guild)} "
+        await channel.send(f"{self.em('yan5_moon', channel.guild)} "
                            f"**Đêm {game['night']}** — sói/tiên tri/bảo vệ "
                            "hành động trong DM (60 giây).")
         await asyncio.sleep(60)
@@ -819,11 +819,11 @@ class Games(commands.Cog):
         if victim and victim in game["alive"]:
             game["alive"].discard(victim)
             await channel.send(
-                f"{self.em('yan2_sun', channel.guild)} Trời sáng. "
+                f"{self.em('yan5_sun', channel.guild)} Trời sáng. "
                 f"**<@{victim}>** ({gl.WW_LABELS[game['roles'][victim]]}) "
                 "đã bị sói cắn đêm qua. 😢")
         else:
-            await channel.send(f"{self.em('yan2_sun', channel.guild)} Trời "
+            await channel.send(f"{self.em('yan5_sun', channel.guild)} Trời "
                                "sáng, đêm qua không ai chết! 🎉")
         if await self._ww_check_end(channel):
             return
@@ -863,7 +863,7 @@ class Games(commands.Cog):
         reveal = "\n".join(f"<@{u}> — {gl.WW_LABELS[r]}"
                            for u, r in game["roles"].items())
         if winner == "soi":
-            text = f"{self.em('yan2_wolf', channel.guild)} **Ma sói thắng!**"
+            text = f"{self.em('yan5_wolf', channel.guild)} **Ma sói thắng!**"
         else:
             text = "🧑 **Dân làng thắng!** Sói bị diệt sạch."
             for uid, role in game["roles"].items():
@@ -890,7 +890,7 @@ class Games(commands.Cog):
 
     def spy_lobby_embed(self, lobby, guild=None):
         players = "\n".join(f"• <@{uid}>" for uid in lobby["players"])
-        return embed(f"{self.em('yan2_spy', guild)} Lobby Spyfall",
+        return embed(f"{self.em('yan5_spy', guild)} Lobby Spyfall",
                      f"Chủ phòng <@{lobby['host']}> bấm **Bắt đầu** khi đủ "
                      f"**4-12 người**. Một người là gián điệp không biết "
                      f"địa điểm, hỏi đáp 8 phút để tìm ra!\n{players}\n"
@@ -903,14 +903,14 @@ class Games(commands.Cog):
         self._spy[channel.id] = game
         for uid in players:
             if uid == spy:
-                await self._dm(uid, f"{self.em('yan2_spy')} Cậu là "
+                await self._dm(uid, f"{self.em('yan5_spy')} Cậu là "
                                     "**GIÁN ĐIỆP**! Không biết địa điểm, "
                                     "nghe hỏi đáp mà đoán, đừng để lộ.")
             else:
                 await self._dm(uid, f"📍 Địa điểm: **{place}**. Tìm gián "
                                     "điệp trong nhóm nhé!")
         await channel.send(
-            f"{self.em('yan2_spy', channel.guild)} **Spyfall bắt đầu!** "
+            f"{self.em('yan5_spy', channel.guild)} **Spyfall bắt đầu!** "
             f"Địa điểm đã gửi DM (gián điệp không biết). Hỏi đáp "
             f"**8 phút**, tố cáo bằng nút bên dưới. Gián điệp đoán đúng "
             "địa điểm bằng nút **Đoán địa điểm** là thắng.",
@@ -952,12 +952,12 @@ class Games(commands.Cog):
                             nk.add_gold(user, 500)
                             self._save(user)
                     await channel.send(
-                        f"{self.em('yan2_trophy', channel.guild)} Bắt đúng "
+                        f"{self.em('yan5_trophy', channel.guild)} Bắt đúng "
                         f"gián điệp <@{uid}>! Địa điểm **{game['place']}**. "
                         "Mọi người còn lại +500 Gold.")
                 else:
                     await channel.send(
-                        f"{self.em('yan2_no', channel.guild)} Tố cáo sai! "
+                        f"{self.em('yan5_no', channel.guild)} Tố cáo sai! "
                         f"<@{uid}> không phải gián điệp. Gián điệp thật là "
                         f"<@{game['spy']}>, địa điểm **{game['place']}**.")
                 break
@@ -974,12 +974,12 @@ class Games(commands.Cog):
             nk.add_gold(user, 1000)
             self._save(user)
             await interaction.response.send_message(
-                f"{self.em('yan2_spy', interaction.guild)} Gián điệp "
+                f"{self.em('yan5_spy', interaction.guild)} Gián điệp "
                 f"<@{game['spy']}> đoán đúng địa điểm **{game['place']}** "
                 "và thắng +1,000 Gold!")
         else:
             await interaction.response.send_message(
-                f"{self.em('yan2_no', interaction.guild)} Gián điệp "
+                f"{self.em('yan5_no', interaction.guild)} Gián điệp "
                 f"<@{game['spy']}> đoán sai (**{guess}**), địa điểm thật "
                 f"**{game['place']}**. Dân thắng!")
 
@@ -996,7 +996,7 @@ class Games(commands.Cog):
         game["owner"] = ctx.author.id
         game_id = uuid.uuid4().hex[:10]
         msg = await ctx.send(
-            f"{self.em('yan2_bomb', ctx.guild)} **Mine** — "
+            f"{self.em('yan5_bomb', ctx.guild)} **Mine** — "
             f"{ctx.author.mention} cược **{amount:,}** "
             f"{self.gold(ctx.guild)}, **{so_min} mìn** trong lưới "
             f"{gl.MINE_SIZE}x{gl.MINE_SIZE}. Bấm ô để mở, rút tiền bằng "
@@ -1008,7 +1008,7 @@ class Games(commands.Cog):
 
     def mine_view_text(self, game, guild=None):
         mult = gl.mine_multiplier(len(game["mines"]), len(game["opened"]))
-        return (f"{self.em('yan2_bomb', guild)} Đã mở "
+        return (f"{self.em('yan5_bomb', guild)} Đã mở "
                 f"**{len(game['opened'])}** ô an toàn • hệ số **x{mult}** • "
                 f"rút được **{gl.mine_cashout(game):,}** Gold")
 
@@ -1035,13 +1035,13 @@ class BauCuaView(discord.ui.View):
         super().__init__(timeout=None)
         self.cog = cog
         for i, choice in enumerate(gl.BAUCUA):
-            raw = cog.em("yan2_" + choice, guild)
+            raw = cog.em("yan5_" + choice, guild)
             emoji = discord.PartialEmoji.from_str(raw) \
                 if raw.startswith("<") else raw
             button = discord.ui.Button(
                 label=gl.BAUCUA_LABELS[choice], emoji=emoji,
                 style=discord.ButtonStyle.primary,
-                custom_id=f"yan2_baucua:{choice}",
+                custom_id=f"yan5_baucua:{choice}",
                 row=i // 3, disabled=disabled)
             button.callback = self._make(choice)
             self.add_item(button)
@@ -1135,13 +1135,13 @@ class SpyView(discord.ui.View):
             button = discord.ui.Button(
                 label=f"Tố cáo {i + 1}",
                 style=discord.ButtonStyle.danger,
-                custom_id=f"yan2_spy:vote:{uid}", row=i // 4)
+                custom_id=f"yan5_spy:vote:{uid}", row=i // 4)
             button.callback = self._make_vote(uid)
             self.add_item(button)
         guess = discord.ui.Button(
             label="Đoán địa điểm (gián điệp)",
             style=discord.ButtonStyle.primary,
-            custom_id="yan2_spy:guess", row=3)
+            custom_id="yan5_spy:guess", row=3)
         guess.callback = self._guess
         self.add_item(guess)
 
@@ -1188,7 +1188,7 @@ class MineView(discord.ui.View):
             self.cog.store.put("mine_games", self.game_id, game)
             if result == "boom":
                 await interaction.response.edit_message(
-                    content=f"{self.cog.em('yan2_bomb', interaction.guild)} "
+                    content=f"{self.cog.em('yan5_bomb', interaction.guild)} "
                             f"**BÙM!** <@{game['owner']}> đạp mìn, mất "
                             f"**{game['bet']:,}** Gold.",
                     view=MineView(self.cog, self.game_id, game))
@@ -1199,7 +1199,7 @@ class MineView(discord.ui.View):
                 nk.add_gold(user, payout)
                 self.cog._save(user)
                 await interaction.response.edit_message(
-                    content=f"{self.cog.em('yan2_trophy', interaction.guild)} "
+                    content=f"{self.cog.em('yan5_trophy', interaction.guild)} "
                             f"Mở sạch lưới! <@{game['owner']}> nhận "
                             f"**{payout:,}** Gold.",
                     view=MineView(self.cog, self.game_id, game))
@@ -1236,6 +1236,6 @@ class MineCashoutView(discord.ui.View):
         self.cog._save(user)
         self.cog.store.delete("mine_games", self.game_id)
         await interaction.response.edit_message(
-            content=f"{self.cog.em('yan2_bag', interaction.guild)} "
+            content=f"{self.cog.em('yan5_bag', interaction.guild)} "
                     f"<@{game['owner']}> rút **{payout:,}** Gold "
                     f"(cược {game['bet']:,}).", view=None)

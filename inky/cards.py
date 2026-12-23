@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 _FONTS = Path(__file__).parent / "assets" / "fonts"
 BG_TOP, BG_BOTTOM = (26, 10, 18), (58, 12, 32)
-ACCENT, TEXT, MUTED = (225, 29, 72), (245, 240, 244), (190, 170, 185)
+ACCENT, TEXT, MUTED = (244, 114, 182), (245, 240, 244), (190, 170, 185)
 
 
 def _font(size: int, bold: bool = False):

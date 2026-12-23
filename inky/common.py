@@ -1,6 +1,6 @@
 """Tiện ích Discord dùng chung: embed thẻ gọn tông Yan tối kiểu bot nhà riêng.
 
-Mọi embed của bot đi qua ``embed()`` để đồng bộ: viền đỏ thẫm, tiêu đề
+Mọi embed của bot đi qua ``embed()`` để đồng bộ: viền sakura pastel, tiêu đề
 rõ kèm icon, footer Động Yan + giờ. Không rank/XP.
 """
 from datetime import datetime, timezone
@@ -10,9 +10,15 @@ from discord.ext import commands
 
 from . import config
 
-YAN = discord.Color.from_rgb(225, 29, 72)       # đỏ thẫm Yan
-YAN_DARK = discord.Color.from_rgb(88, 28, 52)   # tím đen cho log
-FOOTER = "Động Yan của Inky 🖤"
+YAN = discord.Color.from_rgb(244, 114, 182)     # sakura pastel
+SAKURA = YAN
+ROSE = discord.Color.from_rgb(251, 113, 133)
+LAVENDER = discord.Color.from_rgb(196, 181, 253)
+SKY = discord.Color.from_rgb(125, 211, 252)
+MINT = discord.Color.from_rgb(110, 231, 183)
+HONEY = discord.Color.from_rgb(252, 211, 77)
+YAN_DARK = discord.Color.from_rgb(167, 139, 250)  # lavender cho log
+FOOTER = "✿ Động Yan của Inky ♡"
 
 
 def embed(title: str, description: str = "", *, fields=None,
