@@ -260,8 +260,7 @@ class Neko(commands.Cog):
         self.store.put("games", str(ctx.channel.id), {
             "mode": "en", "waiting": opening[-1], "used": [opening],
             "last": None, "chain": 0})
-        await ctx.send(f"🔤 English word chain starts: **{opening}**\n"
-                       f"Next word must start with **{opening[-1]}**.")
+        await ctx.send(f"🔤 **{opening}** — **{opening[-1]}**")
 
     @noitu.command(name="stop", description="Dừng ván nối từ")
     async def noitu_stop(self, ctx):
@@ -279,10 +278,7 @@ class Neko(commands.Cog):
         self.store.put("games", str(channel.id), {
             "mode": "vn", "waiting": opening.split()[1], "used": [opening],
             "last": None, "chain": 0})
-        await channel.send(
-            f"🔤 Ván nối từ bắt đầu: **{opening}**\n"
-            f"Nối tiếp âm **{opening.split()[1]}** đi nào. "
-            f"Thắng ván nhận {nk.WIN_GOLD:,} {self._gold(channel.guild)}!")
+        await channel.send(f"🔤 **{opening}**\nNối **{opening.split()[1]}**")
 
     async def _win(self, message, word, mode):
         user = self._user(message.author.id)
@@ -290,18 +286,15 @@ class Neko(commands.Cog):
         user["noitu_wins"] = int(user.get("noitu_wins", 0)) + 1
         self._save(user)
         await message.channel.send(
-            f"🏆 {message.author.mention} thắng ván nối từ với **{word}**! "
-            f"Nhận **{nk.WIN_GOLD:,}** {self._gold(message.guild)} "
-            f"GoldCoinomy (số dư {nk.gold_of(user):,}).")
+            f"🏆 {message.author.mention} +{nk.WIN_GOLD:,} "
+            f"{self._gold(message.guild)}")
         # Tự mở ván mới ngay như Neko.
         if mode == "en":
             opening = nk.en_opening()
             self.store.put("games", str(message.channel.id), {
                 "mode": "en", "waiting": opening[-1], "used": [opening],
                 "last": None, "chain": 0})
-            await message.channel.send(
-                f"🔤 New game: **{opening}** — next starts with "
-                f"**{opening[-1]}**.")
+            await message.channel.send(f"🔤 **{opening}** — **{opening[-1]}**")
         else:
             await self._open_vn(message.channel)
 
