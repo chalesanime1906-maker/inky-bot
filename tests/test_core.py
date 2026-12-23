@@ -259,3 +259,32 @@ def test_masoi_spyfall_mine():
     assert gl.mine_cashout(game) > 900
     assert gl.mine_open(game, game["mines"][0]) == "boom"
     assert gl.mine_multiplier(3, 5) > gl.mine_multiplier(3, 1) > 0
+
+
+def test_noitu_win_gold_850_persists(tmp_path):
+    from inky import neko_logic as nk
+    path = tmp_path / "inky_store.json"
+    store = JsonFileStore(path)
+    user = store.user(42)
+    nk.claim_daily(user, date(2026, 12, 23))
+    store.save_user(user)
+    assert nk.gold_of(store.user(42)) == 1000
+    # Thắng nối từ VN + EN: mỗi ván +850, ghi bền qua restart.
+    for _ in range(2):
+        user = store.user(42)
+        nk.add_gold(user, nk.WIN_GOLD)
+        store.save_user(user)
+    reopened = JsonFileStore(path)
+    assert nk.WIN_GOLD == 850
+    assert nk.gold_of(reopened.user(42)) == 1000 + 2 * 850
+
+
+def test_yan_emoji_files():
+    from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
+    emoji_dir = Path(__file__).parent.parent / "inky" / "assets" / "emoji"
+    files = {p.stem: p for p in emoji_dir.glob("yan_*.*")}
+    assert set(files) == set(EMOJI_FALLBACK), set(EMOJI_FALLBACK) ^ set(files)
+    for name, path in files.items():
+        assert path.stat().st_size < 256 * 1024, name
+        if name in ANIMATED_EMOJI:
+            assert path.suffix == ".gif", name

@@ -100,7 +100,7 @@ def test_bet_buttons_open_modal_immediately():
                              (BauCuaView(games), "Cua", 222)):
         sent.clear()
         button = next(b for b in view.children if b.label == label)
-        assert button.custom_id.startswith(("inky_taixiu:", "inky_baucua:"))
+        assert button.custom_id.startswith(("inky_taixiu:", "yan_baucua:"))
         interaction = SimpleNamespace(
             message=SimpleNamespace(id=mid), response=Resp())
         asyncio.run(button.callback(interaction))
@@ -113,7 +113,7 @@ def test_animated_emoji_files_and_names():
     from PIL import Image
     from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
     d = _P("inky/assets/emoji")
-    for name in ("inky_roll", "inky_shake", "inky_spin"):
+    for name in ("yan_roll", "yan_shake", "yan_spin"):
         assert name in ANIMATED_EMOJI and name in EMOJI_FALLBACK
         im = Image.open(d / f"{name}.gif")
         assert getattr(im, "n_frames", 1) > 5
