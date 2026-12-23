@@ -1,32 +1,30 @@
 # Bot riêng Động Yan của Inky 🖤
 
 Bot độc quyền cho server **Động Yan của Inky**, kiểu bot nhà riêng của Nhà trẻ:
-một con lo hết cấp độ, nhiệm vụ, ticket, giveaway… thay vì chục bot rời.
-Prefix **`iy`** (gõ `iy help`), tiếng Việt tông Yan. Dữ liệu lưu MongoDB,
+một con hỗ trợ quản lý lo ticket, giveaway, thông báo, kiểm duyệt…
+thay vì chục bot rời. Lệnh **slash `/`** (gõ `/help`), prefix `iy` dự phòng,
+tiếng Việt tông Yan, embed thẻ gọn viền đỏ thẫm đồng bộ. Không cấp độ/XP. Dữ liệu lưu MongoDB,
 token qua biến môi trường — không hard-code secret.
 
 ## Chức năng
 
 | Nhóm | Chi tiết |
 |---|---|
-| Cấp độ | XP chat (15–25, cooldown 60s) + XP voice (10/phút, không tính tự tắt nghe); lên cấp báo ở kênh cấp・độ, tự gắn role mốc 1 Người lạ / 5 Khách quen / 10 Người nhà / 20 Tri kỷ / 30 Không thể rời đi |
-| Rank/top | `iy rank` card ảnh tông Yan tối, `iy top [chat\|voice]`, `iy topweek` top XP tuần + kênh tuần |
-| Daily quest | `iy quest`: 20 tin chat + 30 phút voice mỗi ngày → **x2 XP** đến hết ngày |
-| Trigger/tag | `iy trigger add từ -> câu đáp`, tag bot được đáp kiểu Yan, `iy tag @ai lời nhắn` |
-| Kiểm duyệt | `iy snipe`, `iy mute @ai 10m lý do`, `iy unmute`, `iy clear N`, `iy lock/unlock` |
-| Thống kê | `iy stats` kênh sôi nổi hôm nay + tổng chat/voice; `iy yt` stats kênh YouTube của Inky (có `YOUTUBE_API_KEY` thì hiện sub/view, không thì RSS video mới nhất), `iy ytset UC…` đổi kênh |
-| Thông báo/lịch | `iy announce #kênh nội dung`, `iy schedule 2026-12-25 20:00 #kênh nội dung`, `iy schedules`, `iy unschedule <id>` |
-| Welcome | Card chào mừng + nút bật/tắt role Ping Video/Event/Gaming/Giveaway ngay trên tin (sống qua restart); `iy pickroles` đăng lại bảng nút |
-| Nối từ | `iy noitu start/stop` bot mở ván, chấm ✅/❌, nối lại bằng từ bẫy; `iy goiy <âm>` (từ điển tái dùng từ Himari) |
-| Ticket | `iy ticketpanel` menu chọn loại (hỗ trợ/báo cáo/hỏi Inky/giveaway/góp ý) → kênh riêng Ban kỷ luật xem được, nút đóng + lưu transcript vào kênh log |
-| Giveaway | `iy giveaway 2h 1 5 <quà>` thả 🎉 tham gia, lọc level tối thiểu, tự quay khi hết giờ, `iy reroll <id tin>` |
-| Confession | `iy confess <nội dung>` đăng ẩn danh đánh số, bản log riêng chỉ kênh log (Ban kỷ luật) thấy người gửi để chống lạm dụng |
-| Sinh nhật | `iy birthday 09/02`, `iy birthdays`, 8h sáng chúc + gắn role Sinh nhật trong ngày (nếu server có role đó) |
+| Trigger/tag | `/trigger add`, tag bot được đáp kiểu Yan, `/tag @ai lời nhắn` |
+| Kiểm duyệt | `/snipe`, `/mute @ai 10m lý do`, `/unmute`, `/clear N`, `/lock` `/unlock` |
+| Thống kê | `/stats` kênh sôi nổi hôm nay + kênh tuần; `/yt` stats kênh YouTube của Inky (có `YOUTUBE_API_KEY` thì hiện sub/view, không thì RSS video mới nhất), `/ytset UC…` đổi kênh |
+| Thông báo/lịch | `/announce #kênh nội dung`, `/schedule 2026-12-25 20:00 #kênh nội dung`, `/schedules`, `/unschedule <id>` |
+| Welcome | Card chào mừng + nút bật/tắt role Ping Video/Event/Gaming/Giveaway ngay trên tin (sống qua restart); `/pickroles` đăng lại bảng nút |
+| Nối từ | `/noitu start` `/noitu stop` bot mở ván, chấm ✅/❌, nối lại bằng từ bẫy; `/goiy <âm>` (từ điển tái dùng từ Himari) |
+| Ticket | `/ticketpanel` menu chọn loại (hỗ trợ/báo cáo/hỏi Inky/giveaway/góp ý) → kênh riêng Ban kỷ luật xem được, nút đóng + lưu transcript vào kênh log |
+| Giveaway | `/giveaway 2h 1 <quà>` thả 🎉 tham gia, không điều kiện, tự quay khi hết giờ, `/reroll <id tin>` |
+| Confession | `/confess <nội dung>` đăng ẩn danh đánh số, bản log riêng chỉ kênh log (Ban kỷ luật) thấy người gửi để chống lạm dụng |
+| Sinh nhật | `/birthday 09/02`, `/birthdays`, 8h sáng chúc + gắn role Sinh nhật trong ngày (nếu server có role đó) |
 | Log | Xóa/sửa tin, vào/rời server, ban, tạo/xóa kênh → kênh nhật・ký |
 
-Kênh chức năng: bot tự tìm theo tên (welcome, cấp, nhật, confession, ticket,
-pick, thông…) hoặc đặt ID trong env (xem `.env.example`). Role mốc đổi qua
-`LEVEL_ROLES_JSON` nếu muốn.
+Kênh chức năng: bot tự tìm theo tên (welcome, nhật, confession, ticket,
+pick, thông…) hoặc đặt ID trong env (xem `.env.example`).
+Slash đồng bộ riêng guild Động Yan (`GUILD_ID`) mỗi lần khởi động.
 
 ## 1. Tạo Discord app (bằng Gmail mới)
 
@@ -38,15 +36,14 @@ pick, thông…) hoặc đặt ID trong env (xem `.env.example`). Role mốc đ�
 3. Cùng tab Bot, bật 3 **Privileged Gateway Intents**:
    **Presence** (không bắt buộc), **Server Members Intent**,
    **Message Content Intent** (bắt buộc, thiếu là bot không đọc được lệnh).
-4. Tab **OAuth2 → URL Generator**: scope `bot`, quyền: Manage Roles,
+4. Tab **OAuth2 → URL Generator**: scope `bot` + `applications.commands`, quyền: Manage Roles,
    Manage Channels, Kick Members, Moderate Members, Manage Messages,
    Send Messages, Embed Links, Attach Files, Read Message History,
    Add Reactions, Connect. Mở link sinh ra, mời bot vào **Động Yan của Inky**.
-5. Trong server: kéo role của bot lên **trên** các role mốc level
-   (Người lạ… Không thể rời đi) và role ping, nếu không bot không gắn
+5. Trong server: kéo role của bot lên trên role ping/sinh nhật để gắn
    được role. Cho bot xem kênh nhật・ký/confession/ticket.
 
-## 2. Lưu dữ liệu (XP, quest, ticket…)
+## 2. Lưu dữ liệu (ticket, giveaway, lịch…)
 
 Mặc định bot lưu bền vào file JSON `data/inky_store.json` cạnh thư mục code
 (trên Pika là `dong-yan/data/inky_store.json`), ghi atomic sau mỗi thay đổi
@@ -78,4 +75,4 @@ DISCORD_TOKEN=... MONGODB_URI=... python main.py
 python -m pytest tests/ -q   # test logic + wiring, không cần token
 ```
 
-Vào server gõ `iy help`, `iy rank`, `iy quest`, `iy noitu start` để kiểm tra.
+Vào server gõ `/help`, `/stats`, `/noitu start` để kiểm tra.

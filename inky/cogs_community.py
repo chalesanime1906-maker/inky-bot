@@ -1,5 +1,5 @@
 """Welcome card + nút pick-roles, confession, sinh nhật, ticket theo loại,
-giveaway level + reroll, announce/lịch."""
+giveaway + reroll, announce/lịch."""
 import io
 import random
 import uuid
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import discord
 from discord.ext import commands, tasks
 
-from . import cards, config, util, xp as xpmod
+from . import cards, config, util
 from .common import embed, find_channel, find_role, staff_only
 
 TICKET_TYPES = {
@@ -25,9 +25,12 @@ class PickRolesView(discord.ui.View):
 
     def __init__(self):
         super().__init__(timeout=None)
+        icons = {"Ping Video": "▶️", "Ping Event": "📅",
+                 "Ping Gaming": "🎮", "Ping Giveaway": "🎁"}
         for name in config.PICK_ROLE_NAMES:
             button = discord.ui.Button(
-                label=name, style=discord.ButtonStyle.secondary,
+                label=name, emoji=icons.get(name),
+                style=discord.ButtonStyle.secondary,
                 custom_id=f"inky_pick:{name}")
             button.callback = self._make_callback(name)
             self.add_item(button)
@@ -54,8 +57,10 @@ class TicketSelect(discord.ui.Select):
         self.cog = cog
         super().__init__(
             placeholder="Chọn loại ticket…", custom_id="inky_ticket_select",
-            options=[discord.SelectOption(label=label, value=key)
-                     for key, label in TICKET_TYPES.items()])
+            options=[discord.SelectOption(
+                label=label.split(" ", 1)[1], value=key,
+                emoji=label.split(" ", 1)[0])
+                for key, label in TICKET_TYPES.items()])
 
     async def callback(self, interaction: discord.Interaction):
         await self.cog.open_ticket(interaction, self.values[0])
@@ -102,45 +107,63 @@ class Community(commands.Cog):
                                         member.guild.member_count)
         view = PickRolesView()
         pick = find_channel(member.guild, "pickroles")
-        text = f"Chào mừng {member.mention} đến Động Yan của Inky 🖤"
+        desc = (f"Chào mừng {member.mention} đến **Động Yan của Inky** 🖤\n"
+                "Đọc luật, chọn vai trò rồi ở lại với Inky nhé.")
         if pick:
-            text += f" Ghé {pick.mention} chọn vai trò, hoặc bấm nút dưới đây:"
-        await channel.send(text, file=discord.File(io.BytesIO(png),
-                                                   "welcome.png"), view=view)
+            desc += f"\nGhé {pick.mention} hoặc bấm nút dưới đây:"
+        card = embed("👋 Thành viên mới", desc,
+                     thumbnail=member.display_avatar.url,
+                     image="attachment://welcome.png")
+        await channel.send(file=discord.File(io.BytesIO(png), "welcome.png"),
+                           embed=card, view=view)
 
-    @commands.command(name="pickroles")
+    @commands.hybrid_command(name="pickroles", description="Đăng bảng chọn role thông báo")
     @staff_only()
     async def pickroles(self, ctx):
-        await ctx.send(embed=embed("🏷️ Chọn role thông báo",
-                                   "Bấm nút để bật/tắt role ping."),
-                       view=PickRolesView())
+        await ctx.send(embed=embed(
+            "🏷️ Chọn role thông báo",
+            "Bấm nút để bật/tắt role ping. Inky chỉ gọi khi có việc thôi.",
+            fields=[("▶️ Ping Video", "Video mới của Inky", True),
+                    ("📅 Ping Event", "Sự kiện trong Động", True),
+                    ("🎮 Ping Gaming", "Rủ chơi game", True),
+                    ("🎁 Ping Giveaway", "Giveaway mới", True)]),
+            view=PickRolesView())
 
     # -- confession -------------------------------------------------------
-    @commands.command(name="confess", aliases=["confession"])
+    @commands.hybrid_command(name="confess", description="Gửi confession ẩn danh", aliases=["confession"])
     async def confess(self, ctx, *, text: str):
-        try:
-            await ctx.message.delete()
-        except discord.Forbidden:
-            pass
+        if ctx.interaction:
+            await ctx.defer(ephemeral=True)
+        else:
+            try:
+                await ctx.message.delete()
+            except discord.Forbidden:
+                pass
         channel = find_channel(ctx.guild, "confession")
         if not channel:
-            return await ctx.send("Chưa tìm thấy kênh confession.", delete_after=5)
+            return await ctx.send("Chưa tìm thấy kênh confession.",
+                                  ephemeral=bool(ctx.interaction),
+                                  delete_after=None if ctx.interaction else 5)
         counter = self.store.get("config", "confession_counter") or {"n": 0}
         counter["n"] += 1
         self.store.put("config", "confession_counter", counter)
-        await channel.send(embed=embed(f"💌 Confession #{counter['n']}", text))
+        await channel.send(embed=embed(f"💌 Confession #{counter['n']}", text,
+                                       footer="Ẩn danh • Động Yan của Inky 🖤"))
         log = find_channel(ctx.guild, "log")
         if log:  # chống lạm dụng: chỉ Ban kỷ luật xem được kênh log
             await log.send(embed=embed(
                 "💌 Confession (log riêng)",
                 f"#{counter['n']} bởi {ctx.author.mention}: {text[:500]}"))
+        if ctx.interaction:
+            await ctx.send(f"Đã đăng confession #{counter['n']} ẩn danh.",
+                           ephemeral=True)
 
     # -- sinh nhật --------------------------------------------------------
-    @commands.command(name="birthday", aliases=["sinhnhat"])
+    @commands.hybrid_command(name="birthday", description="Đăng ký sinh nhật DD/MM", aliases=["sinhnhat"])
     async def birthday(self, ctx, day_month: str):
         parsed = util.parse_birthday(day_month)
         if not parsed:
-            return await ctx.send("Dùng: `iy birthday 09/02`")
+            return await ctx.send("Dùng: `/birthday 09/02`")
         day, month = parsed
         self.store.put("birthdays", str(ctx.author.id),
                        {"day": day, "month": month})
@@ -148,7 +171,7 @@ class Community(commands.Cog):
         await ctx.send(f"🎂 Đã nhớ sinh nhật {day:02d}/{month:02d} của "
                        f"{ctx.author.mention} (sắp tới: {nxt:%d/%m/%Y}).")
 
-    @commands.command(name="birthdays")
+    @commands.hybrid_command(name="birthdays", description="Xem sinh nhật sắp tới")
     async def birthdays(self, ctx):
         rows = []
         for doc in self.store.list_all("birthdays"):
@@ -197,12 +220,14 @@ class Community(commands.Cog):
                     "Ở lại Động với Inky thêm một năm nữa nhé 🖤")
 
     # -- ticket -----------------------------------------------------------
-    @commands.command(name="ticketpanel")
+    @commands.hybrid_command(name="ticketpanel", description="Đăng bảng mở ticket")
     @staff_only()
     async def ticketpanel(self, ctx):
         await ctx.send(embed=embed(
             "📩 Mở ticket",
-            "Chọn loại ticket bên dưới, Inky và Ban kỷ luật sẽ vào hỗ trợ."),
+            "Chọn loại ticket bên dưới, Inky và Ban kỷ luật sẽ vào hỗ trợ.",
+            fields=[(label, "Bấm menu để mở kênh riêng", True)
+                    for label in TICKET_TYPES.values()]),
             view=TicketPanelView(self))
 
     async def open_ticket(self, interaction: discord.Interaction, kind: str):
@@ -228,8 +253,10 @@ class Community(commands.Cog):
             "owner_id": interaction.user.id, "kind": kind,
             "opened_at": datetime.now(timezone.utc).isoformat()})
         await channel.send(
-            f"{interaction.user.mention} — {TICKET_TYPES[kind]}\n"
-            "Cậu trình bày ở đây nhé, xong thì bấm nút đóng ticket.",
+            interaction.user.mention,
+            embed=embed(f"📩 {TICKET_TYPES[kind]}",
+                        "Cậu trình bày ở đây nhé, Ban kỷ luật sẽ vào hỗ trợ. "
+                        "Xong thì bấm nút đóng ticket."),
             view=CloseTicketView(self))
         await interaction.response.send_message(
             f"Đã mở {channel.mention} cho cậu.", ephemeral=True)
@@ -246,7 +273,7 @@ class Community(commands.Cog):
         self.store.delete("tickets", str(channel.id))
         await channel.delete(reason=f"Đóng ticket bởi {closer}")
 
-    @commands.command(name="close")
+    @commands.hybrid_command(name="close", description="Đóng ticket hiện tại")
     async def close_cmd(self, ctx):
         if self.store.get("tickets", str(ctx.channel.id)):
             await self.close_ticket(ctx.channel, ctx.author)
@@ -254,25 +281,24 @@ class Community(commands.Cog):
             await ctx.send("Kênh này không phải ticket.")
 
     # -- giveaway ---------------------------------------------------------
-    @commands.command(name="giveaway")
+    @commands.hybrid_command(name="giveaway", description="Mở giveaway")
     @staff_only()
     async def giveaway(self, ctx, duration: str, winners: int,
-                       min_level: int, *, prize: str):
+                       *, prize: str):
         delta = util.parse_duration(duration)
         if not delta:
             return await ctx.send(
-                "Dùng: `iy giveaway 2h 1 5 Phần quà` (thời gian, số trúng, "
-                "level tối thiểu, quà)")
+                "Dùng: `/giveaway 2h 1 Phần quà` (thời gian, số trúng, quà)")
         ends = datetime.now(timezone.utc) + delta
         msg = await ctx.send(embed=embed(
-            "🎁 GIVEAWAY",
-            f"**{prize}**\nThả 🎉 để tham gia • {winners} người trúng • "
-            f"cấp tối thiểu {min_level}\nKết thúc: "
-            f"<t:{int(ends.timestamp())}:R>"))
+            "🎁 GIVEAWAY", f"**{prize}**",
+            fields=[("🎉 Cách tham gia", "Thả 🎉 vào tin này", True),
+                    ("🏆 Số người trúng", str(winners), True),
+                    ("⏰ Kết thúc", f"<t:{int(ends.timestamp())}:R>", True)]))
         await msg.add_reaction("🎉")
         self.store.put("giveaways", str(msg.id), {
             "channel_id": ctx.channel.id, "prize": prize,
-            "winners": winners, "min_level": min_level,
+            "winners": winners,
             "ends_at": ends.isoformat(), "done": False, "winner_ids": []})
 
     async def _draw(self, guild, doc) -> list[int]:
@@ -288,10 +314,8 @@ class Community(commands.Cog):
             if str(reaction.emoji) == "🎉":
                 async for user in reaction.users():
                     if not user.bot:
-                        level = xpmod.level_from_xp(
-                            self.store.user(user.id)["xp"])
-                        entrants.append({"user_id": user.id, "level": level})
-        return util.pick_winners(entrants, doc["winners"], doc["min_level"])
+                        entrants.append({"user_id": user.id})
+        return util.pick_winners(entrants, doc["winners"])
 
     @tasks.loop(minutes=1)
     async def giveaway_loop(self):
@@ -308,12 +332,12 @@ class Community(commands.Cog):
             channel = guild.get_channel(doc["channel_id"])
             if channel:
                 mentions = " ".join(f"<@{i}>" for i in winner_ids) \
-                    or "không ai đủ điều kiện"
+                    or "không ai tham gia"
                 await channel.send(
                     f"🎉 Giveaway **{doc['prize']}** kết thúc! "
                     f"Chúc mừng {mentions}")
 
-    @commands.command(name="reroll")
+    @commands.hybrid_command(name="reroll", description="Quay lại người trúng giveaway")
     @staff_only()
     async def reroll(self, ctx, message_id: int):
         doc = self.store.get("giveaways", str(message_id))
@@ -323,24 +347,26 @@ class Community(commands.Cog):
         doc["winner_ids"] = winner_ids
         self.store.put("giveaways", doc["_id"], doc)
         mentions = " ".join(f"<@{i}>" for i in winner_ids) \
-            or "không ai đủ điều kiện"
+            or "không ai tham gia"
         await ctx.send(f"🔁 Reroll **{doc['prize']}**: {mentions}")
 
     # -- announce / lịch --------------------------------------------------
-    @commands.command(name="announce", aliases=["thongbao"])
+    @commands.hybrid_command(name="announce", description="Đăng thông báo vào kênh", aliases=["thongbao"])
     @staff_only()
     async def announce(self, ctx, channel: discord.TextChannel, *, text: str):
         await channel.send(embed=embed("📣 Thông báo", text))
-        await ctx.send(f"Đã đăng ở {channel.mention}.", delete_after=5)
+        await ctx.send(f"Đã đăng ở {channel.mention}.",
+                       ephemeral=bool(ctx.interaction),
+                       delete_after=None if ctx.interaction else 5)
 
-    @commands.command(name="schedule", aliases=["lich"])
+    @commands.hybrid_command(name="schedule", description="Hẹn giờ đăng thông báo", aliases=["lich"])
     @staff_only()
     async def schedule(self, ctx, when: str, time_: str,
                        channel: discord.TextChannel, *, text: str):
         parsed = util.parse_schedule(f"{when} {time_}")
         if not parsed:
             return await ctx.send(
-                "Dùng: `iy schedule 2026-12-25 20:00 #kênh Nội dung`")
+                "Dùng: `/schedule 2026-12-25 20:00 #kênh Nội dung`")
         sid = uuid.uuid4().hex[:8]
         self.store.put("schedules", sid, {
             "when": parsed.isoformat(), "channel_id": channel.id,
@@ -348,7 +374,7 @@ class Community(commands.Cog):
         await ctx.send(f"🗓️ Đã hẹn `{sid}` lúc {parsed:%d/%m/%Y %H:%M} "
                        f"ở {channel.mention}.")
 
-    @commands.command(name="schedules")
+    @commands.hybrid_command(name="schedules", description="Xem lịch thông báo")
     @staff_only()
     async def schedules(self, ctx):
         rows = [f"`{d['_id']}` {d['when'][:16].replace('T', ' ')} — "
@@ -357,7 +383,7 @@ class Community(commands.Cog):
         await ctx.send(embed=embed("🗓️ Lịch thông báo",
                                    "\n".join(rows) or "Chưa có lịch nào."))
 
-    @commands.command(name="unschedule")
+    @commands.hybrid_command(name="unschedule", description="Hủy lịch thông báo")
     @staff_only()
     async def unschedule(self, ctx, schedule_id: str):
         self.store.delete("schedules", schedule_id)

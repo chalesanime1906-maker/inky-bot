@@ -64,11 +64,16 @@ def parse_duration(text: str) -> timedelta | None:
             "d": timedelta(days=n)}[unit]
 
 
-def pick_winners(entrants: list[dict], count: int, min_level: int,
+def today_key(now: datetime | None = None) -> str:
+    now = now or datetime.now(TZ)
+    return now.astimezone(TZ).date().isoformat()
+
+
+def pick_winners(entrants: list[dict], count: int,
                  rng: random.Random | None = None) -> list[int]:
-    """Chọn người trúng giveaway: chỉ ai đạt level tối thiểu, không trùng."""
+    """Chọn người trúng giveaway ngẫu nhiên, không trùng, không điều kiện."""
     rng = rng or random
-    eligible = [e["user_id"] for e in entrants if e.get("level", 1) >= min_level]
+    eligible = list(dict.fromkeys(e["user_id"] for e in entrants))
     rng.shuffle(eligible)
     return eligible[:max(0, count)]
 

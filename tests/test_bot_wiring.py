@@ -9,12 +9,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from inky.bot import build_bot
 
 EXPECTED_COMMANDS = {
-    "help", "ping", "rank", "top", "quest", "stats", "topweek", "yt",
+    "help", "ping", "stats", "yt",
     "ytset", "noitu", "goiy", "confess", "birthday", "birthdays",
     "ticketpanel", "close", "giveaway", "reroll", "announce", "schedule",
     "schedules", "unschedule", "pickroles", "trigger", "tag", "snipe",
     "mute", "unmute", "clear", "lock", "unlock",
 }
+REMOVED_COMMANDS = {"rank", "top", "quest", "topweek", "level"}
 
 
 def _ready_bot():
@@ -27,7 +28,14 @@ def test_bot_builds_with_all_commands():
     bot = _ready_bot()
     names = {c.name for c in bot.commands}
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
-    assert set(bot.cogs) == {"Leveling", "Moderation", "Community", "Stats"}
+    assert set(bot.cogs) == {"Moderation", "Community", "Stats"}
+    assert not (REMOVED_COMMANDS & names)
+    # Slash: mọi lệnh chính có mặt trong app command tree (guild sync khi chạy)
+    import discord
+    guild = discord.Object(id=1584611519042162832)
+    slash = {c.name for c in bot.tree.get_commands(guild=guild)}
+    assert EXPECTED_COMMANDS <= slash, EXPECTED_COMMANDS - slash
+    assert not (REMOVED_COMMANDS & slash)
 
 
 def test_prefix_is_iy():

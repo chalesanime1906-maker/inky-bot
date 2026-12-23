@@ -1,23 +1,26 @@
-"""Bot riêng Động Yan của Inky — prefix `iy`."""
+"""Bot hỗ trợ quản lý Động Yan của Inky — slash `/`, prefix `iy` dự phòng."""
 import discord
 from discord.ext import commands
 
 from . import config
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
-from .cogs_leveling import Leveling
 from .cogs_moderation import Moderation
 from .cogs_stats import Stats
 from .common import embed
 from .store import make_store
 
-HELP_TEXT = """**Cấp độ:** `iy rank` • `iy top [chat|voice]` • `iy quest` • `iy topweek`
-**Thống kê:** `iy stats` • `iy yt`
-**Cộng đồng:** `iy confess <nội dung>` • `iy birthday DD/MM` • `iy birthdays`
-**Nối từ:** `iy noitu start/stop` • `iy goiy <âm>`
-**Khác:** `iy snipe` • `iy tag @ai <lời nhắn>`
-**Ban kỷ luật:** `iy mute/unmute/clear/lock/unlock` • `iy trigger add từ -> đáp`
-`iy announce #kênh <nội dung>` • `iy schedule YYYY-MM-DD HH:MM #kênh <nội dung>`
-`iy giveaway 2h 1 5 <quà>` • `iy reroll <id tin>` • `iy ticketpanel` • `iy pickroles`"""
+HELP_FIELDS = [
+    ("📊 Thống kê", "`/stats` • `/yt`", True),
+    ("💌 Cộng đồng", "`/confess` • `/birthday` • `/birthdays`", True),
+    ("🔤 Nối từ", "`/noitu start` • `/noitu stop` • `/goiy`", True),
+    ("👀 Khác", "`/snipe` • `/tag` • `/ping`", True),
+    ("🛡️ Ban kỷ luật",
+     "`/mute` `/unmute` `/clear` `/lock` `/unlock` • `/trigger add`", False),
+    ("📣 Thông báo & lịch",
+     "`/announce` • `/schedule` • `/schedules` • `/unschedule`", False),
+    ("🎁 Giveaway & ticket",
+     "`/giveaway` • `/reroll` • `/ticketpanel` • `/pickroles`", False),
+]
 
 
 class InkyBot(commands.Bot):
@@ -25,16 +28,15 @@ class InkyBot(commands.Bot):
         intents = discord.Intents.default()
         intents.message_content = True
         intents.members = True
-        intents.voice_states = True
         super().__init__(
             command_prefix=commands.when_mentioned_or(
                 f"{config.PREFIX} ", f"{config.PREFIX.capitalize()} "),
             intents=intents, help_command=None)
         self.store = make_store()
+        self.tree.on_error = self.on_app_command_error
 
     async def setup_hook(self):
         community = Community(self)
-        await self.add_cog(Leveling(self))
         await self.add_cog(Moderation(self))
         await self.add_cog(community)
         await self.add_cog(Stats(self))
@@ -42,6 +44,27 @@ class InkyBot(commands.Bot):
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
         self.add_view(CloseTicketView(community))
+        # Slash đồng bộ riêng guild Động Yan: hiện ngay, không chờ global.
+        guild = discord.Object(id=config.GUILD_ID)
+        self.tree.copy_global_to(guild=guild)
+        try:
+            synced = await self.tree.sync(guild=guild)
+            print(f"[inky] Đã đồng bộ {len(synced)} lệnh slash cho guild "
+                  f"{config.GUILD_ID}.")
+        except Exception as exc:  # test offline / chưa login
+            print(f"[inky] Chưa đồng bộ slash: {type(exc).__name__}: {exc}")
+
+    async def on_app_command_error(self, interaction, error):
+        msg = str(error) or "Cậu không có quyền dùng lệnh này."
+        if isinstance(error, discord.app_commands.CheckFailure):
+            pass
+        else:
+            print(f"[inky] Lỗi slash: {type(error).__name__}: {error}")
+            msg = "Có lỗi xảy ra, Inky xử lý chưa được. Thử lại sau nhé."
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True)
+        else:
+            await interaction.response.send_message(msg, ephemeral=True)
 
     async def on_ready(self):
         print(f"[inky] Đã đăng nhập {self.user} — Động Yan sẵn sàng 🖤")
@@ -54,7 +77,7 @@ class InkyBot(commands.Bot):
         if isinstance(error, (commands.CheckFailure, commands.MissingPermissions)):
             return await ctx.send(str(error) or "Cậu không có quyền dùng lệnh này.")
         if isinstance(error, commands.BadArgument):
-            return await ctx.send(f"Sai cú pháp rồi. Gõ `iy help` xem lại nhé.")
+            return await ctx.send("Sai cú pháp rồi. Gõ `/help` xem lại nhé.")
         print(f"[inky] Lỗi lệnh {ctx.command}: {type(error).__name__}: {error}")
         await ctx.send("Có lỗi xảy ra, Inky xử lý chưa được. Thử lại sau nhé.")
 
@@ -62,11 +85,13 @@ class InkyBot(commands.Bot):
 def build_bot() -> InkyBot:
     bot = InkyBot()
 
-    @bot.command(name="help", aliases=["trogiup"])
+    @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
-        await ctx.send(embed=embed("🖤 Lệnh của Inky (prefix iy)", HELP_TEXT))
+        await ctx.send(embed=embed("🖤 Lệnh của Inky",
+                                   "Bot hỗ trợ quản lý Động Yan. Prefix `iy` vẫn dùng dự phòng.",
+                                   fields=HELP_FIELDS))
 
-    @bot.command(name="ping")
+    @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):
         await ctx.send(f"Pong! {round(bot.latency * 1000)}ms 🖤")
 

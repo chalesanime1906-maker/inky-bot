@@ -5,27 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from inky import cards, noi_tu, util, xp
+from inky import cards, noi_tu, util
 from inky.store import JsonFileStore, MemoryStore, default_store_path
-
-
-def test_xp_curve_and_level_up():
-    assert xp.xp_for_level(1) == 0
-    assert xp.level_from_xp(0) == 1
-    assert xp.level_from_xp(xp.xp_for_level(5)) == 5
-    level, in_level, span, ratio = xp.level_progress(xp.xp_for_level(3))
-    assert (level, in_level) == (3, 0) and 0 <= ratio < 1 and span > 0
-
-
-def test_quest_multiplier_x2():
-    user = {"xp": 0, "quest": {}}
-    day = "2026-12-23"
-    assert xp.xp_multiplier(user, day) == 1
-    assert not xp.bump_quest(user, day, chat=xp.QUEST_CHAT_TARGET)
-    assert xp.bump_quest(user, day, voice=xp.QUEST_VOICE_TARGET)  # vừa xong
-    assert xp.xp_multiplier(user, day) == 2
-    xp.apply_xp(user, 50, day)
-    assert user["xp"] == 100  # x2
 
 
 def test_birthday_parse_and_next():
@@ -46,11 +27,11 @@ def test_schedule_and_duration_parse():
     assert util.parse_duration("0m") is None
 
 
-def test_giveaway_pick_respects_min_level():
-    entrants = [{"user_id": 1, "level": 1}, {"user_id": 2, "level": 9},
-                {"user_id": 3, "level": 10}]
-    winners = util.pick_winners(entrants, 5, 5, random.Random(1))
-    assert sorted(winners) == [2, 3]
+def test_giveaway_pick_no_level_condition():
+    entrants = [{"user_id": 1}, {"user_id": 2}, {"user_id": 3},
+                {"user_id": 3}]
+    winners = util.pick_winners(entrants, 5, random.Random(1))
+    assert sorted(winners) == [1, 2, 3]  # ai cũng được, không trùng
 
 
 def test_trigger_match_whole_phrase():
@@ -81,9 +62,9 @@ def test_noi_tu_real_dictionary_loads():
 def test_memory_store_roundtrip():
     store = MemoryStore()
     user = store.user(42)
-    user["xp"] = 123
+    user["note"] = 123
     store.save_user(user)
-    assert store.user(42)["xp"] == 123
+    assert store.user(42)["note"] == 123
     store.put("config", "triggers", {"map": {"a": "b"}})
     assert store.get("config", "triggers")["map"] == {"a": "b"}
     store.delete("config", "triggers")
@@ -94,14 +75,14 @@ def test_json_store_persists_across_restart(tmp_path):
     path = tmp_path / "dong-yan" / "data" / "inky_store.json"
     store = JsonFileStore(path)  # tự tạo thư mục data
     user = store.user(42)
-    user["xp"] = 777
+    user["note"] = 777
     store.save_user(user)
     store.put("config", "triggers", {"map": {"yan": "🖤"}})
     assert path.exists()
     assert not list(path.parent.glob("*.tmp"))  # ghi atomic, không sót file tạm
 
     reopened = JsonFileStore(path)  # mô phỏng restart bot
-    assert reopened.user(42)["xp"] == 777
+    assert reopened.user(42)["note"] == 777
     assert reopened.get("config", "triggers")["map"] == {"yan": "🖤"}
     reopened.delete("config", "triggers")
     assert JsonFileStore(path).get("config", "triggers") is None
@@ -124,6 +105,5 @@ def test_default_store_path_env(monkeypatch, tmp_path):
 
 
 def test_cards_render_png():
-    rank = cards.render_rank_card("Inky", 12, 5000, 100, 800, 0.125, 3, 999, 60)
     welcome = cards.render_welcome_card("Thành viên mới", 70)
-    assert rank.startswith(b"\x89PNG") and welcome.startswith(b"\x89PNG")
+    assert welcome.startswith(b"\x89PNG")

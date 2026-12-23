@@ -1,14 +1,35 @@
-"""Tiện ích Discord dùng chung cho các cog."""
+"""Tiện ích Discord dùng chung: embed thẻ gọn tông Yan tối kiểu bot nhà riêng.
+
+Mọi embed của bot đi qua ``embed()`` để đồng bộ: viền đỏ thẫm, tiêu đề
+rõ kèm icon, footer Động Yan + giờ. Không rank/XP.
+"""
+from datetime import datetime, timezone
+
 import discord
 from discord.ext import commands
 
 from . import config
 
-YAN = discord.Color.from_rgb(225, 29, 72)
+YAN = discord.Color.from_rgb(225, 29, 72)       # đỏ thẫm Yan
+YAN_DARK = discord.Color.from_rgb(88, 28, 52)   # tím đen cho log
+FOOTER = "Động Yan của Inky 🖤"
 
 
-def embed(title: str, description: str = "") -> discord.Embed:
-    return discord.Embed(title=title, description=description, color=YAN)
+def embed(title: str, description: str = "", *, fields=None,
+          footer: str | None = None, thumbnail: str | None = None,
+          image: str | None = None, dark: bool = False) -> discord.Embed:
+    """Thẻ embed gọn: tiêu đề + mô tả + field ngăn cách + footer/giờ."""
+    e = discord.Embed(title=title, description=description or None,
+                      color=YAN_DARK if dark else YAN,
+                      timestamp=datetime.now(timezone.utc))
+    for name, value, inline in (fields or []):
+        e.add_field(name=name, value=value, inline=inline)
+    e.set_footer(text=footer or FOOTER)
+    if thumbnail:
+        e.set_thumbnail(url=thumbnail)
+    if image:
+        e.set_image(url=image)
+    return e
 
 
 def find_channel(guild: discord.Guild, kind: str):

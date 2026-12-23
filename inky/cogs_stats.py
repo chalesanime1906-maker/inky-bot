@@ -1,4 +1,4 @@
-"""Thống kê kênh + top tuần, YouTube stats, nối từ."""
+"""Thống kê kênh, YouTube stats, nối từ."""
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -7,7 +7,7 @@ import aiohttp
 import discord
 from discord.ext import commands
 
-from . import config, noi_tu, xp as xpmod
+from . import config, noi_tu, util
 from .common import embed, staff_only
 
 
@@ -22,16 +22,16 @@ class Stats(commands.Cog):
     async def on_message(self, message: discord.Message):
         if message.author.bot or not message.guild:
             return
-        day = xpmod.today_key()
+        day = util.today_key()
         doc = self.store.get("channel_stats", day) or {"counts": {}}
         key = str(message.channel.id)
         doc["counts"][key] = doc["counts"].get(key, 0) + 1
         self.store.put("channel_stats", day, doc)
         await self._noitu_on_message(message)
 
-    @commands.command(name="stats", aliases=["thongke"])
+    @commands.hybrid_command(name="stats", description="Thống kê kênh hôm nay", aliases=["thongke"])
     async def stats(self, ctx):
-        day = xpmod.today_key()
+        day = util.today_key()
         counts = (self.store.get("channel_stats", day) or {}).get("counts", {})
         rows = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:10]
         lines = []
@@ -39,32 +39,6 @@ class Stats(commands.Cog):
             channel = ctx.guild.get_channel(int(channel_id))
             name = channel.mention if channel else f"#{channel_id}"
             lines.append(f"{name} — {count:,} tin hôm nay")
-        users = self.store.list_all("users")
-        total_chat = sum(u.get("chat_count", 0) for u in users)
-        total_voice = sum(u.get("voice_minutes", 0) for u in users)
-        await ctx.send(embed=embed(
-            "📊 Thống kê Động Yan",
-            f"Thành viên: {ctx.guild.member_count}\n"
-            f"Tổng chat: {total_chat:,} tin • Tổng voice: {total_voice:,} phút\n\n"
-            "**Kênh sôi nổi hôm nay**\n" + ("\n".join(lines) or "Chưa có dữ liệu.")))
-
-    @commands.command(name="topweek", aliases=["toptuan"])
-    async def topweek(self, ctx):
-        week = xpmod.week_key()
-        rows = []
-        for user in self.store.list_all("users"):
-            data = (user.get("weekly") or {}).get(week) or {}
-            if data.get("xp"):
-                rows.append((data["xp"], user["_id"], data))
-        rows.sort(reverse=True)
-        lines = []
-        for i, (xp_value, user_id, data) in enumerate(rows[:10], 1):
-            member = ctx.guild.get_member(int(user_id))
-            name = member.display_name if member else f"ID {user_id}"
-            lines.append(f"**{i}.** {name} — {xp_value:,} XP "
-                         f"(chat {data.get('chat', 0)}, "
-                         f"voice {data.get('voice', 0)} phút)")
-        # Kênh tuần: cộng 7 ngày gần nhất
         totals: dict[str, int] = {}
         for doc in self.store.list_all("channel_stats")[-7:]:
             for cid, count in (doc.get("counts") or {}).items():
@@ -75,12 +49,16 @@ class Stats(commands.Cog):
             channel = ctx.guild.get_channel(int(best[0]))
             if channel:
                 footer = f"\n\n🏆 Kênh tuần: {channel.mention} ({best[1]:,} tin)"
-        await ctx.send(embed=embed(f"📅 Top tuần {week}",
-                                   ("\n".join(lines) or "Chưa có dữ liệu.")
-                                   + footer))
+        await ctx.send(embed=embed(
+            "📊 Thống kê Động Yan", "",
+            fields=[("👥 Thành viên", f"{ctx.guild.member_count:,}", True),
+                    ("💬 Kênh sôi nổi hôm nay",
+                     "\n".join(lines) or "Chưa có dữ liệu.", False)]
+            + ([("🏆 Kênh tuần", footer.strip().removeprefix("🏆 Kênh tuần: "), False)]
+               if footer else [])))
 
     # -- YouTube ----------------------------------------------------------
-    @commands.command(name="yt", aliases=["youtube"])
+    @commands.hybrid_command(name="yt", description="Xem kênh YouTube của Inky", aliases=["youtube"])
     async def yt(self, ctx):
         channel_id = (self.store.get("config", "youtube") or {}).get(
             "channel_id", config.YOUTUBE_CHANNEL_ID)
@@ -121,7 +99,7 @@ class Stats(commands.Cog):
         except ET.ParseError:
             await ctx.send("Không đọc được dữ liệu YouTube lúc này.")
 
-    @commands.command(name="ytset")
+    @commands.hybrid_command(name="ytset", description="Đặt kênh YouTube")
     @staff_only()
     async def ytset(self, ctx, channel_id: str):
         if not re.fullmatch(r"UC[\w-]{22}", channel_id):
@@ -130,12 +108,12 @@ class Stats(commands.Cog):
         await ctx.send(f"Đã đặt kênh YouTube `{channel_id}`.")
 
     # -- nối từ -----------------------------------------------------------
-    @commands.group(name="noitu", invoke_without_command=True)
+    @commands.hybrid_group(name="noitu", description="Chơi nối từ", invoke_without_command=True)
     async def noitu(self, ctx):
-        await ctx.send("`iy noitu start` bắt đầu ván, `iy noitu stop` dừng, "
-                       "`iy goiy <âm>` xin gợi ý từ bẫy.")
+        await ctx.send("`/noitu start` bắt đầu ván, `/noitu stop` dừng, "
+                       "`/goiy <âm>` xin gợi ý từ bẫy.")
 
-    @noitu.command(name="start")
+    @noitu.command(name="start", description="Bắt đầu ván nối từ")
     async def noitu_start(self, ctx):
         opening = noi_tu.random_opening()
         self._games[ctx.channel.id] = {
@@ -143,12 +121,12 @@ class Stats(commands.Cog):
         await ctx.send(f"🔤 Ván nối từ bắt đầu: **{opening}**\n"
                        f"Nối tiếp âm **{opening.split()[1]}** đi nào.")
 
-    @noitu.command(name="stop")
+    @noitu.command(name="stop", description="Dừng ván nối từ")
     async def noitu_stop(self, ctx):
         self._games.pop(ctx.channel.id, None)
         await ctx.send("Đã dừng ván nối từ.")
 
-    @commands.command(name="goiy")
+    @commands.hybrid_command(name="goiy", description="Gợi ý từ nối từ")
     async def goiy(self, ctx, syllable: str):
         word = noi_tu.suggest(syllable)
         await ctx.send(f"💡 Âm **{syllable}**: **{word}**" if word

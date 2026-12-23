@@ -38,8 +38,7 @@ class MemoryStore:
 
     def user(self, user_id: int) -> dict:
         return self.get("users", str(user_id)) or {
-            "_id": str(user_id), "xp": 0, "level": 1, "chat_count": 0,
-            "voice_minutes": 0, "quest": {}, "weekly": {},
+            "_id": str(user_id),
         }
 
     def save_user(self, user: dict) -> None:

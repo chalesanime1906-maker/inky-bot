@@ -23,7 +23,7 @@ class Moderation(commands.Cog):
         channel = find_channel(guild, "log") if guild else None
         if channel:
             try:
-                await channel.send(embed=embed(title, description))
+                await channel.send(embed=embed(title, description, dark=True))
             except discord.Forbidden:
                 pass
 
@@ -40,24 +40,24 @@ class Moderation(commands.Cog):
         if reply:
             await message.channel.send(reply)
 
-    @commands.group(name="trigger", invoke_without_command=True)
+    @commands.hybrid_group(name="trigger", description="Xem trigger tự trả lời", invoke_without_command=True)
     async def trigger(self, ctx):
         triggers = self._triggers()
         listing = "\n".join(f"• `{k}` → {v}" for k, v in triggers.items())
         await ctx.send(embed=embed("🔔 Trigger", listing or "Chưa có trigger nào."))
 
-    @trigger.command(name="add")
+    @trigger.command(name="add", description="Thêm trigger")
     @staff_only()
     async def trigger_add(self, ctx, *, text: str):
         if "->" not in text:
-            return await ctx.send("Dùng: `iy trigger add từ khóa -> câu trả lời`")
+            return await ctx.send("Dùng: `/trigger add từ khóa -> câu trả lời`")
         key, reply = (p.strip() for p in text.split("->", 1))
         triggers = self._triggers()
         triggers[key.lower()] = reply
         self.store.put("config", "triggers", {"map": triggers})
         await ctx.send(f"Đã thêm trigger `{key}`.")
 
-    @trigger.command(name="remove", aliases=["del", "xoa"])
+    @trigger.command(name="remove", aliases=["del", "xoa"], description="Xóa trigger")
     @staff_only()
     async def trigger_remove(self, ctx, *, key: str):
         triggers = self._triggers()
@@ -65,7 +65,7 @@ class Moderation(commands.Cog):
         self.store.put("config", "triggers", {"map": triggers})
         await ctx.send(f"Đã xóa trigger `{key}`.")
 
-    @commands.command(name="tag")
+    @commands.hybrid_command(name="tag", description="Tag một thành viên")
     async def tag(self, ctx, member: discord.Member, *, text: str = ""):
         await ctx.send(f"{member.mention} {text}".strip())
 
@@ -80,7 +80,7 @@ class Moderation(commands.Cog):
                         f"{message.author.mention} ở {message.channel.mention}:\n"
                         f"{message.content[:500]}")
 
-    @commands.command(name="snipe")
+    @commands.hybrid_command(name="snipe", description="Xem tin vừa bị xóa")
     async def snipe(self, ctx):
         data = self._snipes.get(ctx.channel.id)
         if not data:
@@ -89,7 +89,7 @@ class Moderation(commands.Cog):
                                    f"**{data['author']}**: {data['content']}"))
 
     # -- mute / clear / lock ---------------------------------------------
-    @commands.command(name="mute")
+    @commands.hybrid_command(name="mute", description="Mute thành viên")
     @staff_only()
     async def mute(self, ctx, member: discord.Member, duration: str = "10m",
                    *, reason: str = ""):
@@ -100,20 +100,26 @@ class Moderation(commands.Cog):
                         f"{member.mention} bị mute {duration} bởi "
                         f"{ctx.author.mention}. {reason}")
 
-    @commands.command(name="unmute")
+    @commands.hybrid_command(name="unmute", description="Gỡ mute thành viên")
     @staff_only()
     async def unmute(self, ctx, member: discord.Member):
         await member.timeout(None)
         await ctx.send(f"🔊 Đã gỡ mute {member.mention}.")
 
-    @commands.command(name="clear", aliases=["purge"])
+    @commands.hybrid_command(name="clear", description="Dọn tin nhắn trong kênh", aliases=["purge"])
     @staff_only()
     async def clear(self, ctx, amount: int = 10):
         amount = max(1, min(amount, 200))
-        deleted = await ctx.channel.purge(limit=amount + 1)
-        await ctx.send(f"🧹 Đã dọn {len(deleted) - 1} tin nhắn.", delete_after=5)
+        if ctx.interaction:
+            await ctx.defer(ephemeral=True)
+        deleted = await ctx.channel.purge(
+            limit=amount if ctx.interaction else amount + 1)
+        count = len(deleted) if ctx.interaction else len(deleted) - 1
+        await ctx.send(f"🧹 Đã dọn {count} tin nhắn.",
+                       ephemeral=bool(ctx.interaction),
+                       delete_after=None if ctx.interaction else 5)
 
-    @commands.command(name="lock")
+    @commands.hybrid_command(name="lock", description="Khóa kênh")
     @staff_only()
     async def lock(self, ctx, channel: discord.TextChannel | None = None):
         channel = channel or ctx.channel
@@ -121,7 +127,7 @@ class Moderation(commands.Cog):
                                       send_messages=False)
         await ctx.send(f"🔒 Đã khóa {channel.mention}.")
 
-    @commands.command(name="unlock")
+    @commands.hybrid_command(name="unlock", description="Mở khóa kênh")
     @staff_only()
     async def unlock(self, ctx, channel: discord.TextChannel | None = None):
         channel = channel or ctx.channel
