@@ -84,7 +84,7 @@ python -m pytest tests/ -q   # test logic + wiring, không cần token
 
 Vào server gõ `/help`, `/stats`, `/noitu start` để kiểm tra.
 
-Emoji đẹp tải từ emoji.gg trong `inky/assets/emoji/` (`yan3_gold`,
+Emoji đẹp tải từ emoji.gg trong `inky/assets/emoji/` (`yan4_gold`,
 `yan2_bag`, `yan2_check`, `yan2_no`, `yan2_spin`, `yan2_dice`,
 `inky_trophy`, `inky_calendar`, `inky_heart`): bot tự tạo application
 emoji khi khởi động và in đúng cú pháp `<:tên:id>` / `<a:tên:id>`, không

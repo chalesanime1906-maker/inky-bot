@@ -7,4 +7,4 @@ bag là túi tiền, nai/bầu/cá/cua/tôm đúng con.
 - Emoji động check/coin/roll/shake/spin: emoji.gg, Basic License.
 - Tên `yan2_*` thay bộ `yan_*` cũ bị lệch nội dung để tránh cache.
 
-- `yan3_gold.gif`: coin vàng quay động, emoji.gg 529977-coin, Basic License.
+- `yan4_gold.png`: coin vàng lớn viền đậm số 1, emoji.gg 2866-goldcoin, Basic License. Crop sát khung 128x128 cho rõ khi hiển thị nhỏ.

@@ -48,7 +48,7 @@ class Games(commands.Cog):
         return self.emoji.get(name, guild) if self.emoji else ""
 
     def gold(self, guild=None):
-        return self.em("yan3_gold", guild)
+        return self.em("yan4_gold", guild)
 
     def _user(self, uid):
         return self.store.user(uid)
@@ -149,7 +149,7 @@ class Games(commands.Cog):
         self.store.put("baucua_rooms", room_id, room)
         await interaction.response.send_message(
             f"{self.em('yan2_check', interaction.guild)} Đã cược "
-            f"**{amount:,}** {self.gold(interaction.guild)} Gold vào "
+            f"**{amount:,}** {self.gold(interaction.guild)} vào "
             f"{self.em('yan2_' + choice, interaction.guild)} "
             f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
 
@@ -246,11 +246,11 @@ class Games(commands.Cog):
             if row["net"] > 0:
                 lines.append(f"{self.em('yan2_check', guild)} <@{uid}> "
                              f"({detail}) thắng **+{row['net']:,}** "
-                             f"{self.gold(guild)} Gold")
+                             f"{self.gold(guild)}")
             elif row["net"] < 0:
                 lines.append(f"{self.em('yan2_no', guild)} <@{uid}> "
                              f"({detail}) toạch **{row['net']:,}** "
-                             f"{self.gold(guild)} Gold")
+                             f"{self.gold(guild)}")
             else:
                 lines.append(f"➖ <@{uid}> ({detail}) hòa vốn")
         return "\n".join(lines)
@@ -278,10 +278,10 @@ class Games(commands.Cog):
         icons = " | ".join(self.em(f"yan2_{s}", ctx.guild)
                             if s != "seven" else "7️⃣" for s in reels)
         result = (f"{self.em('yan2_trophy', ctx.guild)} Thắng "
-                  f"**+{payout - amount:,}** {self.gold(ctx.guild)} Gold "
+                  f"**+{payout - amount:,}** {self.gold(ctx.guild)} "
                   f"(x{mult})" if mult else
                   f"{self.em('yan2_no', ctx.guild)} Toạch **{amount:,}** "
-                  f"{self.gold(ctx.guild)} Gold")
+                  f"{self.gold(ctx.guild)}")
         await ctx.send(embed=embed(
             f"{self.em('yan2_star', ctx.guild)} Slot Inky",
             f"🎰 {icons}\n{ctx.author.mention} cược **{amount:,}** "
@@ -304,11 +304,11 @@ class Games(commands.Cog):
         self._save(user)
         label = {"up": "Sấp", "ngua": "Ngửa"}
         await ctx.send(
-            f"{self.em('yan3_gold', ctx.guild)} Xu ra **{label[result]}**! "
+            f"{self.em('yan4_gold', ctx.guild)} Xu ra **{label[result]}**! "
             f"{ctx.author.mention} "
-            + (f"thắng **+{amount:,}** {self.gold(ctx.guild)} Gold"
+            + (f"thắng **+{amount:,}** {self.gold(ctx.guild)}"
                if won else
-               f"toạch **{amount:,}** {self.gold(ctx.guild)} Gold")
+               f"toạch **{amount:,}** {self.gold(ctx.guild)}")
             + f" • Số dư **{nk.gold_of(user):,}** Gold")
 
     @commands.hybrid_command(name="txx", description="Đoán tổng 3 xúc xắc")
@@ -326,9 +326,9 @@ class Games(commands.Cog):
         await ctx.send(
             f"{self.em('yan2_dice', ctx.guild)} {faces} = **{sum(dice)}** "
             f"(cậu đoán {so})\n{ctx.author.mention} "
-            + (f"trúng! Thắng **+{amount * 10:,}** {self.gold(ctx.guild)} Gold"
+            + (f"trúng! Thắng **+{amount * 10:,}** {self.gold(ctx.guild)}"
                if won else
-               f"toạch **{amount:,}** {self.gold(ctx.guild)} Gold")
+               f"toạch **{amount:,}** {self.gold(ctx.guild)}")
             + f" • Số dư **{nk.gold_of(user):,}** Gold")
 
     # -- Farm -------------------------------------------------------------------
@@ -425,7 +425,7 @@ class Games(commands.Cog):
             return await ctx.send("Không có nông sản để bán.")
         self._save(user)
         await ctx.send(f"{self.em('yan2_bag', ctx.guild)} Bán nông sản "
-                       f"được **+{total:,}** {self.gold(ctx.guild)} Gold. "
+                       f"được **+{total:,}** {self.gold(ctx.guild)}. "
                        f"Số dư **{nk.gold_of(user):,}** Gold.")
 
     @farm.command(name="land", description="Mua thêm ô đất")
@@ -484,7 +484,7 @@ class Games(commands.Cog):
                        ctx.guild)
         sold = data.get("autosell") or \
             sum(int(q) for q in data["bag"].values()) >= gl.BAG_MAX
-        tail = (f"bán luôn **+{fish['sell']:,}** {self.gold(ctx.guild)} Gold"
+        tail = (f"bán luôn **+{fish['sell']:,}** {self.gold(ctx.guild)}"
                 if sold else
                 f"vào túi ({sum(int(q) for q in data['bag'].values())}"
                 f"/{gl.BAG_MAX})")
@@ -520,7 +520,7 @@ class Games(commands.Cog):
             return await ctx.send("Túi cá trống.")
         self._save(user)
         await ctx.send(f"{self.em('yan2_bag', ctx.guild)} Bán cá được "
-                       f"**+{total:,}** {self.gold(ctx.guild)} Gold. "
+                       f"**+{total:,}** {self.gold(ctx.guild)}. "
                        f"Số dư **{nk.gold_of(user):,}** Gold.")
 
     @fish.command(name="autosell", description="Bật/tắt tự bán cá")
@@ -587,7 +587,7 @@ class Games(commands.Cog):
         top = sorted(boss["damage"].items(), key=lambda kv: -int(kv[1]))[:5]
         lines = [f"HP: **{boss['hp']:,}/{boss['max_hp']:,}**",
                  f"Quỹ thưởng: **{boss['reward_pool']:,}** "
-                 f"{self.gold(ctx.guild)} Gold chia theo sát thương"]
+                 f"{self.gold(ctx.guild)} chia theo sát thương"]
         if boss.get("killed_by"):
             lines.append(f"🏆 Đã bị hạ bởi <@{boss['killed_by']}>.")
         lines += [f"**{i}.** <@{uid}> — {int(dmg):,} sát thương"
@@ -998,7 +998,7 @@ class Games(commands.Cog):
         msg = await ctx.send(
             f"{self.em('yan2_bomb', ctx.guild)} **Mine** — "
             f"{ctx.author.mention} cược **{amount:,}** "
-            f"{self.gold(ctx.guild)} Gold, **{so_min} mìn** trong lưới "
+            f"{self.gold(ctx.guild)}, **{so_min} mìn** trong lưới "
             f"{gl.MINE_SIZE}x{gl.MINE_SIZE}. Bấm ô để mở, rút tiền bằng "
             "nút bên dưới.",
             view=MineView(self, game_id, game))
