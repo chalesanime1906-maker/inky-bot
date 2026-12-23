@@ -281,8 +281,8 @@ def pvp_fight(a: dict, b: dict, rng=None) -> tuple[bool, int]:
 
 # -- Ma sói ------------------------------------------------------------------------
 WW_ROLES = ("soi", "tien_tri", "bao_ve", "dan")
-WW_LABELS = {"soi": "🐺 Ma Sói", "tien_tri": "🔮 Tiên Tri",
-             "bao_ve": "🛡️ Bảo Vệ", "dan": "🧑 Dân Làng"}
+WW_LABELS = {"soi": "Ma Sói", "tien_tri": "Tiên Tri",
+             "bao_ve": "Bảo Vệ", "dan": "Dân Làng"}
 
 
 def ww_assign(player_ids: list[int], rng=None) -> dict[int, str]:

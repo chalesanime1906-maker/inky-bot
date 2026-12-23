@@ -12,23 +12,23 @@ from .common import embed
 from .store import make_store
 
 HELP_FIELDS = [
-    ("📊 Thống kê", "`/stats` • `/yt`", True),
-    ("💌 Cộng đồng", "`/confess` • `/birthday` • `/birthdays`", True),
-    ("🔤 Nối từ & Vua Tiếng Việt",
+    ("Thống kê", "`/stats` • `/yt`", True),
+    ("Cộng đồng", "`/confess` • `/birthday` • `/birthdays`", True),
+    ("Nối từ & Vua Tiếng Việt",
      "`/noitu start` • `/noitu english` • `start!` Vua Tiếng Việt", True),
-    ("🪙 Gold & tài xỉu",
+    ("Gold & tài xỉu",
      "`/daily` • `/bal` • `/me` • `/taixiu` • `/goldtop`\nDự phòng: `iy daily` • `iy bal` • `iy taixiu`", True),
-    ("👀 Khác", "`/snipe` • `/tag` • `/ping`", True),
-    ("🛡️ Ban kỷ luật",
+    ("Khác", "`/snipe` • `/tag` • `/ping`", True),
+    ("Ban kỷ luật",
      "`/mute` `/unmute` `/clear` `/lock` `/unlock` • `/trigger add`", False),
-    ("📣 Thông báo & lịch",
+    ("Thông báo & lịch",
      "`/announce` • `/schedule` • `/schedules` • `/unschedule`", False),
-    ("🎰 Casino", "`/baucua` • `/taixiu` • `iy slot <cược>` • "
+    ("Casino", "`/baucua` • `/taixiu` • `iy slot <cược>` • "
      "`iy cf up <cược>` • `iy txx <số> <cược>` • `iy mine <cược> <mìn>`", False),
-    ("🌾 Farm & cá", "`iy farm` • `iy fish` • `iy craft` • `iy army` • "
+    ("Farm & cá", "`iy farm` • `iy fish` • `iy craft` • `iy army` • "
      "`iy boss fight` • `iy pvp @user` • `/pvptop`", False),
-    ("🐺 Party", "`/masoi` ma sói • `/spyfall` gián điệp", False),
-    ("🎁 Giveaway & ticket",
+    ("Party", "`/masoi` ma sói • `/spyfall` gián điệp", False),
+    ("Giveaway & ticket",
      "`/giveaway` • `/reroll` • `/ticketpanel` • `/pickroles`", False),
 ]
 
@@ -85,7 +85,7 @@ class InkyBot(commands.Bot):
             await interaction.response.send_message(msg, ephemeral=True)
 
     async def on_ready(self):
-        print(f"[inky] Đã đăng nhập {self.user} — Động Yan sẵn sàng 🖤")
+        print(f"[inky] Đã đăng nhập {self.user} — Động Yan sẵn sàng")
         await self.change_presence(activity=discord.Activity(
             type=discord.ActivityType.watching, name="Động Yan của Inky"))
 
@@ -105,13 +105,13 @@ def build_bot() -> InkyBot:
 
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
-        await ctx.send(embed=embed("🖤 Lệnh của Inky",
+        await ctx.send(embed=embed("Lệnh của Inky",
                                    "Bot hỗ trợ quản lý Động Yan của Inky. Lệnh slash `/`, dự phòng prefix `iy` (vd `iy daily`, `iy bal`).",
                                    fields=HELP_FIELDS))
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):
-        await ctx.send(f"Pong! {round(bot.latency * 1000)}ms 🖤")
+        await ctx.send(f"Pong! {round(bot.latency * 1000)}ms")
 
     return bot
 

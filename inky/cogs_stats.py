@@ -46,13 +46,13 @@ class Stats(commands.Cog):
         if best:
             channel = ctx.guild.get_channel(int(best[0]))
             if channel:
-                footer = f"\n\n🏆 Kênh tuần: {channel.mention} ({best[1]:,} tin)"
+                footer = f"\n\nKênh tuần: {channel.mention} ({best[1]:,} tin)"
         await ctx.send(embed=embed(
-            "📊 Thống kê Động Yan", "",
-            fields=[("👥 Thành viên", f"{ctx.guild.member_count:,}", True),
-                    ("💬 Kênh sôi nổi hôm nay",
+            "Thống kê Động Yan", "",
+            fields=[("Thành viên", f"{ctx.guild.member_count:,}", True),
+                    ("Kênh sôi nổi hôm nay",
                      "\n".join(lines) or "Chưa có dữ liệu.", False)]
-            + ([("🏆 Kênh tuần", footer.strip().removeprefix("🏆 Kênh tuần: "), False)]
+            + ([("Kênh tuần", footer.strip().removeprefix("Kênh tuần: "), False)]
                if footer else [])))
 
     # -- YouTube ----------------------------------------------------------
@@ -71,7 +71,7 @@ class Stats(commands.Cog):
                 if items:
                     sn, st = items[0]["snippet"], items[0]["statistics"]
                     return await ctx.send(embed=embed(
-                        f"▶️ {sn['title']}",
+                        f"{sn['title']}",
                         f"Người đăng ký: {int(st.get('subscriberCount', 0)):,}\n"
                         f"Video: {int(st.get('videoCount', 0)):,}\n"
                         f"Lượt xem: {int(st.get('viewCount', 0)):,}\n"
@@ -92,7 +92,7 @@ class Stats(commands.Cog):
                 videos.append(f"• [{entry.findtext('a:title', '', ns)}]"
                               f"(https://youtu.be/{vid})")
             await ctx.send(embed=embed(
-                f"▶️ {title} — video mới nhất",
+                f"{title} — video mới nhất",
                 "\n".join(videos) or "Chưa có video."))
         except ET.ParseError:
             await ctx.send("Không đọc được dữ liệu YouTube lúc này.")

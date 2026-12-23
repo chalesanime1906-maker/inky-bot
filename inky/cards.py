@@ -41,7 +41,7 @@ def render_welcome_card(name: str, member_count: int) -> bytes:
            fill=TEXT)
     d.text((50, 122), name[:30], font=_font(52, True), fill=ACCENT)
     d.text((50, 205), f"Cậu là thành viên thứ {member_count}. Đọc luật, "
-           "chọn vai trò rồi ở lại với Inky nhé 🖤", font=_font(27), fill=MUTED)
+           "chọn vai trò rồi ở lại với Inky nhé", font=_font(27), fill=MUTED)
     return _png(img)
 
 

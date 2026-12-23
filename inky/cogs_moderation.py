@@ -44,7 +44,7 @@ class Moderation(commands.Cog):
     async def trigger(self, ctx):
         triggers = self._triggers()
         listing = "\n".join(f"• `{k}` → {v}" for k, v in triggers.items())
-        await ctx.send(embed=embed("🔔 Trigger", listing or "Chưa có trigger nào."))
+        await ctx.send(embed=embed("Trigger", listing or "Chưa có trigger nào."))
 
     @trigger.command(name="add", description="Thêm trigger")
     @staff_only()
@@ -76,7 +76,7 @@ class Moderation(commands.Cog):
             return
         self._snipes[message.channel.id] = {
             "author": str(message.author), "content": message.content}
-        await self._log(message.guild, "🗑️ Tin nhắn bị xóa",
+        await self._log(message.guild, "Tin nhắn bị xóa",
                         f"{message.author.mention} ở {message.channel.mention}:\n"
                         f"{message.content[:500]}")
 
@@ -85,7 +85,7 @@ class Moderation(commands.Cog):
         data = self._snipes.get(ctx.channel.id)
         if not data:
             return await ctx.send("Kênh này chưa có tin nào bị xóa để soi đâu.")
-        await ctx.send(embed=embed("👀 Tin vừa bị xóa",
+        await ctx.send(embed=embed("Tin vừa bị xóa",
                                    f"**{data['author']}**: {data['content']}"))
 
     # -- mute / clear / lock ---------------------------------------------
@@ -95,8 +95,8 @@ class Moderation(commands.Cog):
                    *, reason: str = ""):
         delta = util.parse_duration(duration) or timedelta(minutes=10)
         await member.timeout(delta, reason=reason or "Mute bởi Ban kỷ luật")
-        await ctx.send(f"🔇 Đã mute {member.mention} trong {duration}. {reason}")
-        await self._log(ctx.guild, "🔇 Mute",
+        await ctx.send(f"Đã mute {member.mention} trong {duration}. {reason}")
+        await self._log(ctx.guild, "Mute",
                         f"{member.mention} bị mute {duration} bởi "
                         f"{ctx.author.mention}. {reason}")
 
@@ -104,7 +104,7 @@ class Moderation(commands.Cog):
     @staff_only()
     async def unmute(self, ctx, member: discord.Member):
         await member.timeout(None)
-        await ctx.send(f"🔊 Đã gỡ mute {member.mention}.")
+        await ctx.send(f"Đã gỡ mute {member.mention}.")
 
     @commands.hybrid_command(name="clear", description="Dọn tin nhắn trong kênh", aliases=["purge"])
     @staff_only()
@@ -115,7 +115,7 @@ class Moderation(commands.Cog):
         deleted = await ctx.channel.purge(
             limit=amount if ctx.interaction else amount + 1)
         count = len(deleted) if ctx.interaction else len(deleted) - 1
-        await ctx.send(f"🧹 Đã dọn {count} tin nhắn.",
+        await ctx.send(f"Đã dọn {count} tin nhắn.",
                        ephemeral=bool(ctx.interaction),
                        delete_after=None if ctx.interaction else 5)
 
@@ -125,7 +125,7 @@ class Moderation(commands.Cog):
         channel = channel or ctx.channel
         await channel.set_permissions(ctx.guild.default_role,
                                       send_messages=False)
-        await ctx.send(f"🔒 Đã khóa {channel.mention}.")
+        await ctx.send(f"Đã khóa {channel.mention}.")
 
     @commands.hybrid_command(name="unlock", description="Mở khóa kênh")
     @staff_only()
@@ -133,35 +133,35 @@ class Moderation(commands.Cog):
         channel = channel or ctx.channel
         await channel.set_permissions(ctx.guild.default_role,
                                       send_messages=None)
-        await ctx.send(f"🔓 Đã mở khóa {channel.mention}.")
+        await ctx.send(f"Đã mở khóa {channel.mention}.")
 
     # -- log sự kiện ------------------------------------------------------
     @commands.Cog.listener()
     async def on_message_edit(self, before, after):
         if before.author.bot or before.content == after.content:
             return
-        await self._log(before.guild, "✏️ Tin nhắn đã sửa",
+        await self._log(before.guild, "Tin nhắn đã sửa",
                         f"{before.author.mention} ở {before.channel.mention}:\n"
                         f"Trước: {before.content[:300]}\nSau: {after.content[:300]}")
 
     @commands.Cog.listener()
     async def on_member_join(self, member):
-        await self._log(member.guild, "📥 Thành viên vào",
+        await self._log(member.guild, "Thành viên vào",
                         f"{member.mention} ({member})")
 
     @commands.Cog.listener()
     async def on_member_remove(self, member):
-        await self._log(member.guild, "📤 Thành viên rời",
+        await self._log(member.guild, "Thành viên rời",
                         f"{member} ({member.id})")
 
     @commands.Cog.listener()
     async def on_member_ban(self, guild, user):
-        await self._log(guild, "🔨 Ban", f"{user} ({user.id})")
+        await self._log(guild, "Ban", f"{user} ({user.id})")
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel):
-        await self._log(channel.guild, "➕ Tạo kênh", channel.mention)
+        await self._log(channel.guild, "Tạo kênh", channel.mention)
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):
-        await self._log(channel.guild, "➖ Xóa kênh", f"#{channel.name}")
+        await self._log(channel.guild, "Xóa kênh", f"#{channel.name}")

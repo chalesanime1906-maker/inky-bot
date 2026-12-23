@@ -88,7 +88,7 @@ def match_trigger(content: str, triggers: dict[str, str]) -> str | None:
 
 
 YAN_TAG_REPLIES = (
-    "Gọi Inky làm gì thế, nhớ người ta rồi à? 🖤",
+    "Gọi Inky làm gì thế, nhớ người ta rồi à? ",
     "Đừng có chạy đi đâu đấy, ở lại Động với Inky đi.",
     "Hmm? Cậu vừa tag Inky đúng không, Inky nghe rõ lắm đó.",
     "Chỉ được nhìn Inky thôi, nghe chưa?",
