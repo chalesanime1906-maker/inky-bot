@@ -15,6 +15,12 @@
   (https://kaikki.org/dictionary/Vietnamese/), nội dung Wiktionary thuộc
   về các cộng tác viên Wiktionary, giấy phép CC BY-SA 4.0.
 
+- Danh sách `words/words.txt` từ https://github.com/NNBnh/noi-tu,
+  giấy phép GPL-3.0.
+- `wordPairs.json` và `customWords.json` từ
+  https://github.com/minhqnd/Noi-Tu-Discord, giấy phép MIT,
+  Copyright (c) 2023 Quang Minh.
+
 Chỉ giữ cụm đúng 2 âm tiết tiếng Việt viết thường, bỏ tên riêng, từ chứa
 ký tự lạ/nước ngoài và mục hỏng; âm tiết được đối chiếu với danh sách âm
 tiết tiếng Việt của Hunspell vi_VN. Từ đã kiểm chứng trong game giữ ở đầu
