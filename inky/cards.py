@@ -34,14 +34,65 @@ def _png(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
-def render_welcome_card(name: str, member_count: int) -> bytes:
+def _text_w(d, text: str, font) -> float:
+    box = d.textbbox((0, 0), text, font=font)
+    return box[2] - box[0]
+
+
+def _fit_line(d, text: str, max_w: int, start: int, minimum: int,
+              bold: bool = False):
+    """Co cỡ chữ cho vừa một dòng; vẫn dài thì cắt đuôi bằng …"""
+    size = start
+    while size > minimum and _text_w(d, text, _font(size, bold)) > max_w:
+        size -= 2
+    font = _font(size, bold)
+    if _text_w(d, text, font) > max_w:
+        text = text.rstrip()
+        while text and _text_w(d, text + "…", font) > max_w:
+            text = text[:-1].rstrip()
+        text += "…"
+    return text, font
+
+
+def _wrap_lines(d, text: str, font, max_w: int, max_lines: int = 2):
+    lines, line = [], ""
+    for word in text.split():
+        trial = f"{line} {word}".strip()
+        if line and _text_w(d, trial, font) > max_w:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    if line:
+        lines.append(line)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        last = lines[-1]
+        while last and _text_w(d, last + "…", font) > max_w:
+            last = last.rsplit(" ", 1)[0] if " " in last else last[:-1]
+        lines[-1] = last + "…"
+    return lines
+
+
+def render_welcome_card(name: str, member_count: int,
+                        guild_name: str = "server") -> bytes:
     img = _canvas(900, 320)
     d = ImageDraw.Draw(img)
-    d.text((50, 52), "Chào mừng đến Động Yan của Inky", font=_font(40, True),
-           fill=TEXT)
-    d.text((50, 122), name[:30], font=_font(52, True), fill=ACCENT)
-    d.text((50, 205), f"Cậu là thành viên thứ {member_count}. Đọc luật, "
-           "chọn vai trò rồi ở lại với Inky nhé", font=_font(27), fill=MUTED)
+    max_w = 900 - 50 - 40
+    title, title_font = _fit_line(
+        d, f"Chào mừng đến {guild_name}", max_w, 40, 22, bold=True)
+    d.text((50, 52), title, font=title_font, fill=TEXT)
+    shown_name, name_font = _fit_line(d, name, max_w, 52, 28, bold=True)
+    d.text((50, 122), shown_name, font=name_font, fill=ACCENT)
+    body = (f"Cậu là thành viên thứ {member_count}. Đọc luật, "
+            f"chọn vai trò rồi ở lại với {guild_name} nhé")
+    body_font = _font(27)
+    lines = _wrap_lines(d, body, body_font, max_w)
+    if len(lines) > 1:  # tên server dài: chữ nhỏ lại cho thoáng
+        body_font = _font(24)
+        lines = _wrap_lines(d, body, body_font, max_w)
+    for i, line in enumerate(lines):
+        d.text((50, 205 + i * 38), line, font=body_font, fill=MUTED)
     return _png(img)
 
 

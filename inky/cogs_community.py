@@ -20,12 +20,34 @@ TICKET_TYPES = {
 }
 
 
-class PickRolesView(discord.ui.View):
-    """Nút bật/tắt role ping ngay trên tin welcome (persistent)."""
+PICK_ROLE_DESCS = {
+    "Ping Video": "Thông báo video mới",
+    "Ping Event": "Sự kiện trong server",
+    "Ping Gaming": "Rủ chơi game",
+    "Ping Giveaway": "Giveaway mới",
+}
 
-    def __init__(self):
+
+def existing_pick_roles(guild) -> list:
+    """Role ping thật sự có trong guild này (guild None = đủ bộ,
+    dùng cho view persistent đăng ký lúc khởi động)."""
+    if guild is None:
+        return list(config.PICK_ROLE_NAMES)
+    return [name for name in config.PICK_ROLE_NAMES
+            if find_role(guild, name)]
+
+
+class PickRolesView(discord.ui.View):
+    """Nút bật/tắt role ping ngay trên tin welcome (persistent).
+
+    Truyền guild thì chỉ hiện nút role nào server đó có thật, tránh
+    nút bấm vào chỉ báo role chưa có. Không truyền (đăng ký
+    persistent ở bot.py) thì đủ bộ custom_id để tin cũ mọi server
+    bấm vẫn dispatch được sau restart."""
+
+    def __init__(self, guild=None):
         super().__init__(timeout=None)
-        for name in config.PICK_ROLE_NAMES:
+        for name in existing_pick_roles(guild):
             button = discord.ui.Button(
                 label=name,
                 style=discord.ButtonStyle.secondary,
@@ -45,7 +67,7 @@ class PickRolesView(discord.ui.View):
                 msg = f"Đã gỡ role **{role_name}**."
             else:
                 await interaction.user.add_roles(role)
-                msg = f"Đã nhận role **{role_name}**. Inky sẽ gọi cậu khi cần "
+                msg = f"Đã nhận role **{role_name}**. Bot sẽ gọi cậu khi cần."
             await interaction.response.send_message(msg, ephemeral=True)
         return callback
 
@@ -99,31 +121,44 @@ class Community(commands.Cog):
             or member.guild.system_channel
         if not channel:
             return
-        png = cards.render_welcome_card(member.display_name,
-                                        member.guild.member_count)
-        view = PickRolesView()
-        pick = find_channel(member.guild, "pickroles")
-        desc = (f"Chào mừng {member.mention} đến **Động Yan của Inky** \n"
-                "Đọc luật, chọn vai trò rồi ở lại với Inky nhé.")
-        if pick:
+        guild = member.guild
+        guild_name = discord.utils.escape_markdown(guild.name)
+        count = guild.member_count or len(guild.members)
+        png = cards.render_welcome_card(member.display_name, count,
+                                        guild.name)
+        view = PickRolesView(guild)
+        has_buttons = bool(view.children)
+        pick = find_channel(guild, "pickroles")
+        desc = (f"Chào mừng {member.mention} đến **{guild_name}**\n"
+                f"Đọc luật, chọn vai trò rồi ở lại với {guild_name} nhé.")
+        if pick and has_buttons:
             desc += f"\nGhé {pick.mention} hoặc bấm nút dưới đây:"
+        elif pick:
+            desc += f"\nGhé {pick.mention} để chọn vai trò nhé."
+        elif has_buttons:
+            desc += "\nBấm nút dưới đây để chọn role thông báo:"
         card = embed("Thành viên mới", desc,
                      thumbnail=member.display_avatar.url,
                      image="attachment://welcome.png")
         await channel.send(file=discord.File(io.BytesIO(png), "welcome.png"),
-                           embed=card, view=view)
+                           embed=card,
+                           view=view if has_buttons else None)
 
     @commands.hybrid_command(name="pickroles", description="Đăng bảng chọn role thông báo")
     @staff_only()
     async def pickroles(self, ctx):
+        names = existing_pick_roles(ctx.guild)
+        if not names:
+            return await ctx.send(embed=embed(
+                "Chọn role thông báo",
+                "Server này chưa có role ping nào "
+                "(Ping Video/Event/Gaming/Giveaway) để chọn."))
         await ctx.send(embed=embed(
             "Chọn role thông báo",
-            "Bấm nút để bật/tắt role ping. Inky chỉ gọi khi có việc thôi.",
-            fields=[("▶Ping Video", "Video mới của Inky", True),
-                    ("Ping Event", "Sự kiện trong Động", True),
-                    ("Ping Gaming", "Rủ chơi game", True),
-                    ("Ping Giveaway", "Giveaway mới", True)]),
-            view=PickRolesView())
+            "Bấm nút để bật/tắt role ping. Bot chỉ gọi khi có việc thôi.",
+            fields=[(name, PICK_ROLE_DESCS[name], True)
+                    for name in names]),
+            view=PickRolesView(ctx.guild))
 
     # -- confession -------------------------------------------------------
     # Slash /confess (media/kênh, phí 100k) ở cogs_extra; prefix
