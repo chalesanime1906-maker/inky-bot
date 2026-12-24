@@ -938,6 +938,19 @@ class Games(commands.Cog):
         return ["0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣",
                 "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"]
 
+    def monopoly_board(self, mention, amount, faces, digits,
+                       guild=None, result=None):
+        """Bảng Monopoly Components V2: dãy 6 số yan17 nằm trong
+        container ở heading `#` cho to nhất có thể, không footer mờ."""
+        shown = " ".join(faces[d] for d in digits)
+        gold = self.gold(guild)
+        text = (f"# 🎰 Monopoly\n"
+                f"{mention} cược **{amount:,}** {gold}\n"
+                f"# {shown} {gold}\n"
+                f"{result or 'Đang quay...'}")
+        return BoardView().set_board(
+            text=text, accent=discord.Color.from_rgb(236, 72, 153))
+
     @commands.hybrid_command(
         name="monopoly", aliases=["mnpl"],
         description="Monopoly quay 6 số nhận Gold")
@@ -954,39 +967,44 @@ class Games(commands.Cog):
             return
         self._save(user)
         faces = self._num_faces(ctx.guild)
-        message = await ctx.send(
-            f"{ctx.author.mention} đã cược **{amount:,}** để chơi Monopoly")
+        # Tin đầu là container reply vào lệnh (prefix) / interaction
+        # (slash); quay sửa chính container này tại chỗ.
+        previous = [random.randrange(10) for _ in range(6)]
+        message = await ctx.send(view=self.monopoly_board(
+            ctx.author.mention, amount, faces, previous, ctx.guild))
         payout = gl.monopoly_payout(amount)
         # Quay: đổi dãy 6 số ngẫu nhiên mỗi nhịp, nhịp sau khác nhịp
         # trước, rồi mới chốt dãy = tiền nhận ở edit cuối.
-        previous = None
         for _ in range(MONOPOLY_SPIN_FRAMES):
             await asyncio.sleep(MONOPOLY_SPIN_INTERVAL)
             digits = [random.randrange(10) for _ in range(6)]
             if digits == previous:
                 digits[0] = (digits[0] + 1) % 10
             previous = digits
-            spin = " ".join(faces[d] for d in digits)
             try:
-                await message.edit(
-                    content=f"{spin} {self.gold(ctx.guild)}")
+                await message.edit(**board_kwargs(self.monopoly_board(
+                    ctx.author.mention, amount, faces, digits,
+                    ctx.guild)))
             except discord.HTTPException:
                 pass
         user = self._user(ctx.author.id)
         if payout:
             nk.add_gold(user, payout)
         self._save(user)
-        shown = " ".join(faces[int(d)] for d in f"{payout:06d}")
-        final = (f"{shown} {self.gold(ctx.guild)}\n"
-                 f"{ctx.author.mention} nhận **{payout:,}** "
-                 f"{self.gold(ctx.guild)}"
-                 + (f" (lời +{payout - amount:,})" if payout > amount
-                    else f" (lỗ {amount - payout:,})" if payout < amount
-                    else " (hòa vốn)"))
+        result = (f"Nhận **{payout:,}** {self.gold(ctx.guild)}"
+                  + (f" • Lời **+{payout - amount:,}** "
+                     f"{self.gold(ctx.guild)}" if payout > amount
+                     else f" • Lỗ **{amount - payout:,}** "
+                     f"{self.gold(ctx.guild)}" if payout < amount
+                     else " • Hòa vốn"))
+        final_view = self.monopoly_board(
+            ctx.author.mention, amount, faces,
+            [int(d) for d in f"{payout:06d}"], ctx.guild,
+            result=result)
         try:
-            await message.edit(content=final)
+            await message.edit(**board_kwargs(final_view))
         except discord.HTTPException:
-            await ctx.send(final)
+            await ctx.send(view=final_view)
 
     # -- Ăn xin ----------------------------------------------------------------------
     @commands.hybrid_command(

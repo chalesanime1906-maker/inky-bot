@@ -1908,13 +1908,14 @@ def test_monopoly_number_emoji_yan17_kimbe():
     user.update(gold=10_000)
     bot.store.save_user(user)
     neko.emoji.app["yan8_gold"] = "<a:gold:99>"
-    edits, sleeps = [], []
+    sends, edits, sleeps = [], [], []
 
     class _Msg:
         async def edit(self, content=None, **kw):
-            edits.append(content)
+            edits.append({"content": content, **kw})
 
     async def _send(text=None, **kw):
+        sends.append({"content": text, **kw})
         return _Msg()
 
     async def _sleep(seconds):
@@ -1934,11 +1935,36 @@ def test_monopoly_number_emoji_yan17_kimbe():
     assert _cg.MONOPOLY_SPIN_FRAMES >= 6
     assert 1.8 <= _cg.MONOPOLY_SPIN_FRAMES * \
         _cg.MONOPOLY_SPIN_INTERVAL <= 2.5
-    spin_edits, final = edits[:-1], edits[-1]
-    assert len(spin_edits) == _cg.MONOPOLY_SPIN_FRAMES
+    # Dãy số nằm trong container: tiêu đề lớn, người chơi + cược,
+    # 6 số ở heading `#`, viền màu, không footer mờ `-#`.
+    from inky.common import BoardView as _BoardView
+
+    def _board_text(view):
+        assert isinstance(view, _BoardView)
+        container = view.children[0]
+        assert container.accent_color is not None
+        return "\n".join(c.content for c in container.children
+                         if hasattr(c, "content"))
+
+    assert len(sends) == 1 and sends[0]["content"] is None
+    first = _board_text(sends[0]["view"])
+    assert first.startswith("# 🎰 Monopoly\n")
+    assert "<@910777> cược **100** <a:gold:99>" in first
+    assert "\n# <a:num" in first and first.count("<a:num") == 6
+    assert "Đang quay..." in first and "-#" not in first
+    assert all(e["content"] is None and e["embed"] is None
+               for e in edits)
+    spin_edits = [_board_text(e["view"]) for e in edits[:-1]]
+    final = _board_text(edits[-1]["view"])
+    assert len(spin_edits) == _cg.MONOPOLY_SPIN_FRAMES == 7
     assert all(e.count("<a:num") == 6 for e in spin_edits)
+    assert all("\n# <a:num" in e and "Đang quay..." in e
+               for e in spin_edits)
     assert all(a != b for a, b in zip(spin_edits, spin_edits[1:]))
-    assert "nhận **" in final and final.count("<a:num") == 6
+    assert "Nhận **" in final and final.count("<a:num") == 6
+    assert any(word in final for word in ("Lời **+", "Lỗ **",
+                                           "Hòa vốn"))
+    assert "-#" not in final
 
 
 def test_lixi_claim_ephemeral_all_branches():
