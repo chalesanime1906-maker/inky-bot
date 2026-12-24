@@ -247,16 +247,18 @@ class Minigames(commands.Cog):
     def crash_board_text(self, game, mult=None):
         mention = f"<@{game['owner']}>"
         gold = self.gold()
+        boom = self.em("yan18_boom") or "💥"
+        rocket = self.em("yan18_rocket") or "🚀"
         if game.get("result") == "boom":
-            return (f"# 💥 NỔ ở {game['crash_at']:.2f}x!\n"
+            return (f"# {boom} NỔ ở {game['crash_at']:.2f}x!\n"
                     f"**{mention}** mất **{game['bet']:,}** {gold}\n"
-                    f"💥💥💥 {'▓' * 12} 💥")
+                    f"{boom}{boom}{boom} {'▓' * 12} {boom}")
         if game.get("result") == "cashed":
             m = game.get("cashed_mult", 0)
             return (f"# 💰 Rút ở {m:.2f}x!\n"
                     f"**{mention}** nhận **{game['payout']:,}** {gold} "
                     f"(lời +{game['payout'] - game['bet']:,})\n"
-                    f"🚀 {'▓' * min(12, int(math.log2(max(m, 1)) * 4) + 2)}")
+                    f"{rocket} {'▓' * min(12, int(math.log2(max(m, 1)) * 4) + 2)}")
         mult = mult if mult is not None else gl.crash_mult(
             time.time() - game["started_at"])
         bars = min(12, int(math.log2(max(mult, 1.0)) * 4) + 1)
@@ -264,8 +266,8 @@ class Minigames(commands.Cog):
         return (f"**{mention} đang bay — rút trước khi nổ!**\n"
                 f"Cược: `{game['bet']:,}`  "
                 f"Rút ngay: `{gl.crash_payout(game['bet'], mult):,}`\n"
-                f"# 🚀 {mult:.2f}x\n"
-                f"`{graph}` 🚀")
+                f"# {rocket} {mult:.2f}x\n"
+                f"`{graph}` {rocket}")
 
     def crash_accent(self, game, mult=None):
         if game.get("result") == "boom":
@@ -334,7 +336,7 @@ class Minigames(commands.Cog):
     def hilo_board_text(self, game, flipping=False):
         mention = f"<@{game['owner']}>"
         gold = self.gold()
-        card = "🂠" if flipping else gl.hilo_label(game["rank"],
+        card = (self.em("yan18_cards") or "🂠") if flipping else gl.hilo_label(game["rank"],
                                                   game["suit"])
         fire = "🔥" * min(5, game.get("streak", 0))
         lines = []
@@ -427,7 +429,7 @@ class Minigames(commands.Cog):
             cells = []
             for c in range(r + 1):
                 if step == r and c == sum(path[:r]):
-                    cells.append("🔴")
+                    cells.append(self.em("yan18_ball") or "🔴")
                 elif trail.get(c) == r and r < step:
                     cells.append("🔸")
                 else:
@@ -523,14 +525,14 @@ class Minigames(commands.Cog):
             accent = GREEN if payout else RED
         else:
             head = f"**{mention} quay Roulette!** Cược {choice}"
-            tail = "🎡 Vòng quay đang chạy chậm dần..."
+            tail = "Vòng quay đang chạy chậm dần..."
             accent = PURPLE
         strip = " ".join(
             f"{self._roulette_dot(n)}{n}"
             for n in game.get("shown", [])[-6:])
         reds = "·".join(str(n) for n in sorted(gl.ROULETTE_RED))
         text = (f"{head}\nCược: `{game['bet']:,}`\n"
-                f"# 🎡 {dot} {shown_number}\n{tail}\n"
+                f"# {self.em('yan18_chip') or '🎡'} {dot} {shown_number}\n{tail}\n"
                 + (f"{strip}\n" if strip else "")
                 + f"🔴 {reds}\n"
                 "Đỏ/Đen x2 • Xanh x14 • Số đích danh x36")
@@ -608,7 +610,7 @@ class Minigames(commands.Cog):
                    f"Mất **{game['bet']:,}** {self.gold()}"))
             accent = GREEN if won else RED
         else:
-            lines.append(f"🏁 **{mention}** cược "
+            lines.append(f"{self.em('yan18_horse') or '🐎'} **{mention}** cược "
                          f"{gl.RACE_ANIMALS[pick]} "
                          f"{gl.RACE_NAMES[pick]} (x5.4) — đua!")
             lines.append(f"Cược: `{game['bet']:,}`")
@@ -793,7 +795,9 @@ class Minigames(commands.Cog):
         """Đĩa lắc ngoài khung: 4 đồng xu đỏ/trắng đảo ngẫu nhiên
         theo nhịp đếm ngược (jumbo vì tin chỉ có emoji)."""
         rng = random.Random(offset * 7919 + int(time.time()))
-        return " ".join(rng.choice(("🔴", "⚪")) for _ in range(4))
+        return " ".join(rng.choice((self.em("yan18_coin_red") or "🔴",
+                                    self.em("yan18_coin_white") or "⚪"))
+                        for _ in range(4))
 
     async def _xocdia_countdown(self, room_id):
         room = self.store.get("xocdia_rooms", room_id)
@@ -898,7 +902,9 @@ class Minigames(commands.Cog):
                 room.update(payout_done=True, settled=True,
                             result_text=result)
                 self.store.put("xocdia_rooms", room_id, room)
-            faces = ["🔴" if c else "⚪" for c in coins]
+            faces = [(self.em("yan18_coin_red") or "🔴") if c
+                     else (self.em("yan18_coin_white") or "⚪")
+                     for c in coins]
             frames = util.reveal_frames(faces, "🪙")
             revealed = coins_msg is not None and \
                 await util.reveal_steps(coins_msg, frames)
@@ -922,7 +928,9 @@ class Minigames(commands.Cog):
 
     def xocdia_result(self, room, coins):
         reds = sum(1 for c in coins if c)
-        faces = " ".join("🔴" if c else "⚪" for c in coins)
+        faces = " ".join((self.em("yan18_coin_red") or "🔴") if c
+                         else (self.em("yan18_coin_white") or "⚪")
+                         for c in coins)
         kind = "Chẵn" if reds % 2 == 0 else "Lẻ"
         lines = [f"Kết quả: {faces} — **{reds} Đỏ {4 - reds} Trắng "
                  f"({kind})**"]

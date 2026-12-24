@@ -15,3 +15,14 @@ Bộ Number0–Number9 animated của **kimbe** trên emoji.gg
 (3332-number0, 4998-number1, 9164-number2, 8429-number3,
 7853-number4, 7513-number5, 3834-number6, 5866-number7,
 5866-number8, 2751-number9), giữ nguyên 128x128/46 frame.
+
+## yan18_* — 6 minigame mới (emoji.gg, tải 2026-12-24, đã xem contact sheet từng ảnh)
+- `yan18_rocket.gif`: rocket_animated (69955-rocket-animated, nguồn Telegram telemoji), tên lửa bay 45 frame 128x128 — Crash.
+- `yan18_boom.gif`: Explosion (4377-explosion), vụ nổ lửa 12 frame 200x200 — Crash nổ.
+- `yan18_cards.gif`: magiccards (9070-magiccards), bài hồng xòe/lật 8 frame 128x128 — Hi-Lo lật bài.
+- `yan18_ball.gif`: coin (529977-coin), đồng vàng $ xoay 74 frame 162x162 — bóng Plinko.
+- `yan18_chip.png`: Casino_Chip (2666-casino-chip, nguồn Google), chip casino đen tĩnh 200x189 — Roulette (không tìm thấy vòng roulette animated đúng chủ thể trên emoji.gg).
+- `yan18_horse.gif`: racehorse (625873-racehorse), ngựa nâu phi 16 frame 512x512 — Đua thú.
+- `yan18_coin_red.gif`: Redheartcoin (772338-redheartcoin), xu đỏ tim xoay 18 frame 150x150 — đồng đỏ Xóc đĩa.
+- `yan18_coin_white.gif`: Gray_Lego_Coin (1496-gray-lego-coin), xu bạc xoay nghiêng 32 frame 65x65 — đồng trắng Xóc đĩa.
+Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động.

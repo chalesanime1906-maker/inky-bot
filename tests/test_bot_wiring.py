@@ -2770,3 +2770,24 @@ def test_xocdia_room_settle_once_and_casino_block():
     # Chốt lại lần hai: không trả đôi, không tổng kết đôi
     asyncio.run(cog._xocdia_roll("xd1"))
     assert nk.gold_of(bot.store.user(42)) == 100_000 + 2000
+
+
+def test_no_broken_mention_missing_gt():
+    import re
+    for path in Path("inky").glob("*.py"):
+        src = path.read_text(encoding="utf-8")
+        bad = re.findall(r"<@\{[^}]*\}(?![>])", src)
+        assert bad == [], f"{path}: mention thiếu > {bad}"
+
+
+def test_yan18_emoji_registered_and_files_ok():
+    from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
+    for name in ("yan18_rocket", "yan18_boom", "yan18_cards",
+                 "yan18_ball", "yan18_chip", "yan18_horse",
+                 "yan18_coin_red", "yan18_coin_white"):
+        assert name in EMOJI_FALLBACK, name
+        files = list(Path("inky/assets/emoji").glob(name + ".*"))
+        assert len(files) == 1, name
+        assert files[0].stat().st_size < 256 * 1024, name
+        if files[0].suffix == ".gif":
+            assert name in ANIMATED_EMOJI, name

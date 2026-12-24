@@ -3326,7 +3326,7 @@ class Games(commands.Cog):
         if interaction.user.id != game["owner"]:
             await self._ephemeral(
                 interaction,
-                f"Đây là ván dò mìn của <@{game['owner']}.")
+                f"Đây là ván dò mìn của <@{game['owner']}>.")
             return False
         return True
 
