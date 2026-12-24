@@ -17,7 +17,7 @@ from pathlib import Path
 import discord
 from discord.ext import commands
 
-from . import cards, config, neko_logic as nk, noi_tu, util
+from . import cards, config, gacha_data, neko_logic as nk, noi_tu, util
 from .common import (BoardView, ack_interaction, board_kwargs,
                      casino_rows, casino_summary_embed,
                      casino_summary_view, embed, find_channel,
@@ -66,6 +66,13 @@ ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll
                   "yan21_trophy", "yan21_crown", "yan21_confetti",
                   "yan22_flag", "yan24_cage", "yan24_ticket",
                   "yan24_box"}
+# Gacha động vật yan25_*: fallback ❓ (không emoji unicode mặc định
+# cho thẻ), gif thì animated.
+EMOJI_FALLBACK.update({f"yan25_{slug}": "❓"
+                       for slug, _n, _r, _e in gacha_data.ANIMALS})
+ANIMATED_EMOJI.update(f"yan25_{slug}"
+                      for slug, _n, _r, ext in gacha_data.ANIMALS
+                      if ext == "gif")
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel

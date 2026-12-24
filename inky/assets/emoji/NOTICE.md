@@ -87,3 +87,103 @@ Giữ nguyên artwork gốc, chỉ resize file lớn xuống 128; application em
 - `yan24_ticket.gif`: admissiontickets (251031-admissiontickets), vé đỏ rõ nét 42 frame 128x128 — mua vé/thẻ Bingo.
 - `yan24_box.gif`: ballotbox (508077-ballotbox), hộp xanh bỏ phiếu 42 frame 140x140 — nút xem thẻ.
 Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động. Emoji.gg không có bingo ball/card đúng chủ thể (tìm bingo/lottery/lotto/gachapon đều ra rác), nên dùng máy quay bóng + vé + hộp. Loại bỏ: steelball là hành tinh xanh, ticket trắng mờ, MAKE A TICKET chữ to.
+
+## yan25_* — Gacha động vật 97 con (emoji.gg, tải 2026-12-24, đã xem contact sheet từng rarity + size nhỏ; SSS kiểm tra animated)
+- `yan25_meo.png` [N] Mèo: 19599-kittenpray.png
+- `yan25_cho.png` [N] Chó: 108949-moody-dog-smug.png
+- `yan25_tho.gif` [N] Thỏ: 237465-rabbit-dance.gif
+- `yan25_hamster.gif` [N] Hamster: 180041-hamstercleaningface.gif
+- `yan25_ga.gif` [N] Gà: 902347-minecraftchickens.gif
+- `yan25_vit.gif` [N] Vịt: 210536-donaldduckbabyflower.gif
+- `yan25_lon.gif` [N] Lợn: 157949-pigstare.gif
+- `yan25_alpaca.gif` [N] Lạc đà Alpaca hồng: 24793-pinkalpaca.gif
+- `yan25_cuu.gif` [N] Cừu: 108329-sheep.gif
+- `yan25_de.gif` [N] Dê: 888807-goat.gif
+- `yan25_ngua.png` [N] Ngựa: 103695-ironhorsearmor.png
+- `yan25_ech.gif` [N] Ếch: 692560-screamingfrog.gif
+- `yan25_rua.png` [N] Rùa: 892569-turtle.png
+- `yan25_koi.png` [N] Cá Koi: 30658-koistar.png
+- `yan25_cua.gif` [N] Cua: 5229-crab.gif
+- `yan25_tom.gif` [N] Tôm: 25034-shrimpcat.gif
+- `yan25_bachtuoc.gif` [N] Bạch tuộc: 597663-stuffedanimaloctopus.gif
+- `yan25_sua.gif` [N] Sứa: 13527-jellyfish.gif
+- `yan25_borua.png` [N] Bọ rùa: 33180-ladybug.png
+- `yan25_buom.gif` [N] Bướm: 251963-greenyellowbutterfly.gif
+- `yan25_ocsen.gif` [N] Ốc sên: 51126-lovelysnail.gif
+- `yan25_chim.gif` [N] Chim: 355015-bird.gif
+- `yan25_cu.gif` [N] Cú mèo: 3568-cuteowl.gif
+- `yan25_chimcanhcut.png` [N] Chim cánh cụt: 193622-penguin.png
+- `yan25_gau.gif` [N] Gấu: 285413-royalteddybear.gif
+- `yan25_cao.gif` [N] Cáo: 847538-foxface.gif
+- `yan25_gautrucmy.gif` [N] Gấu trúc Mỹ: 222136-popcornraccoon.gif
+- `yan25_nhim.gif` [N] Nhím: 729123-hedgehog.gif
+- `yan25_capybara.png` [N] Capybara: 512254-capybara.png
+- `yan25_nhen.gif` [N] Nhện: 177158-spider.gif
+- `yan25_soi.gif` [R] Sói: 309430-wolf.gif
+- `yan25_ho.gif` [R] Hổ: 72474-angrytigercub.gif
+- `yan25_sutu.png` [R] Sư tử: 196428-orangelion.png
+- `yan25_trau.png` [R] Trâu: 377758-buffalo.png
+- `yan25_huou.gif` [R] Hươu: 177521-autumndeer.gif
+- `yan25_voi.gif` [R] Voi: 19425-elephantdancespin.gif
+- `yan25_llama.png` [R] Lạc đà Llama: 111474-llamababybrown.png
+- `yan25_hama.png` [R] Hà mã: 858110-hippo.png
+- `yan25_tegiac.png` [R] Tê giác: 356067-rhino.png
+- `yan25_ngong.gif` [R] Ngỗng: 101371-angygoose.gif
+- `yan25_ran.png` [R] Rắn vàng: 124508-snake.png
+- `yan25_thannhan.gif` [R] Thằn lằn: 43681-lizardlizardlizard.gif
+- `yan25_khi.gif` [R] Khỉ: 135181-monkey.gif
+- `yan25_gautruc.gif` [R] Gấu trúc: 138306-pandaspin.gif
+- `yan25_koala.gif` [R] Koala: 615475-koala.gif
+- `yan25_kangaroo.gif` [R] Kangaroo: 25629-kangaroo.gif
+- `yan25_luoi.gif` [R] Lười: 1158-slothroll.gif
+- `yan25_raica.png` [R] Rái cá: 5041_OtterSad.png
+- `yan25_haicau.gif` [R] Hải cẩu: 247722-sealcute.gif
+- `yan25_caheo.gif` [R] Cá heo: 274923-dolphin.gif
+- `yan25_camap.gif` [R] Cá mập: 459538-shark.gif
+- `yan25_chimung.gif` [R] Chim ưng: 500671-eagle.gif
+- `yan25_gatay.gif` [R] Gà tây: 348153-dancingclipartturkey.gif
+- `yan25_axolotl.png` [R] Kỳ giông Mexico: 25712-pinkaxolotl1.png
+- `yan25_lua.gif` [R] Lừa: 151200-donkey.gif
+- `yan25_gaubaccuc.gif` [SR] Gấu Bắc Cực: 7024-polarbeardance.gif
+- `yan25_caotuyet.png` [SR] Cáo tuyết: 918146-arctic-fox.png
+- `yan25_tuanloc.gif` [SR] Tuần lộc: 541037-reindeer.gif
+- `yan25_lacda.png` [SR] Lạc đà: 2551-minecraft-camel-with-saddle-on.png
+- `yan25_nguavan.png` [SR] Ngựa vằn: 2284_zebra.png
+- `yan25_duoiuoi.png` [SR] Đười ươi: 11973-gorilla-gtag.png
+- `yan25_cavoi.gif` [SR] Cá voi: 9747-whalebongocat.gif
+- `yan25_tomhum.gif` [SR] Tôm hùm: 176284-lobster.gif
+- `yan25_cangua.gif` [SR] Cá ngựa: 36680-seahorse.gif
+- `yan25_chimthiennga.gif` [SR] Thiên nga: 893698-swanprincessfloat.gif
+- `yan25_caheothienha.gif` [SR] Cá heo thiên hà: 22623-galaxydolphin.gif
+- `yan25_tacke.gif` [SR] Tắc kè: 4148_gecko_groove.gif
+- `yan25_naisungtam.png` [SR] Nai sừng tấm: 476885-moose.png
+- `yan25_borung.png` [SR] Bò rừng: 73285-suspicious-bison.png
+- `yan25_haili.gif` [SR] Hải ly: 5945-buster-beaver.gif
+- `yan25_bocap.png` [SR] Bọ cạp: 39672-scorpion.png
+- `yan25_alpacavang.gif` [SR] Alpaca vàng: 49436-alpacatrotting.gif
+- `yan25_meotoshi.gif` [SR] Mèo Toshi: 253465-toshi-excited.gif
+- `yan25_meothantai.gif` [SSR] Mèo thần tài: 210694-manekineko.gif
+- `yan25_tanuki.gif` [SSR] Tanuki: 2146-tanukilove.gif
+- `yan25_rongxanh.gif` [SSR] Rồng xanh: 349092-dragonair.gif
+- `yan25_rongcam.gif` [SSR] Rồng cam: 50575-dragonite.gif
+- `yan25_phuonghong.gif` [SSR] Phượng hoàng hồng: 141363-pink-phoenix.gif
+- `yan25_phuongtim.gif` [SSR] Phượng hoàng tím: 837762-purple-phoenix.gif
+- `yan25_kylanbac.gif` [SSR] Kỳ lân bạc: 119096-3dfantasyunicorn.gif
+- `yan25_kylanxanh.gif` [SSR] Kỳ lân xanh: 22990-bluefantasyunicorn.gif
+- `yan25_holy.png` [SSR] Hồ ly: 14213-kitsune.png
+- `yan25_kappa.gif` [SSR] Kappa: 2489_kappa_DJ.gif
+- `yan25_sylveon.gif` [SSR] Sylveon: 2213-sylveon.gif
+- `yan25_espeon.gif` [SSR] Espeon: 2901-espeon-run.gif
+- `yan25_rongbang.png` [UR] Rồng băng: 134951-snowmandragon.png
+- `yan25_ronglua.png` [UR] Rồng lửa: 61321-emberdragoneast.png
+- `yan25_phuongbang.gif` [UR] Phượng hoàng băng: 392929-blue-phoenix.gif
+- `yan25_kylanvang.gif` [UR] Kỳ lân vàng: 641172-goldensparkleunicorn.gif
+- `yan25_holydo.png` [UR] Hồ ly đỏ: 219445-crimsonkitsune.png
+- `yan25_cavoivutru.gif` [UR] Cá voi vũ trụ: 997141-whale.gif
+- `yan25_umbreon.gif` [UR] Umbreon: 3066-umbreon.gif
+- `yan25_rongden.gif` [SSS] Rồng đen huyền thoại: 1563-shinycharizard.gif
+- `yan25_phuonghoanglua.gif` [SSS] Phượng hoàng lửa: 768331-red-phoenix.gif
+- `yan25_kylanthienha.gif` [SSS] Kỳ lân thiên hà: 51622-unicornmagic.gif
+- `yan25_mew.gif` [SSS] Mew thần thú: 237788-mew.gif
+- `yan25_ruathan.gif` [SSS] Rùa thần biển: 950799-pixelartseaturtle.gif
+Giữ nguyên artwork gốc, chỉ resize file lớn xuống tối đa 128px cho nhẹ/dưới 256KB; application emoji tự gắn lúc bot khởi động. Loài không kiếm được file đúng chủ thể (hươu cao cổ, công, hồng hạc, yak, kỳ lân thần thoại gốc...) đã đổi loài khác kiếm được, không nhét emoji sai loài.

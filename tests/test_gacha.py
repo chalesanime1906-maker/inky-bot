@@ -1,0 +1,175 @@
+"""Gacha động vật: tỉ lệ mô phỏng, pity SSR/SSS, x10/trùng mảnh/
+đổi mảnh, thiếu tiền, zoo phân trang/lọc/tiến độ, trưng bày,
+97 emoji file + SSS animated."""
+import asyncio
+import random
+import sys
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from PIL import Image
+
+from inky import gacha_data
+from inky.bot import HELP_CATEGORIES
+from inky.cogs_gacha import (ANIMAL, BY_RARITY, Gacha, SHARDS,
+                             apply_pulls, collection_progress,
+                             gacha_state, roll_rarity)
+from inky.store import MemoryStore
+
+ASSETS = Path(__file__).parent.parent / "inky" / "assets" / "emoji"
+
+
+def test_97_animals_emoji_files_unique_sss_animated():
+    assert len(gacha_data.ANIMALS) == 97
+    counts = Counter(r for _s, _n, r, _e in gacha_data.ANIMALS)
+    assert counts == {"N": 30, "R": 25, "SR": 18, "SSR": 12,
+                      "UR": 7, "SSS": 5}
+    slugs = [s for s, _n, _r, _e in gacha_data.ANIMALS]
+    assert len(set(slugs)) == 97
+    for slug, _name, rarity, ext in gacha_data.ANIMALS:
+        path = ASSETS / f"yan25_{slug}.{ext}"
+        assert path.exists(), path
+        assert path.stat().st_size <= 256_000, path
+        if rarity == "SSS":
+            assert ext == "gif"
+            assert Image.open(path).n_frames > 1, slug
+
+
+def test_rates_simulation():
+    rng = random.Random(7)
+    counts = Counter()
+    pity_ssr = pity_sss = 0
+    # Mô phỏng không pity để đo tỉ lệ gốc: reset pity mỗi lượt.
+    for _ in range(200_000):
+        counts[roll_rarity(rng, 0, 0)] += 1
+    expected = {"N": 55, "R": 28, "SR": 11, "SSR": 4.5,
+                "UR": 1.2, "SSS": 0.3}
+    for rarity, pct in expected.items():
+        got = counts[rarity] / 2000
+        assert abs(got - pct) < 0.6, (rarity, got)
+
+
+def test_pity_ssr_and_sss():
+    rng = random.Random(1)
+    assert roll_rarity(rng, 30, 0) in ("SSR", "UR", "SSS")
+    assert roll_rarity(rng, 0, 90) == "SSS"
+    assert roll_rarity(rng, 99, 99) == "SSS"
+    # Qua apply_pulls: pity 30 -> lượt này SSR+, pity_ssr reset.
+    user = {"_id": "7", "gold": 0}
+    state = gacha_state(user)
+    state["pity_ssr"] = 30
+    results = apply_pulls(user, 1, random.Random(3))
+    assert results[0]["rarity"] in ("SSR", "UR", "SSS")
+    assert state["pity_ssr"] == 0
+    # Pity SSS 90 -> chắc SSS, cả hai pity reset.
+    state["pity_sss"] = 90
+    state["pity_ssr"] = 12
+    results = apply_pulls(user, 1, random.Random(3))
+    assert results[0]["rarity"] == "SSS"
+    assert state["pity_sss"] == 0 and state["pity_ssr"] == 0
+
+
+def test_x10_duplicates_shards_and_progress():
+    user = {"_id": "7", "gold": 0}
+    state = gacha_state(user)
+    # Sở hữu sẵn mọi con N: quay trúng N là trùng đổi 5 mảnh.
+    for slug in BY_RARITY["N"]:
+        state["collection"][slug] = 1
+    results = apply_pulls(user, 10, random.Random(11))
+    assert len(results) == 10
+    for r in results:
+        if r["dup"]:
+            assert r["shards"] == SHARDS[r["rarity"]]
+    assert state["shards"] == sum(r["shards"] for r in results)
+    owned, total = collection_progress(user)
+    assert total == 97 and owned >= 30
+    assert state["pulls"] == 10
+
+
+class FakeMsg:
+    def __init__(self):
+        self.edits = []
+        self.channel = SimpleNamespace(
+            send=lambda *a, **k: asyncio.sleep(0))
+
+    async def edit(self, **kwargs):
+        self.edits.append(kwargs)
+
+
+def _cog():
+    store = MemoryStore()
+    bot = SimpleNamespace(store=store, get_cog=lambda name: None,
+                         get_channel=lambda cid: None)
+    return Gacha(bot), store
+
+
+def _author(uid=7):
+    return SimpleNamespace(id=uid, mention=f"<@{uid}>")
+
+
+def test_roll_deducts_once_insufficient_and_shard_exchange():
+    cog, store = _cog()
+    user = store.user(7)
+    user["gold"] = 400
+    store.save_user(user)
+    msg = FakeMsg()
+    asyncio.run(cog._roll(msg, _author(), 1))
+    assert store.user(7)["gold"] == 400       # thiếu tiền không trừ
+    assert not gacha_state(store.user(7)).get("collection")
+    user = store.user(7)
+    user["gold"] = 5000
+    store.save_user(user)
+    msg = FakeMsg()
+    asyncio.run(cog._roll(msg, _author(), 10))
+    user = store.user(7)
+    assert user["gold"] == 500                # x10 = 4.500 đúng 1 lần
+    assert gacha_state(user)["pulls"] == 10
+    # Đổi mảnh: đủ 300 -> quay miễn phí, trừ mảnh không trừ Gold.
+    state = gacha_state(user)
+    state["shards"] = 350
+    store.save_user(user)
+    asyncio.run(cog._roll(FakeMsg(), _author(), 1, free=True))
+    user = store.user(7)
+    assert user["gold"] == 500
+    assert gacha_state(user)["pulls"] == 11
+    assert gacha_state(user)["shards"] >= 50
+    # Thiếu mảnh: không quay.
+    state = gacha_state(user)
+    state["shards"] = 10
+    store.save_user(user)
+    asyncio.run(cog._roll(FakeMsg(), _author(), 1, free=True))
+    assert gacha_state(store.user(7))["pulls"] == 11
+
+
+def test_zoo_pagination_filter_progress_featured():
+    cog, store = _cog()
+    user = store.user(7)
+    state = gacha_state(user)
+    state["collection"] = {"rongden": 2, "meo": 1, "cho": 3}
+    state["featured"] = "rongden"
+    state["shards"] = 123
+    store.save_user(user)
+    view = cog.zoo_view(_author(), "all", 0)
+    text = view.children[0].children[0].content
+    assert "3/97" in text and "▓" in text and "░" in text
+    assert "Rồng đen huyền thoại" in text      # SSS lên đầu trang 1
+    assert "???" in text                        # con chưa có ẩn tên
+    labels = [i.label for i in view.items
+              if getattr(i, "label", None)]
+    assert "Sau ▶" in labels
+    # Lọc SSS: 5 con, 1 trang, nút Sau khóa.
+    view = cog.zoo_view(_author(), "SSS", 0)
+    text = view.children[0].children[0].content
+    assert "Trang **1/1**" in text
+    assert "thần thú chưa lộ diện" in text
+    # Trang cuối lọc all không vượt.
+    view = cog.zoo_view(_author(), "all", 99)
+    text = view.children[0].children[0].content
+    assert "Trang **9/9**" in text
+    help_text = dict((c[0], c[3]) for c in HELP_CATEGORIES)
+    assert "iygacha" in help_text["gacha"]
+    assert "iyzoo" in help_text["gacha"]
+    assert ANIMAL["rongden"][1] == "SSS"

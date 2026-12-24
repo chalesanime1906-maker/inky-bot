@@ -7,6 +7,7 @@ from discord.ext import commands
 from . import config
 from .cogs_banker import BANKER_DYNAMIC_ITEMS, Banker
 from .cogs_bingo import BINGO_DYNAMIC_ITEMS, Bingo
+from .cogs_gacha import GACHA_DYNAMIC_ITEMS, Gacha
 from .cogs_earn import EARN_DYNAMIC_ITEMS, Earn
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
@@ -35,6 +36,7 @@ HELP_RED = discord.Color.red()
 # không giữ heading trang đầu cho mọi mục.
 HELP_HEADINGS = {
     "minigame": "# 🎮 Các Game Minigame & Casino",
+    "gacha": "# 🎰 Gacha Động Vật",
     "noitu": "# 🔮 Hướng dẫn chơi nối từ",
     "vua": "# 🔮 Vua Tiếng Việt",
     "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
@@ -73,6 +75,13 @@ HELP_CATEGORIES = [
      "**`iyfarm`** · `iyfarmhelp` — Nông trại + hướng dẫn 9 trang farm/cá/boss/PvP\n"
      "**`iyfish`** · `iycraft` — Câu cá, chế cần câu\n"
      "**`iyarmy`** · `iyboss fight` · `iypvp @user` — Đội cá, boss tuần, đấu PvP"),
+    ("gacha", "Gacha động vật", "Quay thú 97 con, SSS thần thú",
+     "**`iygacha`** · `/gacha` — Board quay thú: x1 500 Gold, x10 4.500 Gold\n"
+     "**`iygacha 1`** · **`iygacha 10`** — Quay ngay 1/10 lượt\n"
+     "97 con 6 bậc N55% R28% SR11% SSR4,5% UR1,2% SSS0,3% — SSS là thần thú animated lấp lánh\n"
+     "Pity: 30 lượt không SSR+ thì lượt 31 chắc SSR+, 90 lượt không SSS thì lượt 91 chắc SSS\n"
+     "Thẻ trùng đổi mảnh N5 R15 SR40 SSR120 UR350 SSS1000 • **`iygacha doi`** 300 mảnh = 1 lượt miễn phí\n"
+     "**`iyzoo`** · `/zoo` · `iygacha zoo` — Bộ sưu tập phân trang/lọc rarity, chọn thú trưng bày hiện trong `iyme`"),
     ("noitu", "Chơi nối từ", "Nối từ tiếng Việt kiếm Gold",
      "Vào kênh nối từ rồi gõ từ 2 tiếng nối tiếp tiếng cuối của từ trước.\n"
      "**Từ đúng +300 Gold** · **từ thắng** (không ai nối lại được) **tổng +1.600 Gold**\n"
@@ -235,6 +244,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(Earn(self))
         await self.add_cog(Banker(self))
         await self.add_cog(Bingo(self))
+        await self.add_cog(Gacha(self))
         await self.add_cog(Stats(self))
         await self.add_cog(Extra(self))
         # View persistent để nút/select sống qua restart.
@@ -273,7 +283,8 @@ class InkyBot(commands.Bot):
                                *EARN_DYNAMIC_ITEMS,
                                *CASINO_DYNAMIC_ITEMS,
                                *BANKER_DYNAMIC_ITEMS,
-                               *BINGO_DYNAMIC_ITEMS)
+                               *BINGO_DYNAMIC_ITEMS,
+                               *GACHA_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
