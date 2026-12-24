@@ -93,7 +93,7 @@ HELP_CATEGORIES = [
      "**Thông báo**: `/announce` · `/schedule` hẹn giờ · `/schedules` · `/unschedule`\n"
      "**Khác**: `/snipe` tin vừa xóa · `/tag` · `/stats` thống kê kênh · `/yt` kênh YouTube · `/ping`"),
     ("bot", "Thông tin BOT", "Giới thiệu Inky và cách dùng lệnh",
-     "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm game kiểu Neko.\n"
+     "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm minigame và nối từ kiếm Gold.\n"
      "Mọi lệnh dùng được 3 cách: slash **`/lệnh`**, prefix **`iy lệnh`** và viết liền **`iylệnh`** (vd `iydaily`, `iybal`, `iytaixiu`).\n"
      "Lệnh prefix bot reply thẳng vào tin lệnh cho dễ theo dõi."),
 ]

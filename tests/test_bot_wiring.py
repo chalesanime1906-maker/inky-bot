@@ -972,6 +972,11 @@ def test_help_board_neko_style():
     joined = "\n".join(bodies.values()).lower()
     for fake in ("rmbg", "lixi", "monopoly"):
         assert fake not in joined
+    # Help hiển thị cho người dùng không nhắc Neko
+    visible = (home.description + "\n" + joined + "\n" + "\n".join(
+        f"{o.label} {o.description}" for o in select.options)).lower()
+    assert "neko" not in visible
+    assert "minigame và nối từ kiếm gold" in bodies["bot"].lower()
 
 
 def test_joined_iy_prefix_parse():
