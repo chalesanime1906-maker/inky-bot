@@ -210,8 +210,12 @@ class TaiXiuView(BoardView):
                 **{f"so{n}": 1 + (n - 3) // 5 for n in range(3, 19)}}
         grouped = [[] for _ in range(5)]
         for choice in nk.TAIXIU_CHOICES:
+            # Nút số nhãn gọn "3".."18" vừa khung mobile (nhãn "Số 17"
+            # từng rớt hàng lẻ); modal/tổng kết vẫn "Số X" qua
+            # CHOICE_LABELS, nội dung bảng ghi chọn số cụ thể (3-18).
+            label = labels.get(choice) or choice.removeprefix("so")
             button = discord.ui.Button(
-                label=labels.get(choice, nk.CHOICE_LABELS[choice]),
+                label=label,
                 style=styles.get(choice, discord.ButtonStyle.primary),
                 custom_id=f"inky_taixiu:{choice}",
                 row=rows[choice],
@@ -244,6 +248,7 @@ class Neko(commands.Cog):
         self.emoji = Emoji(bot)
         self._vua: dict[int, dict] = {}
         self._rooms: dict[str, asyncio.Task] = {}
+        self._room_open_locks: dict[int, asyncio.Lock] = {}
         self._settling: set[str] = set()  # phòng đang chốt, chống chạy đôi
         self._game_locks: dict[int, asyncio.Lock] = {}
         self._stop_until: dict[int, float] = {}  # chống spam stop! đổi ván
@@ -292,7 +297,11 @@ class Neko(commands.Cog):
         # Phòng tài xỉu dở dang: open đếm tiếp, locked (restart giữa
         # reveal/trả tiền) chốt tiếp ngay, không để kẹt ở đếm ngược 0.
         for room in self.store.list_all("taixiu_rooms"):
-            if room.get("status") in ("open", "locked"):
+            if room.get("settled") and room.get("summary_sent"):
+                # Đã chốt + đã (claim) tổng kết: reconnect/on_ready
+                # bắn lại không hẹn chốt nữa, chỉ dọn room.
+                self.store.delete("taixiu_rooms", room["_id"])
+            elif room.get("status") in ("open", "locked"):
                 self._schedule_room(room["_id"])
 
     # -- Daily / bal: text thường kiểu Neko --------------------------------
@@ -441,39 +450,74 @@ class Neko(commands.Cog):
         await ctx.send(embed=e)
 
     # -- Tài xỉu: phòng cược 20 nút, đếm ngược 45s ---------------------------
+    def _active_casino_room(self, channel_id):
+        """Phòng tài xỉu/bầu cua chưa chốt xong trong kênh, nếu có.
+
+        Tính cả phòng locked đang reveal/chốt: mở phòng hai lúc đó
+        từng cho hai tổng kết liên tiếp trong cùng kênh. Phòng đã
+        settled + summary_sent thì dọn luôn, không chặn phòng mới.
+        """
+        for coll, label in (("taixiu_rooms", "tài xỉu"),
+                            ("baucua_rooms", "bầu cua")):
+            for room in self.store.list_all(coll):
+                if room.get("channel_id") != channel_id:
+                    continue
+                if room.get("settled") and room.get("summary_sent"):
+                    self.store.delete(coll, room["_id"])
+                    continue
+                if room.get("status") in ("open", "locked"):
+                    return label, room
+        return None, None
+
     @commands.hybrid_command(name="taixiu",
                              description="Mở phòng tài xỉu cược Gold")
     async def taixiu(self, ctx):
-        # Phòng đang mở trong kênh: không mở trùng (slash trùng từng báo
-        # "Ứng dụng không phản hồi"), chỉ nhắc phòng hiện tại.
-        for room in self.store.list_all("taixiu_rooms"):
-            if room.get("status") == "open" \
-                    and room.get("channel_id") == ctx.channel.id \
-                    and time.time() < room["deadline"]:
-                left = max(0, int(room["deadline"] - time.time()))
-                return await ctx.send(
-                    f"{self.emoji.get('yan5_dice', ctx.guild)} Phòng tài xỉu đang mở rồi, còn **{left} giây** "
-                    "để cược ở tin phía trên nhé.",
-                    ephemeral=True)
-        if ctx.interaction:
-            await ctx.defer()
-        room_id = uuid.uuid4().hex[:10]
-        room = {"channel_id": ctx.channel.id, "status": "open",
-                "deadline": time.time() + nk.TAIXIU_SECONDS, "bets": []}
-        self.store.put("taixiu_rooms", room_id, room)
-        # Mẫu Neko: nút chọn cửa/số TRONG container; đếm ngược +
-        # 3 xúc xắc lăn jumbo ở tin riêng NGOÀI bảng.
-        msg = await ctx.send(view=TaiXiuView(
-            self, board=self.taixiu_embed(room, ctx.guild)))
-        roll = self.emoji.get("yan13_dice", ctx.guild)
-        countdown = await ctx.channel.send(
-            f"Đếm ngược: {nk.TAIXIU_SECONDS} giây")
-        dice_msg = await ctx.channel.send(f"{roll} {roll} {roll}")
-        room = self.store.get("taixiu_rooms", room_id)
-        room.update(message_id=msg.id, countdown_id=countdown.id,
-                    dice_id=dice_msg.id)
-        self.store.put("taixiu_rooms", room_id, room)
-        self._schedule_room(room_id)
+        # Một kênh một phòng casino: khóa theo kênh suốt check+tạo+
+        # gửi bảng để 2 lệnh liên tiếp (slash defer là điểm nhường
+        # task) không lọt hai phòng.
+        lock = self._room_open_locks.setdefault(ctx.channel.id,
+                                                asyncio.Lock())
+        async with lock:
+            label, room = self._active_casino_room(ctx.channel.id)
+            if room is not None:
+                if label == "tài xỉu" and room.get("status") == "open":
+                    self._schedule_room(room["_id"])
+                left = max(0, int(room.get("deadline", 0) - time.time()))
+                link = ""
+                if room.get("message_id") and ctx.guild:
+                    link = (f"\nhttps://discord.com/channels/"
+                            f"{ctx.guild.id}/{ctx.channel.id}/"
+                            f"{room['message_id']}")
+                text = (f"{self.emoji.get('yan5_dice', ctx.guild)} "
+                        f"Phòng {label} đang chạy rồi"
+                        + (f", còn **{left} giây** để cược"
+                           if room.get("status") == "open" and left
+                           else ", đang chốt kết quả")
+                        + f" ở tin phía trên nhé.{link}")
+                # ephemeral chỉ hợp lệ với slash; prefix gửi thường.
+                if ctx.interaction:
+                    return await ctx.send(text, ephemeral=True)
+                return await ctx.send(text)
+            if ctx.interaction:
+                await ctx.defer()
+            room_id = uuid.uuid4().hex[:10]
+            room = {"channel_id": ctx.channel.id, "status": "open",
+                    "deadline": time.time() + nk.TAIXIU_SECONDS,
+                    "bets": []}
+            self.store.put("taixiu_rooms", room_id, room)
+            # Mẫu Neko: nút chọn cửa/số TRONG container; đếm ngược +
+            # 3 xúc xắc lăn jumbo ở tin riêng NGOÀI bảng.
+            msg = await ctx.send(view=TaiXiuView(
+                self, board=self.taixiu_embed(room, ctx.guild)))
+            roll = self.emoji.get("yan13_dice", ctx.guild)
+            countdown = await ctx.channel.send(
+                f"Đếm ngược: {nk.TAIXIU_SECONDS} giây")
+            dice_msg = await ctx.channel.send(f"{roll} {roll} {roll}")
+            room = self.store.get("taixiu_rooms", room_id)
+            room.update(message_id=msg.id, countdown_id=countdown.id,
+                        dice_id=dice_msg.id)
+            self.store.put("taixiu_rooms", room_id, room)
+            self._schedule_room(room_id)
 
     def taixiu_embed(self, room: dict, guild=None,
                      locked: bool = False) -> discord.Embed:
@@ -663,6 +707,10 @@ class Neko(commands.Cog):
             room = self.store.get("taixiu_rooms", room_id)
             if not room or room.get("status") not in ("open", "locked"):
                 return
+            if room.get("settled") and room.get("summary_sent"):
+                self.store.delete("taixiu_rooms", room_id)
+                self._rooms.pop(room_id, None)
+                return
             channel = self.bot.get_channel(room["channel_id"])
             if channel is None:
                 try:
@@ -704,10 +752,20 @@ class Neko(commands.Cog):
             if not room.get("summary_sent"):
                 summary = ("\n".join(result.split("\n")[1:])
                            if revealed else result)
-                await send_room_summary(channel,
-                                        room.get("message_id"), summary)
+                # Claim tổng kết TRƯỚC khi gửi: crash/restart đúng
+                # lúc gửi không gửi lại lần hai. Gửi lỗi rõ ràng thì
+                # nhả claim, giữ room để on_ready chốt tiếp.
                 room["summary_sent"] = True
+                room["summary_claimed_at"] = time.time()
                 self.store.put("taixiu_rooms", room_id, room)
+                try:
+                    await send_room_summary(channel,
+                                            room.get("message_id"),
+                                            summary)
+                except Exception:
+                    room["summary_sent"] = False
+                    self.store.put("taixiu_rooms", room_id, room)
+                    raise
             self.store.delete("taixiu_rooms", room_id)
             self._rooms.pop(room_id, None)
         finally:

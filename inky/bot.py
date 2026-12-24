@@ -9,7 +9,7 @@ from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTick
 from .cogs_moderation import Moderation
 from .cogs_extra import Extra
 from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
-                         EkSurrenderView, EkView, FarmHelpView, FarmPlantView,
+                         EkSurrenderView, EkView, FarmPlantView,
                          FarmShopView, FarmUprootView, FarmView, Games,
                          LixiView, LobbyView, MineCashoutView, MineView,
                          SpyView, XuxiView)
@@ -239,7 +239,9 @@ class InkyBot(commands.Bot):
         self.add_view(FarmShopView(games, 0))
         self.add_view(LixiView(games))
         self.add_view(AnxinView(games))
-        self.add_view(FarmHelpView(games, 0))
+        # FarmHelp nút là DynamicItem (add_dynamic_items dưới): đăng
+        # ký thêm FarmHelpView persistent từng dispatch đôi, defer
+        # trùng HTTP 40060 khi lật trang.
         # Nút/select custom_id chứa uid/kênh/game_id (kể cả bảng cũ
         # tạo trước bản persistent) khớp mẫu DynamicItem.
         self.add_dynamic_items(*DYNAMIC_ITEMS)

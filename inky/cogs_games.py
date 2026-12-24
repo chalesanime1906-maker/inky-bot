@@ -117,6 +117,7 @@ class Games(commands.Cog):
         self.store = bot.store
         self._tasks: dict[str, asyncio.Task] = {}
         self._lixi_locks: dict[str, asyncio.Lock] = {}
+        self._room_open_locks: dict[int, asyncio.Lock] = {}
         self._settling: set[str] = set()  # phòng đang chốt, chống chạy đôi
         self._restored = False
         self._ww = _StateDict(self, "ww")    # ma sói đang chạy theo kênh
@@ -154,14 +155,18 @@ class Games(commands.Cog):
     async def _ephemeral(self, interaction, text, view=None):
         # Bảng container (LayoutView) không gửi kèm content được:
         # chữ đã nằm trong container, chỉ gửi view.
+        # view=None thì KHÔNG truyền kwarg view: followup.send
+        # (Webhook.send) ném TypeError expected View/LayoutView not
+        # NoneType, response.send_message cũng vỡ ở view.is_finished.
         if isinstance(view, discord.ui.LayoutView):
             text = None
+        kwargs = {"ephemeral": True}
+        if view is not None:
+            kwargs["view"] = view
         if interaction.response.is_done():
-            await interaction.followup.send(text, ephemeral=True,
-                                            view=view)
+            await interaction.followup.send(text, **kwargs)
         else:
-            await interaction.response.send_message(
-                text, ephemeral=True, view=view)
+            await interaction.response.send_message(text, **kwargs)
 
     async def _edit(self, interaction, **kwargs):
         if interaction.response.is_done():
@@ -212,7 +217,11 @@ class Games(commands.Cog):
     @commands.Cog.listener()
     async def on_ready(self):
         for room in self.store.list_all("baucua_rooms"):
-            if room.get("status") in ("open", "locked"):
+            if room.get("settled") and room.get("summary_sent"):
+                # Đã chốt + đã (claim) tổng kết: reconnect không hẹn
+                # chốt lại, chỉ dọn room.
+                self.store.delete("baucua_rooms", room["_id"])
+            elif room.get("status") in ("open", "locked"):
                 # locked = restart giữa reveal/trả tiền: chốt tiếp ngay.
                 self._schedule_once(f"bc:{room['_id']}",
                                     self._baucua_countdown(room["_id"]))
@@ -308,33 +317,67 @@ class Games(commands.Cog):
             await self._ww_night(channel, resume=True)
 
     # -- Bầu cua: phòng 30s, 6 nút, modal Gold --------------------------------
+    def _active_casino_room(self, channel_id):
+        """Phòng bầu cua/tài xỉu chưa chốt xong trong kênh, nếu có
+        (kể cả locked đang chốt; settled+summary_sent thì dọn)."""
+        for coll, label in (("baucua_rooms", "bầu cua"),
+                            ("taixiu_rooms", "tài xỉu")):
+            for room in self.store.list_all(coll):
+                if room.get("channel_id") != channel_id:
+                    continue
+                if room.get("settled") and room.get("summary_sent"):
+                    self.store.delete(coll, room["_id"])
+                    continue
+                if room.get("status") in ("open", "locked"):
+                    return label, room
+        return None, None
+
     @commands.hybrid_command(name="baucua", description="Mở phòng bầu cua")
     async def baucua(self, ctx):
-        for room in self.store.list_all("baucua_rooms"):
-            if room.get("status") == "open" \
-                    and room.get("channel_id") == ctx.channel.id \
-                    and time.time() < room["deadline"]:
-                left = max(0, int(room["deadline"] - time.time()))
-                return await ctx.send(
-                    f"{self.em('yan12_cua', ctx.guild)} Phòng bầu cua đang mở rồi, còn **{left} giây** "
-                    "để cược ở tin phía trên nhé.", ephemeral=True)
-        if ctx.interaction:
-            await ctx.defer()
-        room_id = uuid.uuid4().hex[:10]
-        room = {"channel_id": ctx.channel.id, "status": "open",
-                "deadline": time.time() + gl.BAUCUA_SECONDS, "bets": []}
-        self.store.put("baucua_rooms", room_id, room)
-        # Mẫu Neko: nút 6 con TRONG container; đếm ngược + 3 GIF
-        # bc/bc1 jumbo ở tin riêng NGOÀI bảng.
-        msg = await ctx.send(view=BauCuaView(
-            self, ctx.guild, board=self.baucua_embed(room, ctx.guild)))
-        countdown = await ctx.channel.send(
-            f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
-        dice_msg = await ctx.channel.send(self._baucua_shake(ctx.guild))
-        room.update(message_id=msg.id, countdown_id=countdown.id,
-                    dice_id=dice_msg.id)
-        self.store.put("baucua_rooms", room_id, room)
-        self._schedule(f"bc:{room_id}", self._baucua_countdown(room_id))
+        # Một kênh một phòng casino, khóa suốt check+tạo+gửi bảng.
+        lock = self._room_open_locks.setdefault(ctx.channel.id,
+                                                asyncio.Lock())
+        async with lock:
+            label, room = self._active_casino_room(ctx.channel.id)
+            if room is not None:
+                if label == "bầu cua" and room.get("status") == "open":
+                    self._schedule_once(
+                        f"bc:{room['_id']}",
+                        self._baucua_countdown(room["_id"]))
+                left = max(0, int(room.get("deadline", 0) - time.time()))
+                link = ""
+                if room.get("message_id") and ctx.guild:
+                    link = (f"\nhttps://discord.com/channels/"
+                            f"{ctx.guild.id}/{ctx.channel.id}/"
+                            f"{room['message_id']}")
+                text = (f"{self.em('yan12_cua', ctx.guild)} "
+                        f"Phòng {label} đang chạy rồi"
+                        + (f", còn **{left} giây** để cược"
+                           if room.get("status") == "open" and left
+                           else ", đang chốt kết quả")
+                        + f" ở tin phía trên nhé.{link}")
+                if ctx.interaction:
+                    return await ctx.send(text, ephemeral=True)
+                return await ctx.send(text)
+            if ctx.interaction:
+                await ctx.defer()
+            room_id = uuid.uuid4().hex[:10]
+            room = {"channel_id": ctx.channel.id, "status": "open",
+                    "deadline": time.time() + gl.BAUCUA_SECONDS,
+                    "bets": []}
+            self.store.put("baucua_rooms", room_id, room)
+            # Mẫu Neko: nút 6 con TRONG container; đếm ngược + 3 GIF
+            # bc/bc1 jumbo ở tin riêng NGOÀI bảng.
+            msg = await ctx.send(view=BauCuaView(
+                self, ctx.guild, board=self.baucua_embed(room, ctx.guild)))
+            countdown = await ctx.channel.send(
+                f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
+            dice_msg = await ctx.channel.send(self._baucua_shake(ctx.guild))
+            room.update(message_id=msg.id, countdown_id=countdown.id,
+                        dice_id=dice_msg.id)
+            self.store.put("baucua_rooms", room_id, room)
+            self._schedule(f"bc:{room_id}",
+                           self._baucua_countdown(room_id))
 
     def baucua_embed(self, room, guild=None, locked=False):
         """Nội dung container bầu cua (nút 6 con trong khung).
@@ -499,6 +542,9 @@ class Games(commands.Cog):
             room = self.store.get("baucua_rooms", room_id)
             if not room or room.get("status") not in ("open", "locked"):
                 return
+            if room.get("settled") and room.get("summary_sent"):
+                self.store.delete("baucua_rooms", room_id)
+                return
             channel = await self._fetch_channel(room["channel_id"])
             if channel is None:
                 return  # giữ room, on_ready lần sau chốt tiếp
@@ -542,10 +588,19 @@ class Games(commands.Cog):
             if not room.get("summary_sent"):
                 summary = ("\n".join(result.split("\n")[1:])
                            if revealed else result)
-                await send_room_summary(channel,
-                                        room.get("message_id"), summary)
+                # Claim trước khi gửi chống tổng kết đôi khi crash/
+                # restart đúng lúc gửi; gửi lỗi rõ thì nhả claim.
                 room["summary_sent"] = True
+                room["summary_claimed_at"] = time.time()
                 self.store.put("baucua_rooms", room_id, room)
+                try:
+                    await send_room_summary(channel,
+                                            room.get("message_id"),
+                                            summary)
+                except Exception:
+                    room["summary_sent"] = False
+                    self.store.put("baucua_rooms", room_id, room)
+                    raise
             self.store.delete("baucua_rooms", room_id)
         finally:
             self._settling.discard(room_id)
@@ -2645,7 +2700,8 @@ class Games(commands.Cog):
     async def _dm(self, uid, text, view=None):
         try:
             user = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
-            await user.send(text, view=view)
+            kwargs = {"view": view} if view is not None else {}
+            await user.send(text, **kwargs)
             return True
         except discord.HTTPException:
             return False
@@ -3987,52 +4043,40 @@ def farm_help_embed(page: int) -> discord.Embed:
 
 class FarmHelpView(BoardView):
     """Farm help 9 trang, nút ◀ ▶ trong container; trang đầu bỏ ◀,
-    trang cuối bỏ ▶ như mẫu. custom_id chứa trang đích nên bảng cũ
-    bấm tiếp được sau restart qua DynamicItem."""
+    trang cuối bỏ ▶ như mẫu. Nút là DynamicItem thật: dispatch chỉ
+    qua mẫu custom_id một đường duy nhất (nút thường + DynamicItem
+    cùng custom_id từng chạy cả hai callback -> defer trùng 40060).
+    Không đăng ký add_view(FarmHelpView) nữa, DynamicItem đủ bền
+    qua restart."""
 
     def __init__(self, cog, page=0):
         super().__init__(timeout=None)
         self.cog, self.page = cog, page
         buttons = []
         if page > 0:
-            prev = discord.ui.Button(
-                label="◀", style=discord.ButtonStyle.secondary,
-                custom_id=f"inky_farmhelp:{page - 1}")
-            prev.callback = self._make(page - 1)
-            buttons.append(prev)
+            buttons.append(FarmHelpButton(page - 1, "◀"))
         if page < len(FARM_HELP_PAGES) - 1:
-            nxt = discord.ui.Button(
-                label="▶", style=discord.ButtonStyle.secondary,
-                custom_id=f"inky_farmhelp:{page + 1}")
-            nxt.callback = self._make(page + 1)
-            buttons.append(nxt)
+            buttons.append(FarmHelpButton(page + 1, "▶"))
         self.set_board(farm_help_embed(page), rows=[buttons])
-
-    def _make(self, page):
-        async def callback(interaction):
-            await interaction.response.defer()
-            view = FarmHelpView(self.cog, page)
-            await interaction.edit_original_response(
-                **board_kwargs(view))
-        return callback
 
 
 class FarmHelpButton(
         discord.ui.DynamicItem[discord.ui.Button],
         template=r"inky_farmhelp:(?P<page>[0-9]+)"):
-    def __init__(self, page):
+    def __init__(self, page, label="▶"):
         super().__init__(discord.ui.Button(
-            label="▶", style=discord.ButtonStyle.secondary,
+            label=label, style=discord.ButtonStyle.secondary,
             custom_id=f"inky_farmhelp:{page}"))
         self.page = page
 
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
-        return cls(int(match["page"]))
+        return cls(int(match["page"]), item.label or "▶")
 
     async def callback(self, interaction):
         cog = _games_cog(interaction)
-        await interaction.response.defer()
+        if not interaction.response.is_done():
+            await interaction.response.defer()
         view = FarmHelpView(cog, self.page)
         await interaction.edit_original_response(**board_kwargs(view))
 

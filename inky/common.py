@@ -124,10 +124,18 @@ class BoardView(discord.ui.LayoutView):
 
     @property
     def items(self) -> list:
-        """Nút/select thật trong container (children là Container)."""
-        return [c for c in self.walk_children()
-                if isinstance(c, (discord.ui.Button,
-                                  discord.ui.Select))]
+        """Nút/select thật trong container (children là Container).
+
+        DynamicItem không phải subclass Button/Select nên unwrap
+        ``.item`` để label/custom_id/disabled đọc-ghi đúng nút thật.
+        """
+        out = []
+        for c in self.walk_children():
+            if isinstance(c, discord.ui.DynamicItem):
+                out.append(c.item)
+            elif isinstance(c, (discord.ui.Button, discord.ui.Select)):
+                out.append(c)
+        return out
 
     def disable_all(self):
         for item in self.items:

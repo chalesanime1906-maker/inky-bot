@@ -74,7 +74,8 @@ def test_taixiu_view_20_buttons_and_no_params():
     view = TaiXiuView(cog)
     labels = [b.label for b in view.items]
     assert labels[:4] == ["Xỉu (3-10)", "Tài (11-18)", "Chẵn", "Lẻ"]
-    assert labels[4:] == [f"Số {n}" for n in range(3, 19)]
+    # Nhãn số gọn "3".."18" vừa khung mobile, không rớt hàng lẻ.
+    assert labels[4:] == [str(n) for n in range(3, 19)]
     assert len(view.items) == 20
     assert all(not b.disabled for b in view.items)
     assert all(b.disabled for b in TaiXiuView(cog, disabled=True).items)
@@ -183,10 +184,10 @@ def test_neko_layout_embeds_and_buttons():
     assert rows == [0]*4 + [1]*5 + [2]*5 + [3]*5 + [4]
     by_row = [[b.label for b in tx if b.row == r] for r in range(5)]
     assert by_row == [["Xỉu (3-10)", "Tài (11-18)", "Chẵn", "Lẻ"],
-                      [f"Số {n}" for n in range(3, 8)],
-                      [f"Số {n}" for n in range(8, 13)],
-                      [f"Số {n}" for n in range(13, 18)],
-                      ["Số 18"]]
+                      [str(n) for n in range(3, 8)],
+                      [str(n) for n in range(8, 13)],
+                      [str(n) for n in range(13, 18)],
+                      ["18"]]
     bc = BauCuaView(games).items
     assert [b.label for b in bc] == ["Nai", "Bầu", "Gà", "Cá", "Cua", "Tôm"]
     assert [b.row for b in bc] == [0, 0, 0, 1, 1, 1]
@@ -2083,5 +2084,175 @@ def test_lixi_claim_dispatch_persistent_board_edit_and_fast_click():
         assert "Bạn nhận được" in ix3.response.sent[0][0], \
             ix3.response.sent
         assert games.store.get("lixi_events", "9200")["claimed"]["100"] > 0
+
+    _a.run(scenario())
+
+
+def test_ephemeral_no_view_kwarg_and_farmhelp_single_ack():
+    """_ephemeral không view không truyền view=None (console Pika:
+    followup.send TypeError expected View/LayoutView not NoneType);
+    có view thì truyền đúng. FarmHelp lật trang dispatch một ack
+    duy nhất, không defer trùng 40060."""
+    import asyncio as _a
+    from inky.cogs_games import FarmHelpView
+    from inky.store import MemoryStore
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    bot.store = games.store = neko.store = MemoryStore()
+
+    class Resp:
+        def __init__(self, done=False):
+            self.done, self.sent, self.defers = done, [], 0
+
+        def is_done(self):
+            return self.done
+
+        async def defer(self, **kw):
+            self.defers += 1
+            if self.done:
+                raise RuntimeError("40060 already acknowledged")
+            self.done = True
+
+        async def send_message(self, text, **kw):
+            self.done = True
+            self.sent.append((text, kw))
+
+    class Follow:
+        def __init__(self, resp):
+            self.resp = resp
+
+        async def send(self, text, **kw):
+            self.resp.sent.append((text, kw))
+
+    async def scenario():
+        # Đã ack (followup) + chưa ack (response), đều không view.
+        for done in (True, False):
+            resp = Resp(done)
+            ix = SimpleNamespace(response=resp, followup=Follow(resp))
+            await games._ephemeral(ix, "chặn tự nhận")
+            text, kw = resp.sent[0]
+            assert text == "chặn tự nhận" and kw == {"ephemeral": True}, kw
+        # Có view thì truyền view.
+        resp = Resp()
+        ix = SimpleNamespace(response=resp, followup=Follow(resp))
+        view = FarmHelpView(games, 0)
+        await games._ephemeral(ix, "xem trang", view=view)
+        assert resp.sent[0][1]["view"] is view
+        # FarmHelp: view đã gửi đăng ký theo message + DynamicItem
+        # vẫn chỉ một callback/ack khi dispatch như gateway.
+        bot.add_view(FarmHelpView(games, 0), message_id=12345)
+        resp = Resp()
+        edits = []
+
+        async def edit_original(**kw):
+            edits.append(kw)
+
+        ix = SimpleNamespace(
+            response=resp, followup=Follow(resp), data={},
+            user=SimpleNamespace(id=99), client=bot,
+            message=SimpleNamespace(
+                id=12345,
+                # Component đã parse như gateway thật (DynamicItem
+                # dựng lại view từ message.components).
+                components=[__import__("discord").components
+                            ._component_factory(d)
+                            for d in FarmHelpView(games, 0)
+                            .to_components()],
+                flags=SimpleNamespace(components_v2=True)),
+            channel_id=777,
+            guild=None, edit_original_response=edit_original)
+        bot._connection._view_store.dispatch_view(
+            2, "inky_farmhelp:1", ix)
+        await _a.sleep(0.3)
+        assert resp.defers == 1, resp.defers
+        assert len(edits) == 1, edits
+        assert "Trang 2/9" in _board_text(edits[0]["view"])
+
+    _a.run(scenario())
+
+
+def test_casino_one_room_per_channel_and_settled_not_rescheduled():
+    """Mở 2 lệnh tài xỉu liên tiếp cùng kênh chỉ 1 phòng; phòng
+    locked đang chốt chặn cả bầu cua; on_ready/reconnect bắn 2 lần
+    phòng settled+summary_sent không hẹn chốt/gửi tổng kết lại."""
+    import asyncio as _a
+    import time as _t
+    from inky.store import MemoryStore
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    bot.store = games.store = neko.store = MemoryStore()
+    neko._schedule_room = lambda room_id: None
+
+    class Channel:
+        id = 55501
+
+        def __init__(self):
+            self.sent = []
+            self.next_id = 60000
+
+        async def send(self, content=None, **kw):
+            self.sent.append((content, kw))
+            self.next_id += 1
+            return SimpleNamespace(id=self.next_id)
+
+    channel = Channel()
+    guild = SimpleNamespace(id=55502, emojis=[])
+
+    def ctx():
+        sent = []
+
+        async def send(content=None, **kw):
+            sent.append((content, kw))
+            channel.next_id += 1
+            return SimpleNamespace(id=channel.next_id)
+
+        c = SimpleNamespace(channel=channel, guild=guild,
+                            author=SimpleNamespace(id=42),
+                            interaction=None, send=send)
+        c.sent = sent
+        return c
+
+    async def scenario():
+        c1, c2 = ctx(), ctx()
+        await _a.gather(neko.taixiu(c1), neko.taixiu(c2))
+        rooms = neko.store.list_all("taixiu_rooms")
+        assert len(rooms) == 1, rooms
+        replies = [s for c in (c1, c2) for s in c.sent
+                   if s[0] and "đang chạy rồi" in s[0]]
+        assert len(replies) == 1, (c1.sent, c2.sent)
+        assert "ephemeral" not in replies[0][1]  # prefix không ephemeral
+        # Phòng locked đang chốt: bầu cua cùng kênh bị chặn.
+        room = rooms[0]
+        room["status"] = "locked"
+        neko.store.put("taixiu_rooms", room["_id"], room)
+        c3 = ctx()
+        await games.baucua(c3)
+        assert games.store.list_all("baucua_rooms") == []
+        assert "đang chạy rồi" in c3.sent[0][0]
+        assert "đang chốt kết quả" in c3.sent[0][0]
+        # Settled + summary claim: on_ready 2 lần chỉ dọn, không hẹn.
+        room.update(settled=True, summary_sent=True)
+        neko.store.put("taixiu_rooms", room["_id"], room)
+        scheduled = []
+        neko._schedule_room = scheduled.append
+
+        async def _load():
+            return None
+        neko.emoji.load = _load
+        bot.get_guild = lambda gid: None
+        await neko.on_ready()
+        await neko.on_ready()
+        assert scheduled == []
+        assert neko.store.list_all("taixiu_rooms") == []
+        # Chốt lại phòng đã tổng kết: không gửi thêm tổng kết.
+        neko.store.put("taixiu_rooms", "old", {
+            "channel_id": 55501, "status": "locked",
+            "deadline": _t.time() - 5, "dice": [1, 2, 3], "bets": [],
+            "settled": True, "summary_sent": True,
+            "payout_done": True, "result_text": "x\ny"})
+        await neko._lock_and_roll("old")
+        assert neko.store.get("taixiu_rooms", "old") is None
+        assert channel.sent == [] or all(
+            "Tổng kết" not in str(s[0]) for s in channel.sent)
 
     _a.run(scenario())
