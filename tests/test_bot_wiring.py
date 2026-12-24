@@ -703,6 +703,7 @@ def test_noitu_warnings_and_win_reply_to_player_message():
         return SimpleNamespace(
             id=mid,
             author=SimpleNamespace(id=author_id, bot=False,
+                                   name=f"user{author_id}",
                                    mention=f"<@{author_id}>"),
             guild=SimpleNamespace(emojis=[]),
             channel=SimpleNamespace(id=channel_id, send=send),
@@ -754,19 +755,20 @@ def test_noitu_warnings_and_win_reply_to_player_message():
         asyncio.run(neko.on_message(msg(920104, 920006, "loài người", 5004)))
     finally:
         cn.nk.vn_move = real_move
-    # Tin thắng là embed gọn: không số dư, không breakdown +300/+1.300.
-    assert sent[-1][0] is None
-    win_embed = sent[-1][1]["embed"]
-    assert win_embed.title == "🏆 Thắng nối từ"
-    assert win_embed.description.startswith(
-        "<@920006> thắng ván với **loài người**!\nThưởng **+1.600** ")
-    assert "số dư" not in win_embed.description
-    assert "+300" not in win_embed.description
-    assert "+1.300" not in win_embed.description
+    # Tin thắng thường đúng mẫu Neko: username plain không mention,
+    # ngăn nghìn dấu phẩy, không embed/số dư/breakdown.
+    win_text = sent[-1][0]
+    assert sent[-1][1].get("embed") is None
+    assert win_text.startswith(
+        "Không còn từ để nối tiếp. **user920006** thắng và nhận "
+        "**1,600** ")
+    assert "<@920006>" not in win_text
+    assert "số dư" not in win_text
+    assert "+300" not in win_text and "1,300" not in win_text
     assert bot.store.user(920006)["gold"] == 1600
-    assert "\nLượt mới: **" in win_embed.description
+    assert "\nLượt mới bắt đầu với từ: **" in win_text
     assert_reply(-1, 5004, delete_after=None)
-    # Thắng EN cũng embed cùng mẫu.
+    # Thắng EN cũng tin thường cùng mẫu.
     bot.store.put("games", "920105", {
         "mode": "en", "game_no": 3, "waiting": "e",
         "used": ["apple"], "last": 920007, "chain": 1})
@@ -780,12 +782,14 @@ def test_noitu_warnings_and_win_reply_to_player_message():
         asyncio.run(neko.on_message(msg(920105, 920008, "echo", 5005)))
     finally:
         cn.nk.en_move = real_en_move
-    en_embed = sent[-1][1]["embed"]
-    assert en_embed.title == "🏆 Thắng nối từ"
-    assert en_embed.description.startswith(
-        "<@920008> thắng ván với **echo**!\nThưởng **+1.600** ")
-    assert "số dư" not in en_embed.description
-    assert "\nLượt mới: **" in en_embed.description
+    en_text = sent[-1][0]
+    assert sent[-1][1].get("embed") is None
+    assert en_text.startswith(
+        "Không còn từ để nối tiếp. **user920008** thắng và nhận "
+        "**1,600** ")
+    assert "<@920008>" not in en_text
+    assert "số dư" not in en_text
+    assert "\nLượt mới bắt đầu với từ: **" in en_text
     assert_reply(-1, 5005, delete_after=None)
 
 
