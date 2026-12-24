@@ -17,6 +17,7 @@ EXPECTED_COMMANDS = {
     "daily", "bal", "give", "goldtop", "taixiu", "taixiustats", "vua", "me",
     "baucua", "slot", "cf", "txx", "farm", "fish", "craft", "army",
     "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mine",
+    "xu-xi", "meono",
 }
 REMOVED_COMMANDS = {"rank", "top", "quest", "topweek", "level"}
 
@@ -111,7 +112,7 @@ def test_animated_emoji_files_and_names():
     from PIL import Image
     from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
     d = _P("inky/assets/emoji")
-    for name in ("yan8_gold", "yan5_roll", "yan5_shake", "yan5_spin"):
+    for name in ("yan8_gold", "yan12_loading", "yan12_cua", "yan12_ga"):
         assert name in ANIMATED_EMOJI and name in EMOJI_FALLBACK
         im = Image.open(d / f"{name}.gif")
         assert getattr(im, "n_frames", 1) > 5
@@ -143,10 +144,18 @@ def test_neko_layout_embeds_and_buttons():
     assert styles[:4] == [discord.ButtonStyle.success] * 2 + \
         [discord.ButtonStyle.danger] * 2
     assert all(s == discord.ButtonStyle.primary for s in styles[4:])
-    rows = [b.row for b in TaiXiuView(neko).children]
+    tx = TaiXiuView(neko).children
+    rows = [b.row for b in tx]
     assert rows == [0]*4 + [1]*5 + [2]*5 + [3]*5 + [4]
+    by_row = [[b.label for b in tx if b.row == r] for r in range(5)]
+    assert by_row == [["Xỉu (3-10)", "Tài (11-18)", "Chẵn", "Lẻ"],
+                      [f"Số {n}" for n in range(3, 8)],
+                      [f"Số {n}" for n in range(8, 13)],
+                      [f"Số {n}" for n in range(13, 18)],
+                      ["Số 18"]]
     bc = BauCuaView(games).children
     assert [b.label for b in bc] == ["Nai", "Bầu", "Gà", "Cá", "Cua", "Tôm"]
+    assert [b.row for b in bc] == [0, 0, 0, 1, 1, 1]
     assert all(b.emoji for b in bc)
     assert all(b.style == discord.ButtonStyle.primary for b in bc)
 
@@ -401,8 +410,8 @@ def test_bal_neko_template_with_pink_ticket_emoji():
     from PIL import Image
     from inky.cogs_neko import EMOJI_FALLBACK
     from inky.store import MemoryStore
-    assert "yan11_ticket" in EMOJI_FALLBACK
-    ticket = _P("inky/assets/emoji/yan11_ticket.png")
+    assert "yan12_ticket" in EMOJI_FALLBACK
+    ticket = _P("inky/assets/emoji/yan12_ticket.png")
     assert Image.open(ticket).size == (128, 128)
     assert ticket.stat().st_size < 256 * 1024
     bot = _ready_bot(); neko = bot.get_cog("Neko")
@@ -411,9 +420,9 @@ def test_bal_neko_template_with_pink_ticket_emoji():
     user.update(gold=350, ticket_neko=0, noitu_gold_earned=9999)
     bot.store.save_user(user)
     neko.emoji.app.update({
-        "yan5_bag": "<:yan5_bag:1>",
+        "yan12_bag": "<:yan12_bag:1>",
         "yan8_gold": "<a:yan8_gold:2>",
-        "yan11_ticket": "<:yan11_ticket:3>"})
+        "yan12_ticket": "<:yan12_ticket:3>"})
     sent = []
 
     async def send(text, **kwargs):
@@ -421,8 +430,8 @@ def test_bal_neko_template_with_pink_ticket_emoji():
     member = SimpleNamespace(id=910501, mention="<@910501>")
     ctx = SimpleNamespace(author=member, guild=None, send=send)
     asyncio.run(neko.bal.callback(neko, ctx))
-    assert sent == ["<:yan5_bag:1> | <@910501>, bạn hiện có **350** "
-                    "<a:yan8_gold:2> và **0** <:yan11_ticket:3> "
+    assert sent == ["<:yan12_bag:1> | <@910501>, bạn hiện có **350** "
+                    "<a:yan8_gold:2> và **0** <:yan12_ticket:3> "
                     "trong tài khoản của mình."]
 
 
@@ -464,3 +473,54 @@ def test_prefix_iy_replies_to_command_message_slash_unchanged():
         assert ctx.reply_reference() is None
     finally:
         _commands.Context.send = real_send
+
+
+def test_party_lobby_xuxi_farm_views_layout():
+    """Lobby/xù xì/farm nút gọn hàng đúng mẫu Neko."""
+    import discord
+    from inky.cogs_games import (EkView, FarmShopView, FarmView,
+                                 LobbyView, XuxiView)
+    from inky import games_logic as gl
+    bot = _ready_bot()
+    games = bot.get_cog("Games")
+    # Xù xì: 3 nút một hàng.
+    xx = XuxiView(games, 1, 1000).children
+    assert [b.row for b in xx] == [0, 0, 0]
+    assert [b.label.split()[-1] for b in xx] == ["Búa", "Kéo", "Bao"]
+    assert all(b.style == discord.ButtonStyle.primary for b in xx)
+    # Lobby ma sói 8-35: hàng 1 join/leave/start/cancel, hàng 2 toggle/shop,
+    # start khóa khi chưa đủ 8.
+    ww = LobbyView(games, "ww", {"host": 1, "players": [1]}).children
+    assert [b.row for b in ww] == [0, 0, 0, 0, 1, 1, 1]
+    assert ww[2].disabled and "1/8" in ww[2].label
+    ww8 = LobbyView(games, "ww",
+                    {"host": 1, "players": list(range(8))}).children
+    assert not ww8[2].disabled
+    # Lobby spyfall: hàng chế độ, chế độ đang chọn blurple có ✓.
+    spy = LobbyView(games, "spy",
+                    {"host": 1, "players": [1, 2, 3],
+                     "mode": "csbd2"}).children
+    assert [b.row for b in spy] == [0, 0, 0, 0, 1, 1, 1]
+    assert spy[6].label.startswith("✓")
+    assert spy[6].style == discord.ButtonStyle.primary
+    assert not spy[2].disabled  # đủ 3 người
+    # Lobby mèo nổ: start khóa khi 1 người, mở khi 2.
+    ek1 = LobbyView(games, "ek", {"host": 1, "players": [1]}).children
+    ek2 = LobbyView(games, "ek", {"host": 1, "players": [1, 2]}).children
+    assert ek1[2].disabled and not ek2[2].disabled
+    assert [b.label for b in ek2] == ["Tham Gia", "Rời Phòng",
+                                      "Bắt Đầu", "Hủy Phòng"]
+    # View ván mèo nổ 3+3 nút.
+    assert [b.row for b in EkView(games, 1).children] == [0, 0, 0, 1, 1, 1]
+    # Farm: nút trồng/thu/nhổ/đất; shop Mua[1-4] một hàng + Refresh.
+    user = {"_id": "1", "gold": 0}
+    farm_btns = FarmView(games, 1, user).children
+    assert [b.row for b in farm_btns] == [0, 0, 0, 1, 1]
+    assert farm_btns[2].disabled  # chưa có cây chín
+    assert farm_btns[3].disabled  # chưa trồng cây
+    shop_btns = FarmShopView(games, 1).children
+    assert [b.label for b in shop_btns[:4]] == \
+        ["Mua [1]", "Mua [2]", "Mua [3]", "Mua [4]"]
+    assert [b.row for b in shop_btns] == [0, 0, 0, 0, 1]
+    assert "10,000" in shop_btns[4].label
+    assert gl.FARM_REFRESH_COST == 10_000

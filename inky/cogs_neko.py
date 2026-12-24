@@ -21,9 +21,9 @@ from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel
 
 EMOJI_FALLBACK = {name: "" for name in (
-    "yan8_gold", "yan11_ticket", "yan5_bag", "yan10_tick", "yan10_cross", "yan5_spin", "yan5_dice", "yan5_roll", "yan5_shake", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan5_nai", "yan5_bau", "yan5_ga", "yan5_ca", "yan5_cua", "yan5_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
-EMOJI_FALLBACK.update({f"yan6_dice{i}": "" for i in range(1, 7)})
-ANIMATED_EMOJI = {"yan8_gold", "yan5_spin", "yan5_roll", "yan5_shake",
+    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
+EMOJI_FALLBACK.update({f"yan12_dice{i}": "" for i in range(1, 7)})
+ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
@@ -99,12 +99,16 @@ class TaiXiuView(discord.ui.View):
                   "le": discord.ButtonStyle.danger}
         labels = {"xiu": "Xỉu (3-10)", "tai": "Tài (11-18)",
                   "chan": "Chẵn", "le": "Lẻ"}
-        for i, choice in enumerate(nk.TAIXIU_CHOICES):
+        # Hàng cố định đúng Neko: 1) Xỉu/Tài/Chẵn/Lẻ 2) Số 3-7
+        # 3) Số 8-12 4) Số 13-17 5) Số 18.
+        rows = {"xiu": 0, "tai": 0, "chan": 0, "le": 0,
+                **{f"so{n}": 1 + (n - 3) // 5 for n in range(3, 19)}}
+        for choice in nk.TAIXIU_CHOICES:
             button = discord.ui.Button(
                 label=labels.get(choice, nk.CHOICE_LABELS[choice]),
                 style=styles.get(choice, discord.ButtonStyle.primary),
                 custom_id=f"inky_taixiu:{choice}",
-                row=0 if i < 4 else 1 + (i - 4) // 5,
+                row=rows[choice],
                 disabled=disabled)
             button.callback = self._make_callback(choice)
             self.add_item(button)
@@ -183,9 +187,9 @@ class Neko(commands.Cog):
         now = datetime.now(util.TZ)
         user = self._user(ctx.author.id)
         result = nk.claim_daily(user, now.date())
-        bag = self.emoji.get("yan5_bag", ctx.guild)
+        bag = self.emoji.get("yan12_bag", ctx.guild)
         cal = self.emoji.get("yan5_calendar", ctx.guild)
-        load = self.emoji.get("yan5_spin", ctx.guild)
+        load = self.emoji.get("yan12_loading", ctx.guild)
         if result is None:
             tomorrow = (now + timedelta(days=1)).replace(
                 hour=0, minute=0, second=0, microsecond=0)
@@ -210,10 +214,10 @@ class Neko(commands.Cog):
         user = self._user(member.id)
         tickets = int(user.get("ticket_neko", user.get("tickets", 0)) or 0)
         await ctx.send(
-            f"{self.emoji.get('yan5_bag', ctx.guild)} | "
+            f"{self.emoji.get('yan12_bag', ctx.guild)} | "
             f"{member.mention}, bạn hiện có **{nk.gold_of(user):,}** "
             f"{self._gold(ctx.guild)} và **{tickets:,}** "
-            f"{self.emoji.get('yan11_ticket', ctx.guild)} "
+            f"{self.emoji.get('yan12_ticket', ctx.guild)} "
             "trong tài khoản của mình.")
 
     @commands.hybrid_command(name="give", description="Tặng Gold cho người khác")
@@ -242,7 +246,7 @@ class Neko(commands.Cog):
         self._save(receiver)
         gold = self._gold(ctx.guild)
         await ctx.send(embed=embed(
-            f"{self.emoji.get('yan5_bag', ctx.guild)} Chuyển Gold",
+            f"{self.emoji.get('yan12_bag', ctx.guild)} Chuyển Gold",
             f"{ctx.author.mention} tặng {member.mention} "
             f"**{value:,}** {gold} "
             f"{self.emoji.get('yan5_heart', ctx.guild)}",
@@ -290,7 +294,7 @@ class Neko(commands.Cog):
                     value=f"Đúng: **{int(user.get('vua_round_wins', 0))}** hiệp\n"
                           f"Thắng ván: **{int(user.get('vua_wins', 0))}**",
                     inline=True)
-        e.add_field(name=f"{self.emoji.get('yan5_bag', ctx.guild)}",
+        e.add_field(name=f"{self.emoji.get('yan12_bag', ctx.guild)}",
                     value=f"**{nk.gold_of(user):,}** {self._gold(ctx.guild)}",
                     inline=True)
         e.add_field(name="Ticket", value=f"Đã mở: **{tickets}**",
@@ -332,7 +336,7 @@ class Neko(commands.Cog):
                              view=TaiXiuView(self))
         countdown = await ctx.send(
             f"Đếm ngược: {nk.TAIXIU_SECONDS} giây")
-        roll = self.emoji.get("yan5_roll", ctx.guild)
+        roll = self.emoji.get("yan12_loading", ctx.guild)
         dice_msg = await ctx.send(f"{roll} {roll} {roll}")
         room = self.store.get("taixiu_rooms", room_id)
         room.update(message_id=msg.id, countdown_id=countdown.id,
@@ -459,7 +463,7 @@ class Neko(commands.Cog):
             except discord.HTTPException:
                 pass
         # Tin 3 xúc xắc quay động có sẵn từ lúc mở phòng; edit thành kết quả.
-        roll = self.emoji.get("yan5_roll", channel.guild)
+        roll = self.emoji.get("yan12_loading", channel.guild)
         loading = None
         if room.get("dice_id"):
             try:
@@ -470,7 +474,7 @@ class Neko(commands.Cog):
             loading = await channel.send(f"{roll} {roll} {roll}")
         await asyncio.sleep(2.5)
         dice = [random.randint(1, 6) for _ in range(3)]
-        faces = " ".join(self.emoji.get(f"yan6_dice{d}", channel.guild) for d in dice)
+        faces = " ".join(self.emoji.get(f"yan12_dice{d}", channel.guild) for d in dice)
         result = self.taixiu_result_text(room, dice, channel.guild)
         try:
             await loading.edit(content=f"{faces} = **{sum(dice)}**")
@@ -487,7 +491,7 @@ class Neko(commands.Cog):
     def taixiu_result_text(self, room: dict, dice: list[int],
                            guild=None) -> str:
         total = sum(dice)
-        faces = " ".join(self.emoji.get(f"yan6_dice{d}", guild) for d in dice)
+        faces = " ".join(self.emoji.get(f"yan12_dice{d}", guild) for d in dice)
         side = {"tai": "Tài", "xiu": "Xỉu"}.get(nk.taixiu_side(dice),
                                                  "Không Tài/Xỉu")
         parity = "Chẵn" if total % 2 == 0 else "Lẻ"

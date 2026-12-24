@@ -402,3 +402,81 @@ def test_noitu_cooldown_20_games_boundary():
            "d": [f"d e{i}" for i in range(8)]}
     assert nk.vn_opening(big, rng=random.Random(0),
                          exclude={"a b"}) == "a d"
+
+
+def test_xuxi_meono_spy_modes_farm_shop():
+    from inky import games_logic as gl
+    import random
+    # Xù xì: thắng x2, hòa hoàn, thua mất.
+    assert gl.xuxi_outcome("bua", "keo") == "win"
+    assert gl.xuxi_outcome("keo", "bua") == "lose"
+    assert gl.xuxi_outcome("bao", "bao") == "draw"
+    assert gl.xuxi_payout(1000, "win") == 2000
+    assert gl.xuxi_payout(1000, "draw") == 1000
+    assert gl.xuxi_payout(1000, "lose") == 0
+    # Mèo Nổ: chia bài, gỡ bom, nổ loại, sống cuối thắng.
+    state = gl.ek_new([1, 2], random.Random(11))
+    assert all(len(h) == 5 and "go_bom" in h
+               for h in state["hands"].values())
+    assert state["deck"].count("meo_no") == 1
+    state["deck"] = ["meo_no"]  # ép rút mèo nổ, còn gỡ bom
+    defuse_before = state["hands"]["1"].count("go_bom")
+    err, event = gl.ek_draw(state, 1, random.Random(3))
+    assert err is None and event == "defused"
+    assert state["hands"]["1"].count("go_bom") == defuse_before - 1
+    assert gl.ek_current(state) == 2
+    state["hands"]["2"] = ["meo"]  # hết gỡ bom
+    state["deck"] = ["meo_no"]
+    err, event = gl.ek_draw(state, 2, random.Random(3))
+    assert err is None and event == "win" and state["winner"] == 1
+    # Bài hành động: bỏ lượt không rút, tấn công bắt người sau 2 lượt.
+    state = gl.ek_new([1, 2, 3], random.Random(12))
+    state["hands"]["1"] = ["bo_luot", "tan_cong", "xem_truoc", "xao_bai"]
+    deck_before = len(state["deck"])
+    err, info = gl.ek_play(state, 1, "xem_truoc")
+    assert err is None and len(info) == 3
+    err, _ = gl.ek_play(state, 1, "bo_luot")
+    assert err is None and gl.ek_current(state) == 2
+    assert len(state["deck"]) == deck_before
+    state["hands"]["2"] = ["tan_cong"]
+    err, _ = gl.ek_play(state, 2, "tan_cong")
+    assert err is None and gl.ek_current(state) == 3
+    assert state["turns_left"] == 2
+    err, _ = gl.ek_play(state, 2, "xao_bai")
+    assert err is not None  # chưa tới lượt
+    # Spyfall 3 chế độ: đồng phạm + thời gian.
+    classic = gl.spy_assign_mode([1, 2, 3, 4], "classic", random.Random(1))
+    assert classic["accomplice"] is None and classic["seconds"] == 480
+    csbd1 = gl.spy_assign_mode([1, 2, 3, 4], "csbd1", random.Random(1))
+    assert csbd1["accomplice"] not in (None, csbd1["spy"])
+    assert csbd1["seconds"] == 480
+    csbd2 = gl.spy_assign_mode([1, 2, 3, 4], "csbd2", random.Random(1))
+    assert csbd2["accomplice"] not in (None, csbd2["spy"])
+    assert csbd2["seconds"] == 600
+    # Ma sói tự chọn role vẫn cân bằng.
+    roles = gl.ww_assign_prefs(
+        list(range(8)), {0: "soi", 1: "soi", 2: "tien_tri"},
+        random.Random(5))
+    assert list(roles.values()).count("soi") == 2
+    assert "dan" in roles.values() and "tien_tri" in roles.values()
+    # Farm shop: 4 món/giờ, mua trừ tồn kho + Gold, hết giờ đổi shop.
+    user = {"_id": "7", "gold": 100_000, "ticket_neko": 1}
+    items = gl.farm_shop(user, 3600 * 50)
+    assert len(items) == 4
+    assert gl.farm_shop(user, 3600 * 50 + 60) == items
+    slot = next(i for i, it in enumerate(items, 1) if it["stock"] > 0)
+    price, stock = items[slot - 1]["price"], items[slot - 1]["stock"]
+    assert gl.farm_shop_buy(user, slot, 1, 3600 * 50) is None
+    assert user["gold"] == 100_000 - price
+    assert items[slot - 1]["stock"] == stock - 1
+    assert gl.farm_shop_buy(user, slot, 999, 3600 * 50) is not None
+    assert gl.farm_shop(user, 3600 * 51) is not items
+    # Đất mua bằng 1 ticket, tối đa 10 ô.
+    assert gl.buy_land_ticket(user) is None
+    assert user["ticket_neko"] == 0 and gl.farm_of(user)["land"] == 4
+    assert gl.buy_land_ticket(user) is not None
+    # Nhổ cây.
+    farm = gl.farm_of(user)
+    farm["seeds"]["lua"] = 1
+    assert gl.plant(user, "lua", 1000) is None
+    assert gl.uproot(user, 0) == "lua" and farm["plots"] == []

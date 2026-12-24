@@ -24,11 +24,15 @@ HELP_FIELDS = [
      "`/mute` `/unmute` `/clear` `/lock` `/unlock` • `/trigger add`", False),
     ("Thông báo & lịch",
      "`/announce` • `/schedule` • `/schedules` • `/unschedule`", False),
-    ("Casino", "`/baucua` • `/taixiu` • `iy slot <cược>` • "
-     "`iy cf up <cược>` • `iy txx <số> <cược>` • `iy mine <cược> <mìn>`", False),
-    ("Farm & cá", "`iy farm` • `iy fish` • `iy craft` • `iy army` • "
-     "`iy boss fight` • `iy pvp @user` • `/pvptop`", False),
-    ("Party", "`/masoi` ma sói • `/spyfall` gián điệp", False),
+    ("Casino", "`/baucua` • `/taixiu` • `/xu-xi cuoc:<số>` xù xì "
+     "30-250k thắng x2 • `iy slot <cược>` • `iy cf up <cược>` • "
+     "`iy txx <số> <cược>` • `iy mine <cược> <mìn>`", False),
+    ("Farm & cá", "`iy farm` nút trồng/thu/nhổ • `iy farm shop` 4 món "
+     "đổi mỗi giờ, refresh 10k • `iy farm buy <1-4> <số>` • đất 1 "
+     "ticket • `iy fish` • `iy craft` • `iy army` • `iy boss fight` • "
+     "`iy pvp @user` • `/pvptop`", False),
+    ("Party", "`/masoi` ma sói 8-35 • `/spyfall` 3 chế độ Cổ Điển/"
+     "CSBĐ1/CSBĐ2 • `/meono` Mèo Nổ 2-10 người", False),
     ("Giveaway & ticket",
      "`/giveaway` • `/reroll` • `/ticketpanel` • `/pickroles`", False),
 ]
@@ -66,6 +70,7 @@ class InkyBot(commands.Bot):
         self.add_view(BauCuaView(games))
         self.add_view(LobbyView(games, "ww"))
         self.add_view(LobbyView(games, "spy"))
+        self.add_view(LobbyView(games, "ek"))
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:

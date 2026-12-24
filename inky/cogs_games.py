@@ -17,6 +17,16 @@ BLUE = discord.Color.from_rgb(125, 211, 252)
 GREEN = discord.Color.from_rgb(46, 204, 113)
 RED = discord.Color.from_rgb(231, 76, 60)
 PURPLE = discord.Color.from_rgb(155, 89, 182)
+ORANGE = discord.Color.from_rgb(230, 126, 34)
+YELLOW = discord.Color.from_rgb(241, 196, 15)
+
+# Lobby party: tối thiểu/tối đa/tự đóng (giây) theo mẫu Neko/Kitsune.
+LOBBY_RULES = {
+    "ww": {"min": 8, "max": 35, "timeout": 300, "label": "Ma Sói"},
+    "spy": {"min": 3, "max": 12, "timeout": 120, "label": "Spyfall"},
+    "ek": {"min": gl.EK_MIN, "max": gl.EK_MAX,
+           "timeout": gl.EK_LOBBY_SECONDS, "label": "Mèo Nổ"},
+}
 
 
 def parse_amount(raw, balance, maximum=250_000):
@@ -38,6 +48,7 @@ class Games(commands.Cog):
         self._tasks: dict[str, asyncio.Task] = {}
         self._ww: dict[int, dict] = {}      # ma sói đang chạy theo kênh
         self._spy: dict[int, dict] = {}
+        self._ek: dict[int, dict] = {}      # mèo nổ đang chạy theo kênh
 
     @property
     def emoji(self):
@@ -68,6 +79,16 @@ class Games(commands.Cog):
             if room.get("status") == "open":
                 self._schedule(f"bc:{room['_id']}",
                                self._baucua_countdown(room["_id"]))
+        # Lobby còn treo qua restart: hẹn tự đóng theo thời gian còn lại.
+        for lobby in self.store.list_all("lobbies"):
+            kind = str(lobby.get("_id", "")).split(":")[0]
+            if kind in LOBBY_RULES and lobby.get("channel_id"):
+                left = LOBBY_RULES[kind]["timeout"] - (
+                    time.time() - float(lobby.get("created_at", 0)))
+                self._schedule(f"lobby:{kind}:{lobby['channel_id']}",
+                               self._lobby_timeout(kind,
+                                                   lobby["channel_id"],
+                                                   max(0, left)))
 
     # -- Bầu cua: phòng 30s, 6 nút, modal Gold --------------------------------
     @commands.hybrid_command(name="baucua", description="Mở phòng bầu cua")
@@ -78,7 +99,7 @@ class Games(commands.Cog):
                     and time.time() < room["deadline"]:
                 left = max(0, int(room["deadline"] - time.time()))
                 return await ctx.send(
-                    f"{self.em('yan5_cua', ctx.guild)} Phòng bầu cua đang mở rồi, còn **{left} giây** "
+                    f"{self.em('yan12_cua', ctx.guild)} Phòng bầu cua đang mở rồi, còn **{left} giây** "
                     "để cược ở tin phía trên nhé.", ephemeral=True)
         if ctx.interaction:
             await ctx.defer()
@@ -89,7 +110,7 @@ class Games(commands.Cog):
         msg = await ctx.send(embed=self.baucua_embed(room, ctx.guild),
                              view=BauCuaView(self, ctx.guild))
         countdown = await ctx.send(f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
-        shake = self.em("yan5_shake", ctx.guild)
+        shake = self.em("yan12_loading", ctx.guild)
         dice_msg = await ctx.send(f"{shake} {shake} {shake}")
         room.update(message_id=msg.id, countdown_id=countdown.id,
                     dice_id=dice_msg.id)
@@ -99,11 +120,11 @@ class Games(commands.Cog):
     def baucua_embed(self, room, guild=None, locked=False):
         if locked:
             return discord.Embed(
-                title=f"{self.em('yan5_cua', guild)} Bầu Cua Inky · Đã khóa cược",
+                title=f"{self.em('yan12_cua', guild)} Bầu Cua Inky · Đã khóa cược",
                 description="Đã hết thời gian đặt cược. Đang lắc bầu cua...",
                 color=discord.Color.from_rgb(196, 181, 253))
         return discord.Embed(
-            title=f"{self.em('yan5_cua', guild)} Bầu Cua Inky ✿ Nhà cái Việt Nam",
+            title=f"{self.em('yan12_cua', guild)} Bầu Cua Inky ✿ Nhà cái Việt Nam",
             description=(
                 "Chọn **Nai, Bầu, Gà, Cá, Cua, Tôm** để đặt cược.\n"
                 "Sau khi chọn, nhập số gold bạn muốn cược (tối đa "
@@ -197,7 +218,7 @@ class Games(commands.Cog):
                 await cd.delete()
             except discord.HTTPException:
                 pass
-        shake = self.em("yan5_shake", channel.guild)
+        shake = self.em("yan12_loading", channel.guild)
         loading = None
         if room.get("dice_id"):
             try:
@@ -322,7 +343,7 @@ class Games(commands.Cog):
         if won:
             nk.add_gold(user, amount * 11)
         self._save(user)
-        faces = " ".join(self.em(f"yan6_dice{d}", ctx.guild) for d in dice)
+        faces = " ".join(self.em(f"yan12_dice{d}", ctx.guild) for d in dice)
         await ctx.send(
             f"{self.em('yan5_dice', ctx.guild)} {faces} = **{sum(dice)}** "
             f"(cậu đoán {so})\n{ctx.author.mention} "
@@ -331,68 +352,372 @@ class Games(commands.Cog):
                f"toạch **{amount:,}** {self.gold(ctx.guild)}")
             + f" • Số dư **{nk.gold_of(user):,}** Gold")
 
+    # -- Xù xì (kéo búa bao) -------------------------------------------------------
+    @commands.hybrid_command(
+        name="xu-xi", aliases=["xuxi", "xx"],
+        description="Xù xì kéo búa bao cược Gold với bot")
+    async def xuxi(self, ctx, cuoc: int = 0):
+        if cuoc:
+            if not gl.XUXI_MIN <= cuoc <= gl.XUXI_MAX:
+                return await ctx.send(
+                    f"Cược xù xì từ {gl.XUXI_MIN:,} đến "
+                    f"{gl.XUXI_MAX:,} Gold: `iy xuxi 1000`")
+            user = self._user(ctx.author.id)
+            if nk.gold_of(user) < cuoc:
+                return await ctx.send(
+                    f"Không đủ Gold: cậu có {nk.gold_of(user):,}.")
+            nk.add_gold(user, -cuoc)
+            self._save(user)
+            e = discord.Embed(
+                title="🤖 Xù Xì Cược 1vs1 Với Bot Inky",
+                description=(
+                    f"{ctx.author.mention} đang thách đấu Xù Xì với Bot "
+                    f"Inky!\n💰 Mức cược: **{cuoc:,}** "
+                    f"{self.gold(ctx.guild)}\n🔒 Chế độ 1vs1: Chỉ người "
+                    "gọi lệnh mới được tham gia!\n👉 Hãy chọn Búa, Kéo "
+                    "hoặc Bao trong vòng 30 giây:"),
+                color=YELLOW)
+            view = XuxiView(self, ctx.author.id, cuoc)
+        else:
+            e = discord.Embed(
+                title="🤖 Xù Xì Đấu Người",
+                description=(
+                    f"{ctx.author.mention} thách đấu kéo búa bao!\n"
+                    "Người thách chọn trước, người khác bấm chọn sau "
+                    "để phân thắng thua (không cược)."),
+                color=YELLOW)
+            view = XuxiView(self, ctx.author.id, 0)
+        view.message = await ctx.send(embed=e, view=view)
+
+    async def xuxi_pick(self, interaction, view, choice):
+        uid = interaction.user.id
+        if view.bet:
+            if uid != view.owner:
+                return await interaction.response.send_message(
+                    "Ván cược này chỉ người gọi lệnh được chọn.",
+                    ephemeral=True)
+            if view.done:
+                return await interaction.response.send_message(
+                    "Ván kết thúc rồi.", ephemeral=True)
+            view.done = True
+            bot_choice = random.choice(gl.XUXI)
+            outcome = gl.xuxi_outcome(choice, bot_choice)
+            payout = gl.xuxi_payout(view.bet, outcome)
+            user = self._user(uid)
+            if payout:
+                nk.add_gold(user, payout)
+            self._save(user)
+            if outcome == "win":
+                result = (f"🏆 Chúc mừng! Bạn đã thắng Bot và nhận được "
+                          f"**+{payout:,}** {self.gold(interaction.guild)}")
+                color = GREEN
+            elif outcome == "draw":
+                result = (f"🤝 Hòa với Bot! Bạn được hoàn trả lại "
+                          f"**{payout:,}** {self.gold(interaction.guild)}")
+                color = YELLOW
+            else:
+                result = (f"💀 Bot đã thắng bạn! Bạn bị mất "
+                          f"**{view.bet:,}** {self.gold(interaction.guild)} "
+                          "đã cược.")
+                color = RED
+            e = discord.Embed(
+                title="KẾT QUẢ XÙ XÌ 1vs1 VỚI BOT",
+                description=(
+                    f"<@{uid}> chọn: {gl.XUXI_EMOJI[choice]} "
+                    f"**{gl.XUXI_LABELS[choice]}**\n"
+                    f"Inky chọn: {gl.XUXI_EMOJI[bot_choice]} "
+                    f"**{gl.XUXI_LABELS[bot_choice]}**\n"
+                    f"Mức cược: **{view.bet:,}**\n{result}\n"
+                    f"Số dư: **{nk.gold_of(user):,}** Gold"),
+                color=color)
+            e.set_footer(text="Xù Xì 1vs1 với Bot")
+            for child in view.children:
+                child.disabled = True
+            view.stop()
+            return await interaction.response.edit_message(embed=e,
+                                                           view=view)
+        # Đấu người không cược: chủ phòng chọn trước, người khác chọn sau.
+        if view.first is None:
+            if uid != view.owner:
+                return await interaction.response.send_message(
+                    "Người thách đấu chọn trước đã.", ephemeral=True)
+            view.first = choice
+            return await interaction.response.send_message(
+                f"Đã chọn {gl.XUXI_LABELS[choice]} (giấu). "
+                "Chờ đối thủ bấm chọn!", ephemeral=True)
+        if uid == view.owner:
+            return await interaction.response.send_message(
+                "Cậu chọn rồi, chờ đối thủ.", ephemeral=True)
+        if view.done:
+            return await interaction.response.send_message(
+                "Ván kết thúc rồi.", ephemeral=True)
+        view.done = True
+        outcome = gl.xuxi_outcome(view.first, choice)
+        if outcome == "draw":
+            text = "🤝 Hòa nhau!"
+        elif outcome == "win":
+            text = f"🏆 <@{view.owner}> thắng!"
+        else:
+            text = f"🏆 <@{uid}> thắng!"
+        e = discord.Embed(
+            title="KẾT QUẢ XÙ XÌ ĐẤU NGƯỜI",
+            description=(
+                f"<@{view.owner}> chọn: {gl.XUXI_EMOJI[view.first]} "
+                f"**{gl.XUXI_LABELS[view.first]}**\n"
+                f"<@{uid}> chọn: {gl.XUXI_EMOJI[choice]} "
+                f"**{gl.XUXI_LABELS[choice]}**\n{text}"),
+            color=GREEN if outcome != "draw" else YELLOW)
+        for child in view.children:
+            child.disabled = True
+        view.stop()
+        await interaction.response.edit_message(embed=e, view=view)
+
+    # -- Mèo Nổ (neko bùm) -----------------------------------------------------------
+    @commands.hybrid_command(name="meono", aliases=["meo-no"],
+                             description="Mở phòng chờ Mèo Nổ 2-10 người")
+    async def meono(self, ctx):
+        await self._open_lobby(ctx, "ek")
+
+    def ek_lobby_embed(self, lobby, guild=None):
+        players = "\n".join(
+            f"{i + 1}. <@{uid}>" + (" [Chủ phòng]" if uid == lobby["host"]
+                                    else "")
+            for i, uid in enumerate(lobby["players"]))
+        e = discord.Embed(
+            title="💣 PHÒNG CHỜ MÈO NỔ (EXPLODING KITTENS)",
+            description=(
+                "Chào mừng đến với phòng chờ Mèo Nổ! Người chơi hiện tại "
+                f"({len(lobby['players'])}/{gl.EK_MAX}):\n{players}\n"
+                f"(Yêu cầu tối thiểu {gl.EK_MIN} người, hỗ trợ tối đa "
+                f"{gl.EK_MAX} người chơi)\n"
+                "Phòng sẽ tự đóng sau 2 phút nếu không bắt đầu."),
+            color=ORANGE)
+        e.set_footer(text="Phòng tự đóng sau 2 phút • Mèo Nổ")
+        return e
+
+    def ek_embed(self, channel_id, guild=None):
+        state = self._ek[channel_id]
+        current = gl.ek_current(state)
+        alive = " • ".join(
+            (f"**<@{uid}>**" if uid == current else f"<@{uid}>")
+            for uid in state["alive"])
+        dead = [u for u in state["players"] if u not in state["alive"]]
+        desc = (f"Người còn sống: {alive}\n"
+                f"Bộ bài còn **{len(state['deck'])}** lá • "
+                f"Bài bỏ **{len(state['discard'])}** lá\n")
+        if dead:
+            desc += "Đã nổ: " + ", ".join(f"<@{u}>" for u in dead) + "\n"
+        if state.get("winner") is not None:
+            desc += f"🎉 <@{state['winner']}> là người sống sót cuối cùng và CHIẾN THẮNG!"
+        else:
+            desc += (f"Lượt của <@{current}>"
+                     + (f" (còn {state['turns_left']} lượt do Tấn Công)"
+                        if state["turns_left"] > 1 else "")
+                     + " — đánh bài hành động hoặc bấm **Rút bài** "
+                       "để kết thúc lượt. Bấm **Bài của tôi** xem bài giấu.")
+        e = discord.Embed(
+            title=f"{self.em('yan5_bomb', guild)} MÈO NỔ",
+            description=desc, color=ORANGE)
+        return e
+
+    async def _ek_begin(self, channel, players):
+        state = gl.ek_new(players)
+        self._ek[channel.id] = state
+        await channel.send(
+            "💣 **Mèo Nổ bắt đầu!** Mỗi người 4 lá + 1 Gỡ Bom. "
+            "Rút phải Mèo Nổ mà không có Gỡ Bom là bị loại!",
+            embed=self.ek_embed(channel.id, channel.guild),
+            view=EkView(self, channel.id))
+
+    async def _ek_refresh(self, interaction, note=None):
+        state = self._ek.get(interaction.channel.id)
+        if not state:
+            return
+        view = None if state.get("winner") is not None \
+            else EkView(self, interaction.channel.id)
+        await interaction.response.edit_message(
+            content=note, embed=self.ek_embed(interaction.channel.id,
+                                              interaction.guild),
+            view=view)
+        if state.get("winner") is not None:
+            self._ek.pop(interaction.channel.id, None)
+
+    async def ek_action(self, interaction, action):
+        channel_id = interaction.channel.id
+        state = self._ek.get(channel_id)
+        if not state:
+            return await interaction.response.send_message(
+                "Ván Mèo Nổ kết thúc rồi.", ephemeral=True)
+        uid = interaction.user.id
+        if action == "hand":
+            if uid not in state["players"]:
+                return await interaction.response.send_message(
+                    "Cậu không ở trong ván này.", ephemeral=True)
+            hand = state["hands"].get(str(uid), [])
+            counts = {}
+            for card in hand:
+                counts[card] = counts.get(card, 0) + 1
+            text = ", ".join(f"**{gl.EK_CARDS[c]}** x{q}"
+                             for c, q in counts.items()) or "hết bài"
+            return await interaction.response.send_message(
+                f"Bài của cậu: {text}", ephemeral=True)
+        if action == "draw":
+            error, event = gl.ek_draw(state, uid)
+            if error:
+                return await interaction.response.send_message(
+                    error, ephemeral=True)
+            if event == "boom":
+                note = (f"💥 BOOM! <@{uid}> đã rút phải Mèo Nổ và bị "
+                        "loại khỏi ván!")
+            elif event == "win":
+                note = (f"💥 BOOM! <@{uid}> đã rút phải Mèo Nổ và bị "
+                        "loại khỏi ván!\n🎉 "
+                        f"<@{state['winner']}> là người sống sót cuối "
+                        "cùng và CHIẾN THẮNG!")
+            elif event == "defused":
+                note = (f"{self.em('yan10_tick', interaction.guild)} "
+                        f"<@{uid}> rút phải Mèo Nổ nhưng đã dùng Gỡ Bom, "
+                        "Mèo Nổ bị nhét lại vào bộ bài!")
+            else:
+                note = f"<@{uid}> đã rút 1 lá, qua lượt."
+            return await self._ek_refresh(interaction, note)
+        error, info = gl.ek_play(state, uid, action)
+        if error:
+            return await interaction.response.send_message(
+                error, ephemeral=True)
+        if action == "xem_truoc":
+            cards = ", ".join(f"**{gl.EK_CARDS[c]}**" for c in info) \
+                or "bộ bài trống"
+            # Vẫn phải cập nhật embed công khai (bài bỏ thay đổi).
+            await self._ek_refresh(
+                interaction, f"<@{uid}> đã dùng Xem Trước.")
+            return await interaction.followup.send(
+                f"3 lá trên cùng (gần nhất trước): {cards}",
+                ephemeral=True)
+        notes = {
+            "bo_luot": f"<@{uid}> dùng Bỏ Lượt, không rút bài.",
+            "xao_bai": f"<@{uid}> đã Xáo Bài.",
+            "tan_cong": f"<@{uid}> Tấn Công! Người kế tiếp phải đi 2 lượt.",
+        }
+        await self._ek_refresh(interaction, notes[action])
+
     # -- Farm -------------------------------------------------------------------
+    def _grow_text(self, seconds):
+        if seconds >= 3600:
+            return f"{seconds // 3600}h" + (f"{seconds % 3600 // 60}p" if seconds % 3600 else "")
+        return f"{max(1, seconds // 60)} phút"
+
+    def farm_embed(self, user, author, guild=None):
+        farm = gl.farm_of(user)
+        now = time.time()
+        tickets = int(user.get("ticket_neko", user.get("tickets", 0)) or 0)
+        lines = ["Sử dụng các nút bên dưới để tương tác với nông trại của bạn!",
+                 f"{self.gold(guild)} **{nk.gold_of(user):,}** • "
+                 f"{self.em('yan12_ticket', guild)} **{tickets}** ticket",
+                 f"Số ô đất hiện tại: **{len(farm['plots'])}/{farm['land']}**",
+                 "**Khu vườn:**"]
+        for i in range(int(farm["land"])):
+            if i < len(farm["plots"]):
+                plot = farm["plots"][i]
+                crop = gl.CROPS[plot["crop"]]
+                left = int(plot["ready"] - now)
+                state = ("chín rồi, bấm Thu hoạch" if left <= 0 else
+                         f"Đang lớn ({self._grow_text(left)} nữa)")
+                lines.append(f"Ô [{i + 1}]: 🌱 {state} - {crop['label']}")
+            else:
+                lines.append(f"Ô [{i + 1}]: 🟫 Đất trống")
+        seeds = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
+                          for c, q in farm["seeds"].items() if q and c in gl.CROPS)
+        crops = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
+                          for c, q in farm["crops"].items() if q and c in gl.CROPS)
+        lines.append(f"**Kho hạt giống:** {seeds or '(trống)'}")
+        lines.append(f"**Kho nông sản:** {crops or '(trống)'} "
+                     "(`iy farm sell` bán hết)")
+        e = discord.Embed(
+            title=f"🌾 Nông trại của {author.display_name}",
+            description="\n".join(lines), color=GREEN)
+        e.set_footer(text="Thu hoạch trước khi cây héo • Shop đổi mới mỗi giờ")
+        return e
+
     @commands.hybrid_group(name="farm", description="Trồng trọt kiếm Gold",
                            invoke_without_command=True)
     async def farm(self, ctx):
         user = self._user(ctx.author.id)
-        farm = gl.farm_of(user)
-        now = time.time()
-        lines = [f"Đất: **{len(farm['plots'])}/{farm['land']}** ô"]
-        for plot in farm["plots"]:
-            crop = gl.CROPS[plot["crop"]]
-            left = int(plot["ready"] - now)
-            state = (f"{self.em('yan10_tick', ctx.guild)} chín, `iy farm harvest`" if left <= 0
-                     else f"còn {left // 60} phút {left % 60} giây")
-            lines.append(f"{self.em('yan5_seedling', ctx.guild)} "
-                         f"{crop['label']}: {state}")
-        seeds = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
-                          for c, q in farm["seeds"].items() if q)
-        crops = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
-                          for c, q in farm["crops"].items() if q)
-        lines.append(f"Hạt: {seeds or 'không có'}")
-        lines.append(f"Nông sản: {crops or 'không có'} "
-                     "(`iy farm sell` bán hết)")
-        lines.append("`iy farm shop` • `iy farm buy lua 3` • "
-                     "`iy farm plant lua` • `iy farm land` mua đất")
-        await ctx.send(embed=embed(
-            f"{self.em('yan5_wheat', ctx.guild)} Nông trại của "
-            f"{ctx.author.display_name}", "\n".join(lines)))
-
-    @farm.command(name="shop", description="Xem shop hạt giống/đất")
-    async def farm_shop(self, ctx):
-        lines = []
-        for key, crop in gl.CROPS.items():
-            lines.append(f"`{key}` {crop['label']}: hạt **{crop['seed']:,}** "
-                         f"{self.gold(ctx.guild)} • chín "
-                         f"{crop['grow'] // 60} phút • bán "
-                         f"{crop['sell']:,}/cái x{crop['yield']}")
-        user = self._user(ctx.author.id)
-        farm = gl.farm_of(user)
-        lines.append(f"Ô đất tiếp theo ({farm['land'] + 1}/{gl.MAX_LAND}): "
-                     f"**{gl.land_price(farm['land'] + 1):,}** Gold "
-                     "(`iy farm land`)")
-        await ctx.send(embed=embed(
-            f"{self.em('yan5_seedling', ctx.guild)} Shop nông trại",
-            "\n".join(lines)))
-
-    @farm.command(name="buy", description="Mua hạt giống")
-    async def farm_buy(self, ctx, hat: str, soluong: int = 1):
-        if hat not in gl.CROPS or soluong <= 0:
-            return await ctx.send("Hạt: `lua` `carot` `ngo` `bi`. "
-                                  "Vd `iy farm buy lua 3`")
-        user = self._user(ctx.author.id)
-        cost = gl.CROPS[hat]["seed"] * soluong
-        if nk.gold_of(user) < cost:
-            return await ctx.send(f"Không đủ Gold: cần {cost:,}, cậu có "
-                                  f"{nk.gold_of(user):,}.")
-        nk.add_gold(user, -cost)
-        farm = gl.farm_of(user)
-        farm["seeds"][hat] = int(farm["seeds"].get(hat, 0)) + soluong
+        gl.farm_shop(user, time.time())  # sinh shop giờ này nếu chưa có
         self._save(user)
+        await ctx.send(embed=self.farm_embed(user, ctx.author, ctx.guild),
+                       view=FarmView(self, ctx.author.id, user))
+
+    def farm_shop_embed(self, user, guild=None):
+        items = gl.farm_shop(user, time.time())
+        lines = ["Gõ `iy farm buy <1-4> <số_lượng>` để mua. Shop sẽ đổi "
+                 f"mới mỗi giờ, hoặc bấm Refresh ({gl.FARM_REFRESH_COST:,} gold)."]
+        for i, item in enumerate(items, 1):
+            crop = gl.CROPS[item["key"]]
+            lines.append(
+                f"**[{i}] {crop['label']}** còn **{item['stock']}** hạt • "
+                f"Giá **{item['price']:,}** {self.gold(guild)} • "
+                f"Lớn {self._grow_text(crop['grow'])} • "
+                f"Bán {crop['sell']:,}/cái x{crop['yield']}")
+        e = discord.Embed(title="🏪 Cửa hàng Nông Nghiệp",
+                          description="\n".join(lines), color=GREEN)
+        return e
+
+    @farm.command(name="shop", description="Shop hạt đổi mới mỗi giờ")
+    async def farm_shop(self, ctx):
+        user = self._user(ctx.author.id)
+        gl.farm_shop(user, time.time())
+        self._save(user)
+        await ctx.send(embed=self.farm_shop_embed(user, ctx.guild),
+                       view=FarmShopView(self, ctx.author.id))
+
+    async def farm_shop_action(self, interaction, action, slot=None, qty=1):
+        """Nút/modal shop: mua theo ô, refresh 10k. Chỉ chủ shop bấm."""
+        uid = interaction.user.id
+        user = self._user(uid)
+        if action == "refresh":
+            if nk.gold_of(user) < gl.FARM_REFRESH_COST:
+                return await interaction.response.send_message(
+                    f"Refresh shop cần {gl.FARM_REFRESH_COST:,} Gold, cậu "
+                    f"có {nk.gold_of(user):,}.", ephemeral=True)
+            nk.add_gold(user, -gl.FARM_REFRESH_COST)
+            farm = gl.farm_of(user)
+            farm["shop_refreshes"] = int(farm.get("shop_refreshes", 0)) + 1
+            gl.farm_shop(user, time.time(), rng=random, refresh=True)
+            self._save(user)
+            return await interaction.response.edit_message(
+                embed=self.farm_shop_embed(user, interaction.guild),
+                view=FarmShopView(self, uid))
+        error = gl.farm_shop_buy(user, slot, qty, time.time())
+        if error:
+            return await interaction.response.send_message(
+                error, ephemeral=True)
+        self._save(user)
+        items = gl.farm_shop(user, time.time())
+        item = items[int(slot) - 1] if str(slot).isdigit() else \
+            next(i for i in items if i["key"] == slot)
+        await interaction.response.edit_message(
+            embed=self.farm_shop_embed(user, interaction.guild),
+            view=FarmShopView(self, uid))
+        await interaction.followup.send(
+            f"{self.em('yan10_tick', interaction.guild)} Đã mua "
+            f"**{qty} hạt {gl.CROPS[item['key']]['label']}**. "
+            f"Trồng: `iy farm plant {item['key']}`", ephemeral=True)
+
+    @farm.command(name="buy", description="Mua hạt ở shop giờ này (1-4)")
+    async def farm_buy(self, ctx, hat: str, soluong: int = 1):
+        user = self._user(ctx.author.id)
+        error = gl.farm_shop_buy(user, hat, soluong, time.time())
+        if error:
+            return await ctx.send(error)
+        self._save(user)
+        items = gl.farm_shop(user, time.time())
+        item = items[int(hat) - 1] if hat.isdigit() else \
+            next(i for i in items if i["key"] == hat)
         await ctx.send(f"{self.em('yan5_seedling', ctx.guild)} Đã mua "
-                       f"**{soluong} hạt {gl.CROPS[hat]['label']}** "
-                       f"(-{cost:,} Gold). Trồng: `iy farm plant {hat}`")
+                       f"**{soluong} hạt {gl.CROPS[item['key']]['label']}** "
+                       f"(-{item['price'] * soluong:,} Gold). "
+                       f"Trồng: `iy farm plant {item['key']}`")
 
     @farm.command(name="plant", description="Trồng hạt xuống ô đất")
     async def farm_plant(self, ctx, hat: str):
@@ -401,9 +726,93 @@ class Games(commands.Cog):
         if error:
             return await ctx.send(error)
         self._save(user)
-        await ctx.send(f"{self.em('yan5_seedling', ctx.guild)} Đã trồng "
-                       f"**{gl.CROPS[hat]['label']}**, chín sau "
-                       f"{gl.CROPS[hat]['grow'] // 60} phút.")
+        await ctx.send(f"{self.em('yan10_tick', ctx.guild)} Đã trồng "
+                       f"**{gl.CROPS[hat]['label']}**! Chín sau "
+                       f"{self._grow_text(gl.CROPS[hat]['grow'])}.")
+
+    async def farm_button(self, interaction, action, value=None):
+        """Nút trên embed nông trại: trồng select/thu hoạch/nhổ/mua đất."""
+        uid = interaction.user.id
+        user = self._user(uid)
+        farm = gl.farm_of(user)
+        if action == "plant_menu":
+            seeds = [(c, q) for c, q in farm["seeds"].items()
+                     if q and c in gl.CROPS]
+            if not seeds:
+                return await interaction.response.send_message(
+                    f"{self.em('yan10_cross', interaction.guild)} Bạn "
+                    "không có hạt giống nào! Dùng `iy farm shop` để mua.",
+                    ephemeral=True)
+            if len(farm["plots"]) >= int(farm["land"]):
+                return await interaction.response.send_message(
+                    "Hết ô đất trống rồi.", ephemeral=True)
+            return await interaction.response.send_message(
+                "Chọn hạt giống để trồng...",
+                view=FarmPlantView(self, uid, seeds), ephemeral=True)
+        if action == "plant":
+            error = gl.plant(user, value, time.time())
+            if error:
+                return await interaction.response.send_message(
+                    error, ephemeral=True)
+            self._save(user)
+            await interaction.response.edit_message(
+                content=f"{self.em('yan10_tick', interaction.guild)} "
+                        f"Đã trồng {gl.CROPS[value]['label']}!",
+                view=None)
+            return await interaction.followup.send(
+                embed=self.farm_embed(user, interaction.user,
+                                      interaction.guild),
+                view=FarmView(self, uid, user), ephemeral=True)
+        if action == "harvest":
+            got = gl.harvest(user, time.time())
+            if not got:
+                return await interaction.response.send_message(
+                    "Chưa có cây nào chín.", ephemeral=True)
+            self._save(user)
+            text = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
+                             for c, q in got.items())
+            await interaction.response.edit_message(
+                embed=self.farm_embed(user, interaction.user,
+                                      interaction.guild),
+                view=FarmView(self, uid, user))
+            return await interaction.followup.send(
+                f"🌾 Thu hoạch: **{text}**. Bán: `iy farm sell`",
+                ephemeral=True)
+        if action == "uproot_menu":
+            if not farm["plots"]:
+                return await interaction.response.send_message(
+                    "Chưa trồng cây nào để nhổ.", ephemeral=True)
+            return await interaction.response.send_message(
+                "Chọn ô cây muốn nhổ (không hoàn hạt):",
+                view=FarmUprootView(self, uid, farm["plots"]),
+                ephemeral=True)
+        if action == "uproot":
+            crop = gl.uproot(user, int(value))
+            if crop is None:
+                return await interaction.response.send_message(
+                    "Ô này không có cây.", ephemeral=True)
+            self._save(user)
+            await interaction.response.edit_message(
+                content=f"Đã nhổ **{gl.CROPS[crop]['label']}**.",
+                view=None)
+            return await interaction.followup.send(
+                embed=self.farm_embed(user, interaction.user,
+                                      interaction.guild),
+                view=FarmView(self, uid, user), ephemeral=True)
+        if action == "land":
+            error = gl.buy_land_ticket(user)
+            if error:
+                return await interaction.response.send_message(
+                    error, ephemeral=True)
+            self._save(user)
+            await interaction.response.edit_message(
+                embed=self.farm_embed(user, interaction.user,
+                                      interaction.guild),
+                view=FarmView(self, uid, user))
+            return await interaction.followup.send(
+                f"{self.em('yan10_tick', interaction.guild)} Đã mua đất "
+                f"bằng 1 ticket, giờ có **{farm['land']} ô**.",
+                ephemeral=True)
 
     @farm.command(name="harvest", description="Thu hoạch cây đã chín")
     async def farm_harvest(self, ctx):
@@ -414,8 +823,16 @@ class Games(commands.Cog):
         self._save(user)
         text = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
                          for c, q in got.items())
-        await ctx.send(f"{self.em('yan5_wheat', ctx.guild)} Thu hoạch: "
-                       f"**{text}**. Bán: `iy farm sell`")
+        await ctx.send(f"🌾 Thu hoạch: **{text}**. Bán: `iy farm sell`")
+
+    @farm.command(name="uproot", description="Nhổ cây ở ô số mấy")
+    async def farm_uproot(self, ctx, o: int = 1):
+        user = self._user(ctx.author.id)
+        crop = gl.uproot(user, o - 1)
+        if crop is None:
+            return await ctx.send("Ô này không có cây. Xem `iy farm`.")
+        self._save(user)
+        await ctx.send(f"Đã nhổ **{gl.CROPS[crop]['label']}** ở ô {o}.")
 
     @farm.command(name="sell", description="Bán hết nông sản")
     async def farm_sell(self, ctx):
@@ -424,25 +841,20 @@ class Games(commands.Cog):
         if not total:
             return await ctx.send("Không có nông sản để bán.")
         self._save(user)
-        await ctx.send(f"{self.em('yan5_bag', ctx.guild)} Bán nông sản "
+        await ctx.send(f"{self.em('yan12_bag', ctx.guild)} Bán nông sản "
                        f"được **+{total:,}** {self.gold(ctx.guild)}. "
                        f"Số dư **{nk.gold_of(user):,}** Gold.")
 
-    @farm.command(name="land", description="Mua thêm ô đất")
+    @farm.command(name="land", description="Mua thêm ô đất bằng 1 ticket")
     async def farm_land(self, ctx):
         user = self._user(ctx.author.id)
-        farm = gl.farm_of(user)
-        if farm["land"] >= gl.MAX_LAND:
-            return await ctx.send("Đất tối đa rồi.")
-        price = gl.land_price(farm["land"] + 1)
-        if nk.gold_of(user) < price:
-            return await ctx.send(f"Ô đất giá {price:,} Gold, cậu có "
-                                  f"{nk.gold_of(user):,}.")
-        nk.add_gold(user, -price)
-        farm["land"] += 1
+        error = gl.buy_land_ticket(user)
+        if error:
+            return await ctx.send(error)
         self._save(user)
-        await ctx.send(f"{self.em('yan5_seedling', ctx.guild)} Đã mua đất, giờ có **{farm['land']} ô** "
-                       f"(-{price:,} Gold).")
+        farm = gl.farm_of(user)
+        await ctx.send(f"{self.em('yan10_tick', ctx.guild)} Đã mua đất "
+                       f"bằng 1 ticket, giờ có **{farm['land']} ô**.")
 
     # -- Craft cần / Fish ---------------------------------------------------------
     @commands.hybrid_command(name="craft", description="Chế tạo/mua cần câu")
@@ -507,7 +919,7 @@ class Games(commands.Cog):
         lines.append("`iy fish sell` bán hết • `iy army add ca_chep` "
                      "cho vào đội")
         await ctx.send(embed=embed(
-            f"{self.em('yan5_bag', ctx.guild)} Túi cá của "
+            f"{self.em('yan12_bag', ctx.guild)} Túi cá của "
             f"{ctx.author.display_name}",
             "\n".join(lines) if len(lines) > 2 else
             "Túi trống.\n" + "\n".join(lines)))
@@ -519,7 +931,7 @@ class Games(commands.Cog):
         if not total:
             return await ctx.send("Túi cá trống.")
         self._save(user)
-        await ctx.send(f"{self.em('yan5_bag', ctx.guild)} Bán cá được "
+        await ctx.send(f"{self.em('yan12_bag', ctx.guild)} Bán cá được "
                        f"**+{total:,}** {self.gold(ctx.guild)}. "
                        f"Số dư **{nk.gold_of(user):,}** Gold.")
 
@@ -664,25 +1076,79 @@ class Games(commands.Cog):
             f"Thua **{stats['losses']}**\nSức mạnh đội cá: "
             f"**{gl.army_power(user)}**"))
 
-    # -- Ma sói ---------------------------------------------------------------------
-    @commands.hybrid_command(name="masoi", description="Mở lobby ma sói")
+    # -- Lobby party dùng chung: ma sói / spyfall / mèo nổ -------------------
+    @commands.hybrid_command(name="masoi", description="Mở lobby ma sói 8-35 người")
     async def masoi(self, ctx):
-        if self.store.get("lobbies", f"ww:{ctx.channel.id}"):
-            return await ctx.send("Lobby ma sói đang mở ở kênh này rồi.")
+        await self._open_lobby(ctx, "ww")
+
+    async def _open_lobby(self, ctx, kind):
+        if self.store.get("lobbies", f"{kind}:{ctx.channel.id}"):
+            return await ctx.send(
+                f"Lobby {LOBBY_RULES[kind]['label']} đang mở ở kênh này rồi.")
         lobby = {"host": ctx.author.id, "players": [ctx.author.id],
-                 "channel_id": ctx.channel.id}
-        self.store.put("lobbies", f"ww:{ctx.channel.id}", lobby)
-        msg = await ctx.send(embed=self.ww_lobby_embed(lobby, ctx.guild),
-                             view=LobbyView(self, "ww"))
+                 "channel_id": ctx.channel.id, "created_at": time.time(),
+                 "mode": "classic", "self_pick": False,
+                 "show_roles": False}
+        self.store.put("lobbies", f"{kind}:{ctx.channel.id}", lobby)
+        msg = await ctx.send(embed=self.lobby_embed(kind, lobby, ctx.guild),
+                             view=LobbyView(self, kind, lobby))
         lobby["message_id"] = msg.id
-        self.store.put("lobbies", f"ww:{ctx.channel.id}", lobby)
+        self.store.put("lobbies", f"{kind}:{ctx.channel.id}", lobby)
+        self._schedule(f"lobby:{kind}:{ctx.channel.id}",
+                       self._lobby_timeout(kind, ctx.channel.id,
+                                           LOBBY_RULES[kind]["timeout"]))
+
+    def lobby_embed(self, kind, lobby, guild=None):
+        if kind == "ww":
+            return self.ww_lobby_embed(lobby, guild)
+        if kind == "spy":
+            return self.spy_lobby_embed(lobby, guild)
+        return self.ek_lobby_embed(lobby, guild)
+
+    async def _lobby_timeout(self, kind, channel_id, delay):
+        await asyncio.sleep(delay)
+        lobby = self.store.get("lobbies", f"{kind}:{channel_id}")
+        if not lobby:
+            return
+        self.store.delete("lobbies", f"{kind}:{channel_id}")
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            return
+        minutes = LOBBY_RULES[kind]["timeout"] // 60
+        if kind == "ww":
+            text = (f"Lobby timeout! Game đã bị hủy do không bắt đầu "
+                    f"trong vòng {minutes} phút.")
+        elif kind == "spy":
+            text = (f"Phòng Spyfall đã tự đóng do không bắt đầu sau "
+                    f"{minutes} phút.")
+        else:
+            text = (f"Phòng Mèo Nổ đã tự đóng do không bắt đầu sau "
+                    f"{minutes} phút.")
+        try:
+            msg = await channel.fetch_message(lobby["message_id"])
+            await msg.edit(content=text, embed=None, view=None)
+        except (discord.HTTPException, KeyError):
+            await channel.send(text)
 
     def ww_lobby_embed(self, lobby, guild=None):
         players = "\n".join(f"• <@{uid}>" for uid in lobby["players"])
-        return embed(f"{self.em('yan5_wolf', guild)} Lobby Ma Sói",
-                     f"Chủ phòng <@{lobby['host']}> bấm **Bắt đầu** khi đủ "
-                     f"**5-12 người**.\n{players}\n"
-                     f"Đã tham gia: **{len(lobby['players'])}**")
+        e = discord.Embed(
+            title=f"{self.em('yan5_wolf', guild)} Game Ma Sói - Lobby",
+            description=(
+                f"Host: <@{lobby['host']}>\n"
+                f"Người chơi ({len(lobby['players'])}/35):\n{players}\n"
+                "Cần tối thiểu **8 người**, tối đa **35**. Lobby tự hủy "
+                "sau 5 phút nếu không bắt đầu.\n"
+                f"Tự chọn role: **{'BẬT' if lobby.get('self_pick') else 'TẮT'}**"
+                f" • Hiện các role: "
+                f"**{'BẬT' if lobby.get('show_roles') else 'TẮT'}**"),
+            color=PURPLE)
+        return e
+
+    async def _lobby_refresh(self, interaction, kind, lobby):
+        await interaction.response.edit_message(
+            embed=self.lobby_embed(kind, lobby, interaction.guild),
+            view=LobbyView(self, kind, lobby))
 
     async def lobby_join(self, interaction, kind):
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
@@ -691,20 +1157,32 @@ class Games(commands.Cog):
                 "Lobby đóng rồi.", ephemeral=True)
         uid = interaction.user.id
         if uid in lobby["players"]:
-            lobby["players"].remove(uid)
-            text = "Đã rời lobby."
-        else:
-            if len(lobby["players"]) >= 12:
-                return await interaction.response.send_message(
-                    "Lobby đủ 12 người rồi.", ephemeral=True)
-            lobby["players"].append(uid)
-            text = "Đã tham gia lobby!"
+            return await interaction.response.send_message(
+                "Cậu đã ở trong phòng rồi.", ephemeral=True)
+        if len(lobby["players"]) >= LOBBY_RULES[kind]["max"]:
+            return await interaction.response.send_message(
+                f"Phòng đủ {LOBBY_RULES[kind]['max']} người rồi.",
+                ephemeral=True)
+        lobby["players"].append(uid)
         self.store.put("lobbies", f"{kind}:{interaction.channel.id}", lobby)
-        view = LobbyView(self, kind)
-        e = (self.ww_lobby_embed(lobby, interaction.guild) if kind == "ww"
-             else self.spy_lobby_embed(lobby, interaction.guild))
-        await interaction.response.edit_message(embed=e, view=view)
-        await interaction.followup.send(text, ephemeral=True)
+        await self._lobby_refresh(interaction, kind, lobby)
+
+    async def lobby_leave(self, interaction, kind):
+        lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
+        if not lobby:
+            return await interaction.response.send_message(
+                "Lobby đóng rồi.", ephemeral=True)
+        uid = interaction.user.id
+        if uid not in lobby["players"]:
+            return await interaction.response.send_message(
+                "Cậu chưa ở trong phòng.", ephemeral=True)
+        if uid == lobby["host"]:
+            return await interaction.response.send_message(
+                "Chủ phòng muốn giải tán thì bấm Hủy Phòng.",
+                ephemeral=True)
+        lobby["players"].remove(uid)
+        self.store.put("lobbies", f"{kind}:{interaction.channel.id}", lobby)
+        await self._lobby_refresh(interaction, kind, lobby)
 
     async def lobby_cancel(self, interaction, kind):
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
@@ -712,15 +1190,60 @@ class Games(commands.Cog):
             return await interaction.response.send_message(
                 "Chỉ chủ phòng hủy được.", ephemeral=True)
         self.store.delete("lobbies", f"{kind}:{interaction.channel.id}")
+        text = {"ww": "Lobby Ma Sói đã bị hủy!",
+                "spy": "🛑 Phòng chờ Spyfall đã bị hủy!",
+                "ek": "Phòng Mèo Nổ đã bị hủy!"}[kind]
         await interaction.response.edit_message(
-            content="Lobby đã hủy.", embed=None, view=None)
+            content=text, embed=None, view=None)
+
+    async def lobby_option(self, interaction, kind, action):
+        """Nút phụ: chế độ Spyfall (chủ phòng), toggle/hiện role/shop ma sói."""
+        lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
+        if not lobby:
+            return await interaction.response.send_message(
+                "Lobby đóng rồi.", ephemeral=True)
+        if action.startswith("mode_"):
+            if interaction.user.id != lobby["host"]:
+                return await interaction.response.send_message(
+                    "Chỉ chủ phòng đổi chế độ được.", ephemeral=True)
+            lobby["mode"] = action.removeprefix("mode_")
+            self.store.put("lobbies",
+                           f"{kind}:{interaction.channel.id}", lobby)
+            return await self._lobby_refresh(interaction, kind, lobby)
+        if action in ("self_pick", "show_roles"):
+            if interaction.user.id != lobby["host"]:
+                return await interaction.response.send_message(
+                    "Chỉ chủ phòng bật/tắt được.", ephemeral=True)
+            lobby[action] = not lobby.get(action)
+            self.store.put("lobbies",
+                           f"{kind}:{interaction.channel.id}", lobby)
+            await self._lobby_refresh(interaction, kind, lobby)
+            if action == "self_pick" and lobby[action]:
+                await interaction.followup.send(
+                    "Vote tự chọn role **BẬT**: khi bắt đầu, mỗi người "
+                    "nhận DM 3 lựa chọn role trong 60 giây, hệ thống cân "
+                    "bằng đảm bảo ít nhất 1 Dân thường và 1 Sói thường.",
+                    ephemeral=True)
+            return
+        if action == "roles_info":
+            wolves = max(1, len(lobby["players"]) // 4)
+            return await interaction.response.send_message(
+                f"Role trong trận ({len(lobby['players'])} người): "
+                f"**Ma Sói x{wolves}**, **Tiên Tri x1**, "
+                f"**Bảo Vệ x{1 if len(lobby['players']) >= 6 else 0}**, "
+                "còn lại **Dân Làng**.", ephemeral=True)
+        if action == "shop":
+            return await interaction.response.send_message(
+                "🛒 Cửa Hàng Ma Sói: dùng Gold ở `/bal`, `/daily`, "
+                "`/give` — vật phẩm trong ván chưa mở bán.",
+                ephemeral=True)
 
     async def lobby_start(self, interaction, kind):
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
         if not lobby or interaction.user.id != lobby["host"]:
             return await interaction.response.send_message(
                 "Chỉ chủ phòng bắt đầu được.", ephemeral=True)
-        minimum = 5 if kind == "ww" else 4
+        minimum = LOBBY_RULES[kind]["min"]
         if len(lobby["players"]) < minimum:
             return await interaction.response.send_message(
                 f"Cần ít nhất {minimum} người.", ephemeral=True)
@@ -728,9 +1251,13 @@ class Games(commands.Cog):
         await interaction.response.edit_message(
             content="Game bắt đầu!", embed=None, view=None)
         if kind == "ww":
-            await self._ww_begin(interaction.channel, lobby["players"])
+            await self._ww_begin(interaction.channel, lobby["players"],
+                                 self_pick=bool(lobby.get("self_pick")))
+        elif kind == "spy":
+            await self._spy_begin(interaction.channel, lobby["players"],
+                                  lobby.get("mode", "classic"))
         else:
-            await self._spy_begin(interaction.channel, lobby["players"])
+            await self._ek_begin(interaction.channel, lobby["players"])
 
     async def _dm(self, uid, text, view=None):
         try:
@@ -740,8 +1267,39 @@ class Games(commands.Cog):
         except discord.HTTPException:
             return False
 
-    async def _ww_begin(self, channel, players):
-        roles = gl.ww_assign(players)
+    async def _ww_begin(self, channel, players, self_pick=False):
+        if self_pick:
+            prefs = {}
+            game = {"roles": {}, "alive": set(players), "night": 0,
+                    "channel_id": channel.id, "prefs": prefs}
+            self._ww[channel.id] = game
+            for uid in players:
+                options = random.sample(
+                    ["soi", "tien_tri", "bao_ve", "dan"], 3)
+                if "dan" not in options:
+                    options[-1] = "dan"
+                await self._dm(
+                    uid, "🎲 Tự chọn role: chọn 1 trong 3 vai cậu muốn "
+                         "(60 giây, hệ thống cân bằng ít nhất 1 Dân "
+                         "thường và 1 Sói thường).",
+                    view=RolePickView(self, channel.id, options))
+            await channel.send(
+                f"{self.em('yan5_wolf', channel.guild)} **Ma sói**: "
+                "tự chọn role đang mở trong DM 60 giây...")
+            self._schedule(f"wwpick:{channel.id}",
+                           self._ww_finish_pick(channel, players))
+            return
+        await self._ww_start_roles(channel, players, gl.ww_assign(players))
+
+    async def _ww_finish_pick(self, channel, players):
+        await asyncio.sleep(60)
+        game = self._ww.get(channel.id)
+        if not game or game.get("roles"):
+            return
+        roles = gl.ww_assign_prefs(players, game.get("prefs", {}))
+        await self._ww_start_roles(channel, players, roles)
+
+    async def _ww_start_roles(self, channel, players, roles):
         game = {"roles": roles, "alive": set(players), "night": 0,
                 "channel_id": channel.id}
         self._ww[channel.id] = game
@@ -774,16 +1332,18 @@ class Games(commands.Cog):
                 await self._dm(uid, f"{self.em('yan5_moon')} Đêm "
                                     f"{game['night']}: chọn người để cắn.",
                                view=TargetView(self, channel.id, "wolf",
-                                               [u for u in alive if u != uid]))
+                                               [u for u in alive if u != uid],
+                                               guild=channel.guild))
             elif role == "tien_tri":
                 await self._dm(uid, "Đêm nay soi ai?",
                                view=TargetView(self, channel.id, "seer",
-                                               [u for u in alive if u != uid]))
+                                               [u for u in alive if u != uid],
+                                               guild=channel.guild))
             elif role == "bao_ve":
                 await self._dm(uid, f"{self.em('yan5_shield')} Đêm nay bảo "
                                     "vệ ai?",
-                               view=TargetView(self, channel.id, "guard",
-                                               alive))
+                               view=TargetView(self, channel.id, "guard", alive,
+                                               guild=channel.guild))
         await channel.send(f"{self.em('yan5_moon', channel.guild)} "
                            f"**Đêm {game['night']}** — sói/tiên tri/bảo vệ "
                            "hành động trong DM (60 giây).")
@@ -832,7 +1392,7 @@ class Games(commands.Cog):
             f"{self.em('yan5_sun', channel.guild)} **Ban ngày**: thảo luận rồi bấm nút vote treo cổ "
             "(60 giây, hòa phiếu thì không ai chết).",
             view=TargetView(self, channel.id, "day", sorted(game["alive"]),
-                            public=True))
+                            public=True, guild=channel.guild))
         await asyncio.sleep(60)
         await self._ww_dusk(channel)
 
@@ -876,112 +1436,191 @@ class Games(commands.Cog):
         return True
 
     # -- Spyfall -----------------------------------------------------------------------
-    @commands.hybrid_command(name="spyfall", description="Mở lobby Spyfall")
+    @commands.hybrid_command(name="spyfall", description="Mở lobby Spyfall 3 chế độ")
     async def spyfall(self, ctx):
-        if self.store.get("lobbies", f"spy:{ctx.channel.id}"):
-            return await ctx.send("Lobby Spyfall đang mở ở kênh này rồi.")
-        lobby = {"host": ctx.author.id, "players": [ctx.author.id],
-                 "channel_id": ctx.channel.id}
-        self.store.put("lobbies", f"spy:{ctx.channel.id}", lobby)
-        msg = await ctx.send(embed=self.spy_lobby_embed(lobby, ctx.guild),
-                             view=LobbyView(self, "spy"))
-        lobby["message_id"] = msg.id
-        self.store.put("lobbies", f"spy:{ctx.channel.id}", lobby)
+        await self._open_lobby(ctx, "spy")
 
     def spy_lobby_embed(self, lobby, guild=None):
+        mode = lobby.get("mode", "classic")
+        cfg = gl.SPY_MODES[mode]
         players = "\n".join(f"• <@{uid}>" for uid in lobby["players"])
-        return embed(f"{self.em('yan5_spy', guild)} Lobby Spyfall",
-                     f"Chủ phòng <@{lobby['host']}> bấm **Bắt đầu** khi đủ "
-                     f"**4-12 người**. Một người là gián điệp không biết "
-                     f"địa điểm, hỏi đáp 8 phút để tìm ra!\n{players}\n"
-                     f"Đã tham gia: **{len(lobby['players'])}**")
+        if mode == "classic":
+            desc = ("1 Gián điệp + dân thường. Mọi người biết địa điểm "
+                    "trừ gián điệp, đặt câu hỏi vòng tròn, gián điệp "
+                    "đoán địa điểm, dân vote bắt gián điệp.")
+        elif mode == "csbd1":
+            desc = ("1 Gián điệp + 1 Đồng phạm + dân thường. Đồng phạm "
+                    "biết gián điệp là ai và cố bảo vệ, gián điệp không "
+                    "biết đồng phạm. Dân chỉ có **1 vòng vote** duy nhất "
+                    "để loại phe gián điệp.")
+        else:
+            desc = ("1 Gián điệp + 1 Đồng phạm + dân thường. Vote "
+                    "**nhiều vòng** loại dần từng người; phe dân thắng "
+                    "khi loại cả gián điệp lẫn đồng phạm, phe gián điệp "
+                    "thắng khi số dân còn lại bằng phe gián điệp.")
+        e = discord.Embed(
+            title=f"🕵️ Spyfall - {cfg['label']} - Phòng Chờ",
+            description=(
+                f"Chủ phòng <@{lobby['host']}> • Người chơi "
+                f"({len(lobby['players'])}/12), tối thiểu 3.\n{desc}\n"
+                f"Thời gian hỏi: **{cfg['seconds'] // 60} phút**. "
+                "Phòng tự đóng sau 2 phút nếu không bắt đầu.\n"
+                f"{players}"),
+            color=PURPLE if mode != "classic" else YELLOW)
+        return e
 
-    async def _spy_begin(self, channel, players):
-        spy, place = gl.spy_assign(players)
-        game = {"spy": spy, "place": place, "players": players,
-                "votes": {}, "done": False}
+    async def _spy_begin(self, channel, players, mode="classic"):
+        assigned = gl.spy_assign_mode(players, mode)
+        game = {**assigned, "players": list(players),
+                "alive": list(players), "votes": {}, "done": False}
         self._spy[channel.id] = game
+        spy, accomplice, place = (game["spy"], game["accomplice"],
+                                  game["place"])
         for uid in players:
             if uid == spy:
                 await self._dm(uid, f"{self.em('yan5_spy')} Cậu là "
                                     "**GIÁN ĐIỆP**! Không biết địa điểm, "
                                     "nghe hỏi đáp mà đoán, đừng để lộ.")
+            elif uid == accomplice:
+                await self._dm(
+                    uid, f"{self.em('yan5_spy')} Cậu là **ĐỒNG PHẠM**! "
+                         f"Địa điểm: **{place}**. Gián điệp là <@{spy}> "
+                         "(gián điệp không biết cậu là đồng phạm), "
+                         "hãy bảo vệ gián điệp.")
             else:
                 await self._dm(uid, f"Địa điểm: **{place}**. Tìm gián "
                                     "điệp trong nhóm nhé!")
+        minutes = game["seconds"] // 60
         await channel.send(
-            f"{self.em('yan5_spy', channel.guild)} **Spyfall bắt đầu!** "
+            f"{self.em('yan5_spy', channel.guild)} **Spyfall "
+            f"{gl.SPY_MODES[game['mode']]['label']} bắt đầu!** "
             f"Địa điểm đã gửi DM (gián điệp không biết). Hỏi đáp "
-            f"**8 phút**, tố cáo bằng nút bên dưới. Gián điệp đoán đúng "
-            "địa điểm bằng nút **Đoán địa điểm** là thắng.",
-            view=SpyView(self, channel.id, players))
+            f"**{minutes} phút**, tố cáo bằng nút bên dưới. Gián điệp "
+            "đoán đúng địa điểm bằng nút **Đoán địa điểm** là thắng.",
+            view=SpyView(self, channel.id, players, guild=channel.guild))
         self._schedule(f"spy:{channel.id}", self._spy_timeout(channel))
 
     async def _spy_timeout(self, channel):
-        await asyncio.sleep(gl.SPY_SECONDS)
+        game = self._spy.get(channel.id)
+        if not game:
+            return
+        await asyncio.sleep(game["seconds"])
         game = self._spy.get(channel.id)
         if game and not game["done"]:
             game["done"] = True
             self._spy.pop(channel.id, None)
+            evil = f"<@{game['spy']}>" + (
+                f" và đồng phạm <@{game['accomplice']}>"
+                if game.get("accomplice") else "")
             await channel.send(
-                f"⏰ Hết 8 phút! Gián điệp là <@{game['spy']}>, địa điểm "
-                f"**{game['place']}**. Gián điệp thắng vì không bị bắt!")
+                f"Hết {game['seconds'] // 60} phút! Gián điệp là {evil}, "
+                f"địa điểm **{game['place']}**. Phe gián điệp thắng vì "
+                "không bị bắt!")
+
+    def _spy_evil(self, game):
+        return {u for u in (game["spy"], game.get("accomplice")) if u}
+
+    async def _spy_finish(self, channel, citizens_win, headline):
+        game = self._spy.pop(channel.id, None)
+        if not game:
+            return
+        game["done"] = True
+        evil = self._spy_evil(game)
+        if citizens_win:
+            for pid in game["players"]:
+                if pid not in evil:
+                    user = self._user(pid)
+                    nk.add_gold(user, 500)
+                    self._save(user)
+            headline += " Dân thường +500 Gold."
+        evil_text = f"<@{game['spy']}>" + (
+            f", đồng phạm <@{game['accomplice']}>"
+            if game.get("accomplice") else "")
+        await channel.send(
+            f"{headline}\nGián điệp: {evil_text} • Địa điểm "
+            f"**{game['place']}**.")
 
     async def spy_vote(self, interaction, channel_id, target):
         game = self._spy.get(channel_id)
         if not game or game["done"] \
-                or interaction.user.id not in game["players"]:
+                or interaction.user.id not in game["alive"]:
             return await interaction.response.send_message(
-                "Ván không còn.", ephemeral=True)
+                "Ván không còn hoặc cậu đã bị loại.", ephemeral=True)
+        if target not in game["alive"]:
+            return await interaction.response.send_message(
+                "Người này đã bị loại rồi.", ephemeral=True)
         game["votes"][interaction.user.id] = target
         await interaction.response.send_message(
             f"Đã tố cáo <@{target}> là gián điệp.", ephemeral=True)
         counts = {}
         for t in game["votes"].values():
             counts[t] = counts.get(t, 0) + 1
-        need = len(game["players"]) // 2 + 1
-        for uid, count in counts.items():
-            if count >= need:
-                game["done"] = True
-                self._spy.pop(channel_id, None)
-                channel = interaction.channel
-                if uid == game["spy"]:
-                    for pid in game["players"]:
-                        if pid != uid:
-                            user = self._user(pid)
-                            nk.add_gold(user, 500)
-                            self._save(user)
-                    await channel.send(
-                        f"{self.em('yan5_trophy', channel.guild)} Bắt đúng "
-                        f"gián điệp <@{uid}>! Địa điểm **{game['place']}**. "
-                        "Mọi người còn lại +500 Gold.")
-                else:
-                    await channel.send(
-                        f"{self.em('yan10_cross', channel.guild)} Tố cáo sai! "
-                        f"<@{uid}> không phải gián điệp. Gián điệp thật là "
-                        f"<@{game['spy']}>, địa điểm **{game['place']}**.")
-                break
+        need = len(game["alive"]) // 2 + 1
+        decided = next((u for u, c in counts.items() if c >= need), None)
+        if decided is None:
+            return
+        channel = interaction.channel
+        evil = self._spy_evil(game)
+        if game["mode"] != "csbd2":
+            # Cổ điển / CSBĐ1: một vòng vote quyết định luôn.
+            if decided in evil:
+                await self._spy_finish(
+                    channel, True,
+                    f"{self.em('yan5_trophy', channel.guild)} Bắt đúng "
+                    f"phe gián điệp <@{decided}>!")
+            else:
+                await self._spy_finish(
+                    channel, False,
+                    f"{self.em('yan10_cross', channel.guild)} Tố cáo "
+                    f"sai! <@{decided}> không phải phe gián điệp. "
+                    "Phe gián điệp thắng!")
+            return
+        # CSBĐ2: loại dần từng người qua nhiều vòng.
+        game["alive"].remove(decided)
+        game["votes"] = {}
+        role = ("GIÁN ĐIỆP" if decided == game["spy"] else
+                "ĐỒNG PHẠM" if decided == game.get("accomplice")
+                else "dân thường")
+        alive_evil = [u for u in game["alive"] if u in evil]
+        alive_citizens = [u for u in game["alive"] if u not in evil]
+        if not alive_evil:
+            return await self._spy_finish(
+                channel, True,
+                f"{self.em('yan5_trophy', channel.guild)} Loại <@{decided}> "
+                f"({role}) — phe gián điệp bị diệt sạch, dân thắng!")
+        if len(alive_citizens) <= len(alive_evil):
+            return await self._spy_finish(
+                channel, False,
+                f"Loại <@{decided}> ({role}) — số dân còn lại bằng phe "
+                "gián điệp, phe gián điệp thắng!")
+        await channel.send(
+            f"Loại <@{decided}> — vai thật: **{role}**. Còn "
+            f"{len(game['alive'])} người, hỏi tiếp và vote vòng mới!",
+            view=SpyView(self, channel_id, game["alive"],
+                         guild=channel.guild))
 
     async def spy_guess(self, interaction, channel_id, guess):
         game = self._spy.get(channel_id)
         if not game or game["done"] or interaction.user.id != game["spy"]:
             return await interaction.response.send_message(
                 "Chỉ gián điệp đoán được.", ephemeral=True)
-        game["done"] = True
-        self._spy.pop(channel_id, None)
+        channel = interaction.channel
         if guess.strip().lower() == game["place"].lower():
             user = self._user(game["spy"])
             nk.add_gold(user, 1000)
             self._save(user)
             await interaction.response.send_message(
                 f"{self.em('yan5_spy', interaction.guild)} Gián điệp "
-                f"<@{game['spy']}> đoán đúng địa điểm **{game['place']}** "
-                "và thắng +1,000 Gold!")
+                f"<@{game['spy']}> đoán đúng địa điểm và thắng "
+                "+1,000 Gold!")
+            await self._spy_finish(channel, False,
+                                   "Gián điệp đoán đúng địa điểm!")
         else:
             await interaction.response.send_message(
                 f"{self.em('yan10_cross', interaction.guild)} Gián điệp "
-                f"<@{game['spy']}> đoán sai (**{guess}**), địa điểm thật "
-                f"**{game['place']}**. Dân thắng!")
+                f"<@{game['spy']}> đoán sai (**{guess}**). Dân thắng!")
+            await self._spy_finish(channel, True,
+                                   "Gián điệp đoán sai địa điểm!")
 
     # -- Mine dò mìn ---------------------------------------------------------------------
     @commands.hybrid_command(name="mine", description="Dò mìn cược Gold")
@@ -1035,7 +1674,7 @@ class BauCuaView(discord.ui.View):
         super().__init__(timeout=None)
         self.cog = cog
         for i, choice in enumerate(gl.BAUCUA):
-            raw = cog.em("yan5_" + choice, guild)
+            raw = cog.em("yan12_" + choice, guild)
             emoji = discord.PartialEmoji.from_str(raw) \
                 if raw.startswith("<") else raw
             button = discord.ui.Button(
@@ -1059,58 +1698,140 @@ class BauCuaView(discord.ui.View):
 
 
 class LobbyView(discord.ui.View):
-    """Tham gia / Bắt đầu / Hủy cho lobby ma sói + spyfall."""
+    """Lobby party: Tham Gia/Rời/Bắt Đầu/Hủy + hàng phụ theo game.
 
-    def __init__(self, cog, kind):
+    Persistent qua restart (custom_id cố định); ``lobby`` chỉ để vẽ
+    trạng thái nút khi tạo mới, callback luôn đọc lobby từ store.
+    """
+
+    def __init__(self, cog, kind, lobby=None):
         super().__init__(timeout=None)
         self.cog, self.kind = cog, kind
-        for label, style, action in (
-                ("Tham gia / Rời", discord.ButtonStyle.success, "join"),
-                ("Bắt đầu", discord.ButtonStyle.primary, "start"),
-                ("Hủy", discord.ButtonStyle.danger, "cancel")):
-            button = discord.ui.Button(
-                label=label, style=style,
+        players = lobby["players"] if lobby else []
+        enough = len(players) >= LOBBY_RULES[kind]["min"]
+        tick = cog.em("yan10_tick")
+        cross = cog.em("yan10_cross")
+        def btn(label, style, action, row=0, disabled=False, emoji=None):
+            b = discord.ui.Button(
+                label=label, style=style, row=row, disabled=disabled,
+                emoji=(discord.PartialEmoji.from_str(emoji)
+                       if emoji and emoji.startswith("<") else None),
                 custom_id=f"inky_lobby_{kind}:{action}")
-            button.callback = self._make(action)
-            self.add_item(button)
+            b.callback = self._make(action)
+            self.add_item(b)
+        if kind == "ww":
+            btn(f"Tham gia ({len(players)}/35)",
+                discord.ButtonStyle.success, "join", emoji=tick)
+            btn("Rời khỏi", discord.ButtonStyle.danger, "leave", emoji=cross)
+            btn(f"Bắt đầu ({len(players)}/8)",
+                discord.ButtonStyle.primary, "start", disabled=not enough)
+            btn("Hủy Phòng", discord.ButtonStyle.danger, "cancel")
+            pick = bool(lobby and lobby.get("self_pick"))
+            show = bool(lobby and lobby.get("show_roles"))
+            btn(f"🎲 Tự chọn role: {'BẬT' if pick else 'TẮT'}",
+                discord.ButtonStyle.primary if pick
+                else discord.ButtonStyle.secondary, "self_pick", row=1)
+            btn(f"📜 Hiện các role có trong trận: {'BẬT' if show else 'TẮT'}",
+                discord.ButtonStyle.primary if show
+                else discord.ButtonStyle.secondary, "show_roles", row=1)
+            btn("🛒 Cửa Hàng", discord.ButtonStyle.secondary, "shop", row=1)
+        elif kind == "spy":
+            btn("Tham Gia", discord.ButtonStyle.success, "join")
+            btn("Rời Phòng", discord.ButtonStyle.secondary, "leave")
+            btn("Bắt Đầu", discord.ButtonStyle.primary, "start",
+                disabled=not enough)
+            btn("Hủy Phòng", discord.ButtonStyle.danger, "cancel")
+            mode = lobby.get("mode", "classic") if lobby else "classic"
+            for key, label in (("classic", "Cổ Điển"),
+                               ("csbd1", "CSBĐ 1 (1 Vòng)"),
+                               ("csbd2", "CSBĐ 2 (Nhiều Vòng)")):
+                btn(("✓ " if mode == key else "") + label,
+                    discord.ButtonStyle.primary if mode == key
+                    else discord.ButtonStyle.secondary,
+                    f"mode_{key}", row=1)
+        else:  # ek mèo nổ
+            btn("Tham Gia", discord.ButtonStyle.primary, "join")
+            btn("Rời Phòng", discord.ButtonStyle.secondary, "leave")
+            btn("Bắt Đầu", discord.ButtonStyle.success, "start",
+                disabled=not enough)
+            btn("Hủy Phòng", discord.ButtonStyle.danger, "cancel")
 
     def _make(self, action):
         async def callback(interaction):
             if action == "join":
                 await self.cog.lobby_join(interaction, self.kind)
+            elif action == "leave":
+                await self.cog.lobby_leave(interaction, self.kind)
             elif action == "start":
                 await self.cog.lobby_start(interaction, self.kind)
-            else:
+            elif action == "cancel":
                 await self.cog.lobby_cancel(interaction, self.kind)
+            else:
+                await self.cog.lobby_option(interaction, self.kind, action)
         return callback
 
 
 class TargetView(discord.ui.View):
-    """Nút chọn mục tiêu: sói cắn / tiên tri soi / bảo vệ / vote ngày."""
+    """Select chọn mục tiêu (tới 35 người): sói/tiên tri/bảo vệ/vote ngày."""
 
-    def __init__(self, cog, channel_id, action, targets, public=False):
+    def __init__(self, cog, channel_id, action, targets, public=False,
+                 guild=None):
         super().__init__(timeout=120)
         self.cog, self.channel_id, self.action = cog, channel_id, action
-        for i, uid in enumerate(targets[:20]):
+        options = []
+        for uid in targets[:25]:
+            member = guild.get_member(uid) if guild else None
+            label = member.display_name if member else f"Người {uid}"
+            options.append(discord.SelectOption(label=label[:100],
+                                                value=str(uid)))
+        select = discord.ui.Select(
+            placeholder="Chọn mục tiêu...", options=options,
+            custom_id=f"inky_ww:{action}")
+        select.callback = self._pick
+        self.add_item(select)
+
+    async def _pick(self, interaction):
+        target = int(interaction.data["values"][0])
+        if self.action == "day":
+            game = self.cog._ww.get(self.channel_id)
+            if not game or interaction.user.id not in game["alive"]:
+                return await interaction.response.send_message(
+                    "Cậu không còn trong ván.", ephemeral=True)
+            game.setdefault("day_votes", {})[interaction.user.id] = target
+            await interaction.response.send_message(
+                f"Đã vote treo cổ <@{target}>.", ephemeral=True)
+        else:
+            await self.cog.ww_action(interaction, self.channel_id,
+                                     self.action, target)
+
+
+class RolePickView(discord.ui.View):
+    """DM tự chọn role ma sói: 3 lựa chọn trong 60 giây."""
+
+    def __init__(self, cog, channel_id, options):
+        super().__init__(timeout=60)
+        self.cog, self.channel_id = cog, channel_id
+        for role in options:
             button = discord.ui.Button(
-                label=f"Người {i + 1}", style=discord.ButtonStyle.secondary,
-                custom_id=f"inky_ww:{action}:{uid}", row=i // 5)
-            button.callback = self._make(uid)
+                label=gl.WW_LABELS[role],
+                style=discord.ButtonStyle.primary,
+                custom_id=f"inky_wwpick:{role}")
+            button.callback = self._make(role)
             self.add_item(button)
 
-    def _make(self, target):
+    def _make(self, role):
         async def callback(interaction):
-            if self.action == "day":
-                game = self.cog._ww.get(self.channel_id)
-                if not game or interaction.user.id not in game["alive"]:
-                    return await interaction.response.send_message(
-                        "Cậu không còn trong ván.", ephemeral=True)
-                game.setdefault("day_votes", {})[interaction.user.id] = target
-                await interaction.response.send_message(
-                    f"Đã vote treo cổ <@{target}>.", ephemeral=True)
-            else:
-                await self.cog.ww_action(interaction, self.channel_id,
-                                         self.action, target)
+            game = self.cog._ww.get(self.channel_id)
+            if not game or game.get("roles"):
+                return await interaction.response.send_message(
+                    "Hết giờ tự chọn role rồi.", ephemeral=True)
+            game.setdefault("prefs", {})[interaction.user.id] = role
+            for child in self.children:
+                child.disabled = True
+            await interaction.response.edit_message(
+                content=f"Đã chọn muốn làm **{gl.WW_LABELS[role]}** "
+                        "(hệ thống cân bằng, chưa chắc được đúng vai).",
+                view=self)
         return callback
 
 
@@ -1128,12 +1849,16 @@ class SpyGuessModal(discord.ui.Modal):
 
 
 class SpyView(discord.ui.View):
-    def __init__(self, cog, channel_id, players):
-        super().__init__(timeout=gl.SPY_SECONDS)
+    """Nút tố cáo từng người còn sống + đoán địa điểm (gián điệp)."""
+
+    def __init__(self, cog, channel_id, players, guild=None):
+        super().__init__(timeout=None)
         self.cog, self.channel_id = cog, channel_id
-        for i, uid in enumerate(players[:12]):
+        for i, uid in enumerate(players[:20]):
+            member = guild.get_member(uid) if guild else None
+            name = member.display_name if member else str(uid)
             button = discord.ui.Button(
-                label=f"Tố cáo {i + 1}",
+                label=f"Tố cáo {name}"[:80],
                 style=discord.ButtonStyle.danger,
                 custom_id=f"yan5_spy:vote:{uid}", row=i // 4)
             button.callback = self._make_vote(uid)
@@ -1141,7 +1866,7 @@ class SpyView(discord.ui.View):
         guess = discord.ui.Button(
             label="Đoán địa điểm (gián điệp)",
             style=discord.ButtonStyle.primary,
-            custom_id="yan5_spy:guess", row=3)
+            custom_id="yan5_spy:guess", row=4)
         guess.callback = self._guess
         self.add_item(guess)
 
@@ -1153,6 +1878,222 @@ class SpyView(discord.ui.View):
     async def _guess(self, interaction):
         await interaction.response.send_modal(
             SpyGuessModal(self.cog, self.channel_id))
+
+
+class XuxiView(discord.ui.View):
+    """3 nút Búa/Kéo/Bao một hàng; cược thì 30s, hết giờ hoàn tiền."""
+
+    def __init__(self, cog, owner, bet):
+        super().__init__(timeout=gl.XUXI_SECONDS if bet else 120)
+        self.cog, self.owner, self.bet = cog, owner, bet
+        self.done = False
+        self.first = None
+        self.message = None
+        for choice in gl.XUXI:
+            button = discord.ui.Button(
+                label=f"{gl.XUXI_EMOJI[choice]} {gl.XUXI_LABELS[choice].title()}",
+                style=discord.ButtonStyle.primary, row=0,
+                custom_id=f"inky_xuxi:{choice}")
+            button.callback = self._make(choice)
+            self.add_item(button)
+
+    def _make(self, choice):
+        async def callback(interaction):
+            await self.cog.xuxi_pick(interaction, self, choice)
+        return callback
+
+    async def on_timeout(self):
+        if self.done:
+            return
+        self.done = True
+        for child in self.children:
+            child.disabled = True
+        if self.bet:
+            user = self.cog._user(self.owner)
+            nk.add_gold(user, self.bet)
+            self.cog._save(user)
+            text = (f"Hết 30 giây không chọn, hoàn lại **{self.bet:,}** "
+                    f"Gold cho <@{self.owner}>.")
+        else:
+            text = "Hết giờ, ván xù xì đấu người đã hủy."
+        if self.message is not None:
+            try:
+                await self.message.edit(content=text, embed=None, view=self)
+            except discord.HTTPException:
+                pass
+
+
+class EkView(discord.ui.View):
+    """Nút Mèo Nổ: rút bài, bài hành động, xem bài giấu."""
+
+    def __init__(self, cog, channel_id):
+        super().__init__(timeout=None)
+        self.cog, self.channel_id = cog, channel_id
+        buttons = (
+            ("🃏 Rút bài", discord.ButtonStyle.success, "draw", 0),
+            ("👀 Xem Trước", discord.ButtonStyle.primary, "xem_truoc", 0),
+            ("⏭ Bỏ Lượt", discord.ButtonStyle.primary, "bo_luot", 0),
+            ("🔀 Xáo Bài", discord.ButtonStyle.primary, "xao_bai", 1),
+            ("⚔ Tấn Công", discord.ButtonStyle.danger, "tan_cong", 1),
+            ("🎴 Bài của tôi", discord.ButtonStyle.secondary, "hand", 1),
+        )
+        for label, style, action, row in buttons:
+            button = discord.ui.Button(
+                label=label, style=style, row=row,
+                custom_id=f"inky_ek:{action}")
+            button.callback = self._make(action)
+            self.add_item(button)
+
+    def _make(self, action):
+        async def callback(interaction):
+            await self.cog.ek_action(interaction, action)
+        return callback
+
+
+class FarmView(discord.ui.View):
+    """Nút nông trại kiểu Neko: trồng/thu hoạch/nhổ/mua đất 1 ticket."""
+
+    def __init__(self, cog, owner, user):
+        super().__init__(timeout=300)
+        self.cog, self.owner = cog, owner
+        farm = gl.farm_of(user)
+        now = time.time()
+        ripe = any(p["ready"] <= now for p in farm["plots"])
+        buttons = (
+            ("Trồng cây / Dọn dẹp", discord.ButtonStyle.success,
+             "plant_menu", 0, False),
+            ("Trồng tùy chọn", discord.ButtonStyle.success,
+             "plant_menu", 0, False),
+            ("Thu hoạch", discord.ButtonStyle.primary,
+             "harvest", 0, not ripe),
+            ("Nhổ cây", discord.ButtonStyle.danger,
+             "uproot_menu", 1, not farm["plots"]),
+            ("Mua đất (Giá: 1 Ticket(s))", discord.ButtonStyle.secondary,
+             "land", 1, int(farm["land"]) >= gl.MAX_LAND),
+        )
+        for i, (label, style, action, row, disabled) in enumerate(buttons):
+            button = discord.ui.Button(
+                label=label, style=style, row=row, disabled=disabled,
+                custom_id=f"inky_farm:{action}:{i}")
+            button.callback = self._make(action)
+            self.add_item(button)
+
+    def _make(self, action):
+        async def callback(interaction):
+            if interaction.user.id != self.owner:
+                return await interaction.response.send_message(
+                    "Nông trại của người khác, gõ `iy farm` xem của cậu.",
+                    ephemeral=True)
+            await self.cog.farm_button(interaction, action)
+        return callback
+
+
+class FarmPlantView(discord.ui.View):
+    def __init__(self, cog, owner, seeds):
+        super().__init__(timeout=120)
+        self.cog, self.owner = cog, owner
+        select = discord.ui.Select(
+            placeholder="Chọn hạt giống để trồng...",
+            options=[discord.SelectOption(
+                label=f"{gl.CROPS[c]['label']} (Còn {q})", value=c)
+                for c, q in seeds[:25]],
+            custom_id="inky_farm:plant_select")
+        select.callback = self._pick
+        self.add_item(select)
+
+    async def _pick(self, interaction):
+        if interaction.user.id != self.owner:
+            return await interaction.response.send_message(
+                "Nông trại của người khác.", ephemeral=True)
+        await self.cog.farm_button(
+            interaction, "plant", interaction.data["values"][0])
+
+
+class FarmUprootView(discord.ui.View):
+    def __init__(self, cog, owner, plots):
+        super().__init__(timeout=120)
+        self.cog, self.owner = cog, owner
+        select = discord.ui.Select(
+            placeholder="Chọn ô cây muốn nhổ...",
+            options=[discord.SelectOption(
+                label=f"Ô [{i + 1}]: {gl.CROPS[p['crop']]['label']}",
+                value=str(i)) for i, p in enumerate(plots[:25])],
+            custom_id="inky_farm:uproot_select")
+        select.callback = self._pick
+        self.add_item(select)
+
+    async def _pick(self, interaction):
+        if interaction.user.id != self.owner:
+            return await interaction.response.send_message(
+                "Nông trại của người khác.", ephemeral=True)
+        await self.cog.farm_button(
+            interaction, "uproot", interaction.data["values"][0])
+
+
+class FarmBuyModal(discord.ui.Modal):
+    def __init__(self, cog, owner, slot, item):
+        super().__init__(title=f"Mua {gl.CROPS[item['key']]['label']}")
+        self.cog, self.owner, self.slot = cog, owner, slot
+        self.qty = discord.ui.TextInput(
+            label=f"Số lượng (Tối đa: {item['stock']})",
+            default=str(item["stock"]), max_length=3, required=True)
+        self.add_item(self.qty)
+
+    async def on_submit(self, interaction):
+        if interaction.user.id != self.owner:
+            return await interaction.response.send_message(
+                "Shop của người khác, gõ `iy farm shop` xem của cậu.",
+                ephemeral=True)
+        text = self.qty.value.strip()
+        if not text.isdigit():
+            return await interaction.response.send_message(
+                "Nhập số lượng nguyên nhé.", ephemeral=True)
+        await self.cog.farm_shop_action(interaction, "buy", self.slot,
+                                        int(text))
+
+
+class FarmShopView(discord.ui.View):
+    """Nút Mua [1]-[4] mở modal số lượng + Refresh 10,000 gold."""
+
+    def __init__(self, cog, owner):
+        super().__init__(timeout=300)
+        self.cog, self.owner = cog, owner
+        for slot in range(1, gl.FARM_SHOP_SIZE + 1):
+            button = discord.ui.Button(
+                label=f"Mua [{slot}]", style=discord.ButtonStyle.primary,
+                row=0, custom_id=f"inky_farmshop:buy:{slot}")
+            button.callback = self._make_buy(slot)
+            self.add_item(button)
+        refresh = discord.ui.Button(
+            label=f"Refresh ({gl.FARM_REFRESH_COST:,} gold)",
+            style=discord.ButtonStyle.secondary, row=1,
+            custom_id="inky_farmshop:refresh")
+        refresh.callback = self._refresh
+        self.add_item(refresh)
+
+    def _make_buy(self, slot):
+        async def callback(interaction):
+            if interaction.user.id != self.owner:
+                return await interaction.response.send_message(
+                    "Shop của người khác, gõ `iy farm shop` xem của cậu.",
+                    ephemeral=True)
+            user = self.cog._user(self.owner)
+            items = gl.farm_shop(user, time.time())
+            item = items[slot - 1]
+            if int(item["stock"]) <= 0:
+                return await interaction.response.send_message(
+                    f"{gl.CROPS[item['key']]['label']} hết hàng rồi.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                FarmBuyModal(self.cog, self.owner, slot, item))
+        return callback
+
+    async def _refresh(self, interaction):
+        if interaction.user.id != self.owner:
+            return await interaction.response.send_message(
+                "Shop của người khác, gõ `iy farm shop` xem của cậu.",
+                ephemeral=True)
+        await self.cog.farm_shop_action(interaction, "refresh")
 
 
 class MineView(discord.ui.View):
@@ -1237,6 +2178,6 @@ class MineCashoutView(discord.ui.View):
         self.cog._save(user)
         self.cog.store.delete("mine_games", self.game_id)
         await interaction.response.edit_message(
-            content=f"{self.cog.em('yan5_bag', interaction.guild)} "
+            content=f"{self.cog.em('yan12_bag', interaction.guild)} "
                     f"<@{game['owner']}> rút **{payout:,}** Gold "
                     f"(cược {game['bet']:,}).", view=None)
