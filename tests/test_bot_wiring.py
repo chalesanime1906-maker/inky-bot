@@ -1895,7 +1895,7 @@ def test_monopoly_number_emoji_yan17_kimbe():
 
 
 def test_lixi_claim_ephemeral_all_branches():
-    """Bấm lì xì: defer ephemeral ngay, mọi nhánh hiện ephemeral rõ
+    """Bấm lì xì: ephemeral trực tiếp không defer, mọi nhánh hiện rõ
     (tự nhận/đã nhận/hết bao/hết giờ/thành công), không loading im."""
     import asyncio as _a
     import time as _t
@@ -1932,10 +1932,15 @@ def test_lixi_claim_ephemeral_all_branches():
 
     def interaction(uid):
         resp = Resp()
+
+        async def edit(**kw):
+            pass
+
         return SimpleNamespace(
-            response=resp, followup=Follow(resp),
+            response=resp, followup=Follow(resp), data={},
             user=SimpleNamespace(id=uid),
-            message=SimpleNamespace(id=9001), guild=None)
+            message=SimpleNamespace(id=9001, edit=edit),
+            channel_id=1, guild=None)
 
     def record(**kw):
         rec = {"owner": 42, "total": 1000, "remaining": 1000,
@@ -1970,7 +1975,7 @@ def test_lixi_claim_ephemeral_all_branches():
         expect = ["tự nhận", "rồi", "hết Gold", "kết thúc",
                   "Bạn nhận được"]
         for ix, needle in zip(results, expect):
-            assert ix.response.defer_kw == {"ephemeral": True}
+            assert ix.response.defer_kw is None  # không defer, trả thẳng
             assert len(ix.response.sent) == 1, ix.response.sent
             text, kw = ix.response.sent[0]
             assert kw.get("ephemeral") is True, kw
@@ -1980,5 +1985,103 @@ def test_lixi_claim_ephemeral_all_branches():
         share = rec["claimed"]["44"]
         user = games.store.get("users", "44")
         assert int(user.get("gold", 0)) == share > 0
+
+    _a.run(scenario())
+
+
+def test_lixi_claim_dispatch_persistent_board_edit_and_fast_click():
+    """Nút lì xì dispatch qua persistent view (custom_id inky_lixi:claim,
+    message lạ sau restart) vẫn nhận được: cộng Gold, ephemeral số
+    nhận, sửa bảng hiện số người nhận/bao còn lại. Bấm nhanh trước
+    khi record kịp lưu cũng không bị báo kết thúc oan."""
+    import asyncio as _a
+    import time as _t
+    from inky.store import MemoryStore
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    bot.store = games.store = neko.store = MemoryStore()
+    neko.emoji.app.update({"yan16_lixi": "<:lixi:1>",
+                           "yan16_nohu": "<:nohu:3>",
+                           "yan8_gold": "<a:gold:2>"})
+
+    class Resp:
+        def __init__(self):
+            self.done = False
+            self.sent = []
+
+        def is_done(self):
+            return self.done
+
+        async def defer(self, **kw):
+            self.done = True
+
+        async def send_message(self, text, **kw):
+            self.done = True
+            self.sent.append((text, kw))
+
+    class Follow:
+        def __init__(self, resp):
+            self.resp = resp
+
+        async def send(self, text, **kw):
+            self.resp.sent.append((text, kw))
+
+    def interaction(uid, message_id):
+        resp = Resp()
+        edits = []
+
+        async def edit(**kw):
+            edits.append(kw)
+
+        ix = SimpleNamespace(
+            response=resp, followup=Follow(resp), data={},
+            user=SimpleNamespace(id=uid),
+            message=SimpleNamespace(id=message_id, edit=edit),
+            channel_id=777, guild=None)
+        ix.edits = edits
+        return ix
+
+    def record(message_id="9100"):
+        games.store.put("lixi_events", message_id, {
+            "owner": 42, "total": 1000, "remaining": 1000,
+            "claimed": {}, "channel_id": 777,
+            "deadline": _t.time() + 60, "done": False})
+
+    async def scenario():
+        # Dispatch như gateway: message_id không có view riêng (sau
+        # restart) -> khớp persistent view đăng ký setup_hook.
+        record()
+        ix = interaction(99, 9100)
+        bot._connection._view_store.dispatch_view(
+            2, "inky_lixi:claim", ix)
+        await _a.sleep(0.3)
+        assert len(ix.response.sent) == 1, ix.response.sent
+        text, kw = ix.response.sent[0]
+        assert kw.get("ephemeral") is True and "Bạn nhận được" in text
+        rec = games.store.get("lixi_events", "9100")
+        share = rec["claimed"]["99"]
+        assert share > 0 and rec["remaining"] == 1000 - share
+        assert int(games.store.get("users", "99")["gold"]) == share
+        # Bảng được sửa: hiện 1 người nhận + bao còn lại, nút còn bấm.
+        assert len(ix.edits) == 1, ix.edits
+        board = _board_text(ix.edits[0]["view"])
+        assert "Đã có **1** người nhận" in board, board
+        assert f"Bao còn **{1000 - share:,}** Gold" in board, board
+        assert not ix.edits[0]["view"].items[0].disabled
+        # Nhận lần hai bị chặn, không cộng thêm.
+        ix2 = interaction(99, 9100)
+        await games.lixi_claim(ix2)
+        assert "mỗi người 1 lần" in ix2.response.sent[0][0]
+        assert int(games.store.get("users", "99")["gold"]) == share
+        # Bấm nhanh: record lưu chậm 0.3s sau khi bảng hiện vẫn nhận.
+        async def late_record():
+            await _a.sleep(0.3)
+            record("9200")
+        _a.create_task(late_record())
+        ix3 = interaction(100, 9200)
+        await games.lixi_claim(ix3)
+        assert "Bạn nhận được" in ix3.response.sent[0][0], \
+            ix3.response.sent
+        assert games.store.get("lixi_events", "9200")["claimed"]["100"] > 0
 
     _a.run(scenario())

@@ -116,6 +116,7 @@ class Games(commands.Cog):
         self.bot = bot
         self.store = bot.store
         self._tasks: dict[str, asyncio.Task] = {}
+        self._lixi_locks: dict[str, asyncio.Lock] = {}
         self._settling: set[str] = set()  # phòng đang chốt, chống chạy đôi
         self._restored = False
         self._ww = _StateDict(self, "ww")    # ma sói đang chạy theo kênh
@@ -740,7 +741,7 @@ class Games(commands.Cog):
                 f"{self.gold(ctx.guild)}", ephemeral=True)
 
     def lixi_board(self, owner_id, total, deadline, guild=None,
-                   claimed_count=None, done=False):
+                   claimed_count=None, done=False, remaining=None):
         if done:
             text = (f"Sự kiện lì xì của <@{owner_id}> đã kết thúc! "
                     f"Có {claimed_count or 0} người đã nhận lì xì")
@@ -749,54 +750,104 @@ class Games(commands.Cog):
                     f"lì xì nào! {self.em('yan16_lixi', guild)}\n"
                     "Nhấn nút dưới đây để nhận.\n"
                     f"Thời gian còn lại: <t:{int(deadline)}:R>")
+            if claimed_count:
+                text += (f"\nĐã có **{claimed_count}** người nhận"
+                         + (f" • Bao còn **{int(remaining):,}** Gold"
+                            if remaining is not None else ""))
         return discord.Embed(description=text, color=RED)
 
+    async def _lixi_record(self, interaction, message_id):
+        """Record bao theo message_id; bấm quá nhanh lúc bot vừa gửi
+        bảng (record chưa kịp lưu) thì chờ tra lại vài nhịp. Bảng cũ
+        lệch id (slash) thì vớt bao duy nhất đang chạy cùng kênh."""
+        for attempt in range(7):
+            record = self.store.get("lixi_events", message_id)
+            if record:
+                return message_id, record
+            if attempt < 6:
+                await asyncio.sleep(0.15)
+        channel_id = getattr(interaction, "channel_id", None) or getattr(
+            getattr(interaction, "channel", None), "id", None)
+        now = time.time()
+        candidates = [
+            r for r in self.store.list_all("lixi_events")
+            if not r.get("done")
+            and float(r.get("deadline", 0)) > now
+            and channel_id is not None
+            and int(r.get("channel_id", 0)) == int(channel_id)]
+        if len(candidates) == 1:
+            return str(candidates[0]["_id"]), candidates[0]
+        return message_id, None
+
     async def lixi_claim(self, interaction):
-        # Mọi nhánh (tự nhận/đã nhận/hết bao/hết giờ/thành công/lỗi)
-        # đều trả ephemeral rõ ràng, không loading rồi im lặng.
-        await self._ack(interaction, ephemeral=True)
-        try:
-            record = self.store.get("lixi_events",
-                                    str(interaction.message.id))
-            if not record or record.get("done") \
-                    or time.time() >= float(record.get("deadline", 0)):
-                return await self._ephemeral(
-                    interaction, "Bao lì xì này kết thúc rồi.")
-            uid = interaction.user.id
-            if uid == int(record["owner"]):
-                return await self._ephemeral(
-                    interaction,
-                    "Bạn không thể tự nhận lì xì của chính mình!")
-            claimed = record.setdefault("claimed", {})
-            if str(uid) in claimed:
-                return await self._ephemeral(
-                    interaction,
-                    "Bạn nhận lì xì này rồi, mỗi người 1 lần thôi!")
-            share = gl.lixi_share(record["remaining"], len(claimed))
-            if share <= 0:
-                return await self._ephemeral(
-                    interaction, "Bao lì xì hết Gold rồi!")
-            record["remaining"] = int(record["remaining"]) - share
-            claimed[str(uid)] = share
-            self.store.put("lixi_events",
-                           str(interaction.message.id), record)
-            user = self._user(uid)
-            nk.add_gold(user, share)
-            self._save(user)
-            await self._ephemeral(
-                interaction,
-                f"{self.em('yan16_lixi', interaction.guild)} "
-                f"Bạn nhận được **{share:,}** "
-                f"{self.gold(interaction.guild)} từ bao lì xì! "
-                f"Số dư **{nk.gold_of(user):,}** Gold.")
-        except Exception as exc:
-            print(f"[inky] Lì xì claim lỗi: {exc!r}")
+        # Trả ephemeral TRỰC TIẾP (không defer): defer thường rồi
+        # followup ephemeral có lúc chỉ loading rồi mất, người bấm
+        # tưởng nút lỗi. Nhận xong sửa bảng hiện số người đã nhận.
+        message = getattr(interaction, "message", None)
+        message_id = str(message.id) if message else ""
+        lock = self._lixi_locks.setdefault(message_id, asyncio.Lock())
+        text = "Nhận lì xì lỗi rồi, thử bấm lại nhé."
+        board_record = None
+        async with lock:
             try:
-                await self._ephemeral(
-                    interaction,
-                    "Nhận lì xì lỗi rồi, thử bấm lại nhé.")
-            except discord.HTTPException:
-                pass
+                key, record = await self._lixi_record(
+                    interaction, message_id)
+                if not record or record.get("done") \
+                        or time.time() >= float(record.get("deadline", 0)):
+                    text = "Bao lì xì này kết thúc rồi."
+                elif interaction.user.id == int(record["owner"]):
+                    text = "Bạn không thể tự nhận lì xì của chính mình!"
+                else:
+                    uid = interaction.user.id
+                    claimed = record.setdefault("claimed", {})
+                    if str(uid) in claimed:
+                        text = ("Bạn nhận lì xì này rồi, "
+                                "mỗi người 1 lần thôi!")
+                    else:
+                        share = gl.lixi_share(record["remaining"],
+                                              len(claimed))
+                        if share <= 0:
+                            text = "Bao lì xì hết Gold rồi!"
+                            board_record = record
+                        else:
+                            record["remaining"] = \
+                                int(record["remaining"]) - share
+                            claimed[str(uid)] = share
+                            self.store.put("lixi_events", key, record)
+                            user = self._user(uid)
+                            nk.add_gold(user, share)
+                            self._save(user)
+                            board_record = record
+                            text = (
+                                f"{self.em('yan16_lixi', interaction.guild)} "
+                                f"Bạn nhận được **{share:,}** "
+                                f"{self.gold(interaction.guild)} "
+                                f"từ bao lì xì! "
+                                f"Số dư **{nk.gold_of(user):,}** Gold.")
+            except Exception as exc:
+                print(f"[inky] Lì xì claim lỗi: {exc!r}")
+        try:
+            await self._ephemeral(interaction, text)
+        except Exception as exc:
+            print(f"[inky] Lì xì ephemeral lỗi: {exc!r}")
+        if board_record is not None and message is not None:
+            # Sửa bảng cho cả kênh thấy đã có người nhận/bao còn bao
+            # nhiêu; lỗi sửa bảng không làm mất phần đã nhận.
+            try:
+                latest = self.store.get(
+                    "lixi_events",
+                    str(board_record.get("_id") or message_id)) \
+                    or board_record
+                view = LixiView(self, board=self.lixi_board(
+                    latest["owner"], latest["total"], latest["deadline"],
+                    interaction.guild,
+                    claimed_count=len(latest.get("claimed", {})),
+                    remaining=latest.get("remaining")))
+                if int(latest.get("remaining", 0)) <= 0:
+                    view.disable_all()
+                await message.edit(**board_kwargs(view))
+            except Exception as exc:
+                print(f"[inky] Lì xì sửa bảng lỗi: {exc!r}")
 
     async def _lixi_timeout(self, message_id, delay):
         await asyncio.sleep(max(0, delay))
