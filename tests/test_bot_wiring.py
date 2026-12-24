@@ -1561,12 +1561,14 @@ def test_persistent_views_survive_restart_simulation():
         assert "Tiền thắng: `0`" in text and "`(0.00x)`" in text
         assert all(b.disabled for b in view.items)
         labels = [b.label for b in view.items[:9]]
-        emojis = [str(b.emoji) for b in view.items[:9]]
-        assert emojis.count("💣") == 3, emojis
-        assert emojis.count("💎") == 6, emojis
-        # Lộ lưới/khóa: nhãn braille blank cố định, mọi ô cùng rộng
+        # Ký hiệu nằm giữa nhãn, không emoji param (❓ đỏ lệch trái)
+        assert all(b.emoji is None for b in view.items[:9])
+        assert sum("💣" in lb for lb in labels) == 3, labels
+        assert sum("💎" in lb for lb in labels) == 6, labels
+        # Lộ lưới/khóa: đệm 1 braille blank mỗi bên, mọi ô cùng rộng
         assert len({len(lb) for lb in labels}) == 1, labels
-        assert all(set(lb) == {"\u2800"} for lb in labels), labels
+        assert all(lb[:1] == lb[-1:] == "\u2800"
+                   for lb in labels), labels
         for task in cog7._tasks.values():
             task.cancel()
 
@@ -2463,11 +2465,15 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
 
     _a.run(scenario())
 
-    # Nhãn 3 trạng thái cùng braille blank U+2800 (fullwidth U+3000
-    # bị mobile cắt), ký hiệu đi qua emoji param cùng cỡ icon
+    # Nhãn 3 trạng thái: ký hiệu giữa nhãn, đệm đúng 1 braille
+    # blank U+2800 mỗi bên, thật ngắn (đệm dài từng rớt mỗi ô một
+    # hàng; ? trắng thường, không ❓ đỏ qua emoji param)
     labels = [mine_cell_label(sym) for sym in ("?", "💎", "💣")]
-    assert labels == [MINE_CELL_PAD] * 3, labels
-    assert set(MINE_CELL_PAD) == {"\u2800"} and len(MINE_CELL_PAD) >= 10
+    pad = "\u2800"
+    assert labels == [f"{pad}?{pad}", f"{pad}💎{pad}",
+                      f"{pad}💣{pad}"], labels
+    assert MINE_CELL_PAD == pad
+    assert len({len(lb) for lb in labels}) == 1, labels
     # Bảng thật 3 trạng thái: đóng / mở kim cương / lộ bom khóa nút
     cog = SimpleNamespace(
         mines_board_text=lambda game, guild=None: "bảng dò mìn")
@@ -2484,8 +2490,12 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
         cells = view.items[:9]
         assert len({len(b.label) for b in cells}) == 1, \
             [b.label for b in cells]
-        assert all(b.label == MINE_CELL_PAD for b in cells)
-        assert {str(b.emoji) for b in cells} <= {"❓", "💎", "💣"}
+        assert all(b.label == mine_cell_label(
+            b.label[1]) for b in cells)
+        assert {b.label[1] for b in cells} <= {"?", "💎", "💣"}
+        assert all(b.emoji is None for b in cells)
+        # Lưới 3/3/3 + hàng Rút tiền, không rớt hàng trên mobile
+        assert [len(r) for r in view._rows] == [3, 3, 3, 1]
         assert view.items[-1].label == "Rút tiền"
         # Nút là DynamicItem thật: add_view không đăng ký dispatch
         # thường trùng mẫu DynamicItem (một đường dispatch duy nhất)

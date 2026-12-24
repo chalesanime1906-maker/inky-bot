@@ -3962,17 +3962,17 @@ class FarmShopView(discord.ui.View):
         await self.cog.farm_shop_action(interaction, "refresh")
 
 
-# Ô mines rộng đều mọi trạng thái, ngang ô OwO: đệm fullwidth
-# U+3000 bị Discord mobile cắt nên ô ? vẫn nhỏ. Dùng braille blank
-# U+2800 x10 (không bị cắt/trim) làm nhãn cố định + ký hiệu qua
-# emoji param (cùng cỡ icon ❓/💎/💣): nút rộng rõ rệt, không co
-# giãn khi mở/khóa/lộ lưới, 3 ô/hàng vẫn vừa container mobile.
-MINE_CELL_PAD = "\u2800" * 10
-MINE_CELL_EMOJI = {"?": "❓", "💎": "💎", "💣": "💣"}
+# Ô mines ngắn gọn, rộng đều mọi trạng thái: ký hiệu nằm giữa
+# nhãn, đệm đúng 1 braille blank U+2800 mỗi bên (không bị Discord
+# cắt/trim như fullwidth U+3000; đệm dài từng làm mỗi ô rớt một
+# hàng, emoji param ❓ đỏ lệch trái). Dấu ? trắng thường nằm giữa
+# ô, 3 ô/hàng chắc chắn vừa container mobile, không co giãn khi
+# mở/khóa/lộ lưới.
+MINE_CELL_PAD = "\u2800"
 
 
-def mine_cell_label(symbol=None):
-    return MINE_CELL_PAD
+def mine_cell_label(symbol="?"):
+    return f"{MINE_CELL_PAD}{symbol}{MINE_CELL_PAD}"
 
 
 class MinesView(BoardView):
@@ -4306,8 +4306,7 @@ class MineCellButton(
         custom_id = (f"inky_mine:{game_id}:{cell}" if game_id
                      else f"inky_mine:{cell}")
         super().__init__(discord.ui.Button(
-            label=mine_cell_label(symbol),
-            emoji=MINE_CELL_EMOJI.get(symbol, symbol), style=style,
+            label=mine_cell_label(symbol), style=style,
             custom_id=custom_id, disabled=disabled))
         self.cell, self.game_id = cell, game_id
 
