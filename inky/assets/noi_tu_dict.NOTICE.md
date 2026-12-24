@@ -65,3 +65,17 @@ từ danh sách words_alpha của dwyl/english-words
   nvc77/noi-tu-tieng-viet, autocorrect-phrases của tuanlongsav/vkey
   (CC BY-SA 4.0) và đầu mục viết thường của Từ điển Tiếng Việt
   star_vietviet trong catusf/tudien (CC0-1.0).
+- Bổ sung 2026-12-24 đợt 3 (92.195 → 153.421 từ, +61.517 cụm mới,
+  xoá 291 mục rác rõ ràng kiểu nấm a/kim ki/cụm chữ cái Latin):
+  bigram 2 âm tiết từ toàn bộ 4 shard Wikipedia tiếng Việt
+  (wikimedia/wikipedia 20231101.vi, ~205 triệu token; nội dung
+  CC BY-SA 4.0), nhận tần suất >=8 và PMI >=2.6 hoặc tần suất >=5 và
+  PMI >=3.4; cộng corpus báo Dân Trí trích từ dataset
+  tmnam20/Vietnamese-News trên Hugging Face (~22,7 triệu token, 1 shard),
+  nhận tần suất >=8 và PMI >=2.4 hoặc tần suất >=5 và PMI >=3.2;
+  cụm xuất hiện ở cả hai corpus (mỗi bên >=4 lần, PMI >=2.0) và từ láy
+  đôi xuất hiện >=3 lần cũng được nhận. Hai âm đều phải là âm tiếng Việt
+  đã biết, loại hư từ/đại từ/số lượng đầu-cuối, đầu cụm trừu tượng
+  (sự/thể/loại/việc...), âm ngoại lai và cụm viết hoa giữa câu
+  (tên riêng) trên 50% số lần xuất hiện. Leipzig corpora không tải được
+  (máy chủ không phản hồi) nên không dùng.
