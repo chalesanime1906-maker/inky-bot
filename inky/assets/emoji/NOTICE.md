@@ -8,3 +8,10 @@ Xúc xắc lăn đếm ngược tài xỉu `yan13_dice.gif`: emoji gốc Neko `d
 Xu lật CF kiểu OwO bộ `yan15_*`: head 436677933977960478 (mặt mèo = Ngửa) và tail 436677926398853120 (mặt xu trống = Úp) gốc OwO từ Discord CDN, 128x128. `yan15_coin_spin.gif` ghép hai mặt lật dọc scaleY co giãn 16 frame 70ms, đã xem contact sheet kiểm tra từng frame.
 
 Emoji gốc bộ `yan16_*` (Discord CDN, lấy từ tin bot thật): lixi_nk 1271534965120696432 (tĩnh, túi lì xì đỏ), nohu_nk 1271529019250049136 (tĩnh), bc_nk 1269343578287767653 + bc1_nk 1269343633962696755 (gif 128x128 6 frame, bầu cua đếm ngược xen kẽ), back_card 1426101004763398265 (tĩnh 80x128, lá úp Blackjack mặt mèo). Đã xem ảnh kiểm tra lixi/back_card. numberspin/coinflip chưa lấy được ID nên không dùng.
+
+## yan17_num0..9 — số monopoly
+Bộ Number0–Number9 animated của **kimbe** trên emoji.gg
+(https://emoji.gg/user/kimbe), tải 2026-12-24 từ cdn3.emoji.gg
+(3332-number0, 4998-number1, 9164-number2, 8429-number3,
+7853-number4, 7513-number5, 3834-number6, 5866-number7,
+5866-number8, 2751-number9), giữ nguyên 128x128/46 frame.

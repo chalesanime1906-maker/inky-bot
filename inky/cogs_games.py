@@ -116,6 +116,7 @@ class Games(commands.Cog):
         self.bot = bot
         self.store = bot.store
         self._tasks: dict[str, asyncio.Task] = {}
+        self._settling: set[str] = set()  # phòng đang chốt, chống chạy đôi
         self._restored = False
         self._ww = _StateDict(self, "ww")    # ma sói đang chạy theo kênh
         self._spy = _StateDict(self, "spy")
@@ -142,9 +143,12 @@ class Games(commands.Cog):
 
     # Ack interaction ngay (defer) rồi mới đọc store/sửa tin: store chậm
     # hay restart xong cache nguội cũng không bị "không phản hồi kịp thời".
-    async def _ack(self, interaction):
+    async def _ack(self, interaction, ephemeral=False):
+        # Nút chỉ trả ephemeral (lì xì): defer ephemeral ngay từ đầu.
+        # Defer thường rồi followup ephemeral có lúc chỉ hiện loading
+        # rồi mất, người bấm không thấy lý do bị chặn.
         if not interaction.response.is_done():
-            await interaction.response.defer()
+            await interaction.response.defer(ephemeral=ephemeral)
 
     async def _ephemeral(self, interaction, text, view=None):
         # Bảng container (LayoutView) không gửi kèm content được:
@@ -195,32 +199,42 @@ class Games(commands.Cog):
             old.cancel()
         self._tasks[key] = asyncio.create_task(coro)
 
+    def _schedule_once(self, key, coro):
+        """Hẹn khôi phục sau restart/reconnect: task đang chạy thì giữ,
+        không cancel giữa reveal/chốt (on_ready có thể bắn lại)."""
+        old = self._tasks.get(key)
+        if old and not old.done():
+            coro.close()
+            return
+        self._tasks[key] = asyncio.create_task(coro)
+
     @commands.Cog.listener()
     async def on_ready(self):
         for room in self.store.list_all("baucua_rooms"):
-            if room.get("status") == "open":
-                self._schedule(f"bc:{room['_id']}",
-                               self._baucua_countdown(room["_id"]))
+            if room.get("status") in ("open", "locked"):
+                # locked = restart giữa reveal/trả tiền: chốt tiếp ngay.
+                self._schedule_once(f"bc:{room['_id']}",
+                                    self._baucua_countdown(room["_id"]))
         # Lobby còn treo qua restart: hẹn tự đóng theo thời gian còn lại.
         for lobby in self.store.list_all("lobbies"):
             kind = str(lobby.get("_id", "")).split(":")[0]
             if kind in LOBBY_RULES and lobby.get("channel_id"):
                 left = LOBBY_RULES[kind]["timeout"] - (
                     time.time() - float(lobby.get("created_at", 0)))
-                self._schedule(f"lobby:{kind}:{lobby['channel_id']}",
+                self._schedule_once(f"lobby:{kind}:{lobby['channel_id']}",
                                self._lobby_timeout(kind,
                                                    lobby["channel_id"],
                                                    max(0, left)))
         for record in self.store.list_all("lixi_events"):
             if not record.get("done"):
-                self._schedule(
+                self._schedule_once(
                     f"lixi:{record['_id']}",
                     self._lixi_timeout(
                         record["_id"],
                         float(record.get("deadline", 0)) - time.time()))
         for record in self.store.list_all("anxin_requests"):
             if not record.get("done"):
-                self._schedule(
+                self._schedule_once(
                     f"anxin:{record['_id']}",
                     self._anxin_timeout(
                         record["_id"],
@@ -424,7 +438,12 @@ class Games(commands.Cog):
 
     async def _baucua_countdown(self, room_id):
         room = self.store.get("baucua_rooms", room_id)
-        if not room or room.get("status") != "open":
+        if not room:
+            return
+        if room.get("status") == "locked":
+            await self._baucua_roll(room_id)
+            return
+        if room.get("status") != "open":
             return
         channel = self.bot.get_channel(room["channel_id"])
         countdown_msg = dice_msg = None
@@ -460,7 +479,7 @@ class Games(commands.Cog):
         await util.countdown_ticks(room["deadline"], gl.BAUCUA_SECONDS,
                                    tick)
         room = self.store.get("baucua_rooms", room_id)
-        if not room or room.get("status") != "open":
+        if not room or room.get("status") not in ("open", "locked"):
             return
         wait = room["deadline"] - time.time()
         if wait > 0:
@@ -468,49 +487,67 @@ class Games(commands.Cog):
         await self._baucua_roll(room_id)
 
     async def _baucua_roll(self, room_id):
-        room = self.store.get("baucua_rooms", room_id)
-        if not room or room.get("status") != "open":
+        """Khóa + chốt ván bầu cua, idempotent qua restart mọi mốc:
+        locked+dice lưu trước reveal, cược paid từng bet, payout_done
+        + result_text sau khi trả, summary_sent sau tổng kết, xong
+        mới xóa room. Restart giữa chừng gọi lại hàm này chốt tiếp."""
+        if room_id in self._settling:
             return
-        room["status"] = "locked"
-        self.store.put("baucua_rooms", room_id, room)
-        channel = self.bot.get_channel(room["channel_id"])
-        if channel is None:
-            return
-        # Khóa cược: container đổi tiêu đề + disable nút trong khung;
-        # đếm ngược về 0, mở từng con 1-2-3 ở tin GIF jumbo NGOÀI
-        # bảng, mặt con gốc yan12_*.
-        if room.get("message_id"):
+        self._settling.add(room_id)
+        try:
+            room = self.store.get("baucua_rooms", room_id)
+            if not room or room.get("status") not in ("open", "locked"):
+                return
+            channel = await self._fetch_channel(room["channel_id"])
+            if channel is None:
+                return  # giữ room, on_ready lần sau chốt tiếp
+            fresh = room.get("status") == "open"
+            dice = room.get("dice") or [random.choice(gl.BAUCUA)
+                                         for _ in range(3)]
+            room.update(status="locked", dice=dice)
+            self.store.put("baucua_rooms", room_id, room)
+            if room.get("message_id"):
+                try:
+                    msg = await channel.fetch_message(room["message_id"])
+                    await msg.edit(**board_kwargs(BauCuaView(
+                        self, channel.guild, disabled=True,
+                        board=self.baucua_embed(room, channel.guild,
+                                                locked=True))))
+                except discord.HTTPException:
+                    pass
+            countdown_msg, dice_msg = await self._ensure_baucua_msgs(
+                room, channel)
+            self.store.put("baucua_rooms", room_id, room)
             try:
-                msg = await channel.fetch_message(room["message_id"])
-                await msg.edit(**board_kwargs(BauCuaView(
-                    self, channel.guild, disabled=True,
-                    board=self.baucua_embed(room, channel.guild,
-                                            locked=True))))
+                await countdown_msg.edit(content="Đếm ngược: 0 giây")
             except discord.HTTPException:
                 pass
-        countdown_msg, dice_msg = await self._ensure_baucua_msgs(
-            room, channel)
-        try:
-            await countdown_msg.edit(content="Đếm ngược: 0 giây")
-        except discord.HTTPException:
-            pass
-        await asyncio.sleep(1)
-        dice = [random.choice(gl.BAUCUA) for _ in range(3)]
-        faces = [self.em("yan12_" + d, channel.guild) for d in dice]
-        result = self.baucua_result(room, dice, channel.guild)
-        roll = self.em("yan16_bc", channel.guild) or \
-            self.em("yan14_baucua_roll", channel.guild)
-        frames = util.reveal_frames(faces, roll)
-        if dice_msg is not None and await util.reveal_steps(
-                dice_msg, frames):
-            # Tổng kết reply vào tin container phòng bầu cua ở trên.
-            await send_room_summary(
-                channel, room.get("message_id"),
-                "\n".join(result.split("\n")[1:]))
-        else:
-            await send_room_summary(channel, room.get("message_id"),
-                                    result)
-        self.store.delete("baucua_rooms", room_id)
+            if fresh:
+                await asyncio.sleep(1)
+            if room.get("payout_done") and room.get("result_text"):
+                result = room["result_text"]
+            else:
+                result = self.baucua_result(room, dice, channel.guild)
+                room = self.store.get("baucua_rooms", room_id) or room
+                room.update(payout_done=True, settled=True,
+                            result_text=result)
+                self.store.put("baucua_rooms", room_id, room)
+            faces = [self.em("yan12_" + d, channel.guild) for d in dice]
+            roll = self.em("yan16_bc", channel.guild) or \
+                self.em("yan14_baucua_roll", channel.guild)
+            frames = util.reveal_frames(faces, roll)
+            revealed = dice_msg is not None and \
+                await util.reveal_steps(dice_msg, frames)
+            if not room.get("summary_sent"):
+                summary = ("\n".join(result.split("\n")[1:])
+                           if revealed else result)
+                await send_room_summary(channel,
+                                        room.get("message_id"), summary)
+                room["summary_sent"] = True
+                self.store.put("baucua_rooms", room_id, room)
+            self.store.delete("baucua_rooms", room_id)
+        finally:
+            self._settling.discard(room_id)
 
     def baucua_result(self, room, dice, guild=None):
         faces = " ".join(f"{self.em('yan12_' + d, guild)} "
@@ -522,13 +559,21 @@ class Games(commands.Cog):
             return "\n".join(lines)
         per_user = {}
         for bet in bets:
-            user = self._user(bet["user_id"])
-            payout = gl.baucua_payout(bet["choice"], bet["amount"], dice)
-            if payout:
-                nk.add_gold(user, payout)
-                self._save(user)
+            if bet.get("paid"):
+                net = int(bet.get("net", 0))  # đã trả trước restart
+            else:
+                user = self._user(bet["user_id"])
+                payout = gl.baucua_payout(bet["choice"],
+                                          bet["amount"], dice)
+                if payout:
+                    nk.add_gold(user, payout)
+                    self._save(user)
+                net = payout - bet["amount"]
+                bet.update(paid=True, net=net)
+                if room.get("_id"):
+                    self.store.put("baucua_rooms", room["_id"], room)
             row = per_user.setdefault(bet["user_id"], {"net": 0, "d": []})
-            row["net"] += payout - bet["amount"]
+            row["net"] += net
             row["d"].append(f"{gl.BAUCUA_LABELS[bet['choice']]} "
                             f"{bet['amount']:,}")
         lines.append("**Tổng kết:**")
@@ -707,37 +752,51 @@ class Games(commands.Cog):
         return discord.Embed(description=text, color=RED)
 
     async def lixi_claim(self, interaction):
-        await self._ack(interaction)
-        record = self.store.get("lixi_events",
-                                str(interaction.message.id))
-        if not record or record.get("done") \
-                or time.time() >= float(record.get("deadline", 0)):
-            return await self._ephemeral(
-                interaction, "Bao lì xì này kết thúc rồi.")
-        uid = interaction.user.id
-        if uid == record["owner"]:
-            return await self._ephemeral(
+        # Mọi nhánh (tự nhận/đã nhận/hết bao/hết giờ/thành công/lỗi)
+        # đều trả ephemeral rõ ràng, không loading rồi im lặng.
+        await self._ack(interaction, ephemeral=True)
+        try:
+            record = self.store.get("lixi_events",
+                                    str(interaction.message.id))
+            if not record or record.get("done") \
+                    or time.time() >= float(record.get("deadline", 0)):
+                return await self._ephemeral(
+                    interaction, "Bao lì xì này kết thúc rồi.")
+            uid = interaction.user.id
+            if uid == int(record["owner"]):
+                return await self._ephemeral(
+                    interaction,
+                    "Bạn không thể tự nhận lì xì của chính mình!")
+            claimed = record.setdefault("claimed", {})
+            if str(uid) in claimed:
+                return await self._ephemeral(
+                    interaction,
+                    "Bạn nhận lì xì này rồi, mỗi người 1 lần thôi!")
+            share = gl.lixi_share(record["remaining"], len(claimed))
+            if share <= 0:
+                return await self._ephemeral(
+                    interaction, "Bao lì xì hết Gold rồi!")
+            record["remaining"] = int(record["remaining"]) - share
+            claimed[str(uid)] = share
+            self.store.put("lixi_events",
+                           str(interaction.message.id), record)
+            user = self._user(uid)
+            nk.add_gold(user, share)
+            self._save(user)
+            await self._ephemeral(
                 interaction,
-                "Bạn không thể tự nhận lì xì của chính mình!")
-        claimed = record.setdefault("claimed", {})
-        if str(uid) in claimed:
-            return await self._ephemeral(
-                interaction, "Bạn nhận lì xì này rồi, mỗi người 1 lần thôi!")
-        share = gl.lixi_share(record["remaining"], len(claimed))
-        if share <= 0:
-            return await self._ephemeral(
-                interaction, "Bao lì xì hết Gold rồi!")
-        record["remaining"] = int(record["remaining"]) - share
-        claimed[str(uid)] = share
-        self.store.put("lixi_events", str(interaction.message.id), record)
-        user = self._user(uid)
-        nk.add_gold(user, share)
-        self._save(user)
-        await self._ephemeral(
-            interaction,
-            f"{self.em('yan16_lixi', interaction.guild)} Bạn nhận được "
-            f"**{share:,}** {self.gold(interaction.guild)} từ bao lì xì! "
-            f"Số dư **{nk.gold_of(user):,}** Gold.")
+                f"{self.em('yan16_lixi', interaction.guild)} "
+                f"Bạn nhận được **{share:,}** "
+                f"{self.gold(interaction.guild)} từ bao lì xì! "
+                f"Số dư **{nk.gold_of(user):,}** Gold.")
+        except Exception as exc:
+            print(f"[inky] Lì xì claim lỗi: {exc!r}")
+            try:
+                await self._ephemeral(
+                    interaction,
+                    "Nhận lì xì lỗi rồi, thử bấm lại nhé.")
+            except discord.HTTPException:
+                pass
 
     async def _lixi_timeout(self, message_id, delay):
         await asyncio.sleep(max(0, delay))
@@ -760,6 +819,15 @@ class Games(commands.Cog):
             pass
 
     # -- Monopoly ------------------------------------------------------------------
+    def _num_faces(self, guild=None):
+        """Bộ số yan17_num0..9 (kimbe, emoji.gg) hồng gradient động;
+        emoji chưa gắn xong thì tạm số unicode để không vỡ tin."""
+        faces = [self.em(f"yan17_num{d}", guild) for d in range(10)]
+        if all(faces):
+            return faces
+        return ["0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣",
+                "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"]
+
     @commands.hybrid_command(
         name="monopoly", aliases=["mnpl"],
         description="Monopoly quay 6 số nhận Gold")
@@ -775,9 +843,8 @@ class Games(commands.Cog):
         if user is None:
             return
         self._save(user)
-        spin = " ".join(random.choice(
-            ["0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣",
-             "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"]) for _ in range(6))
+        faces = self._num_faces(ctx.guild)
+        spin = " ".join(random.choice(faces) for _ in range(6))
         message = await ctx.send(
             f"{ctx.author.mention} đã cược **{amount:,}** để chơi Monopoly")
         await asyncio.sleep(0.8)
@@ -792,8 +859,6 @@ class Games(commands.Cog):
         if payout:
             nk.add_gold(user, payout)
         self._save(user)
-        faces = ["0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣",
-                 "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"]
         shown = " ".join(faces[int(d)] for d in f"{payout:06d}")
         final = (f"{shown} {self.gold(ctx.guild)}\n"
                  f"{ctx.author.mention} nhận **{payout:,}** "

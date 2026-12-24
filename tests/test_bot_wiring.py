@@ -703,12 +703,14 @@ def test_room_summary_replies_to_room_embed():
     _a.run(send_room_summary(Channel(), None, "**Tổng kết:**"))
     assert sent == [("**Tổng kết:**", {})]
 
-    # Cả bầu cua lẫn tài xỉu đều gửi tổng kết qua helper này
-    # (đường reveal thành công + đường fallback), reveal giữ nguyên.
+    # Cả bầu cua lẫn tài xỉu đều gửi tổng kết qua helper này, một
+    # đường duy nhất có cờ summary_sent (reveal hỏng thì gửi đủ
+    # result), reveal giữ nguyên.
     games_src = _P("inky/cogs_games.py").read_text()
     neko_src = _P("inky/cogs_neko.py").read_text()
-    assert games_src.count("await send_room_summary(") == 2
-    assert neko_src.count("await send_room_summary(") == 2
+    assert games_src.count("await send_room_summary(") == 1
+    assert neko_src.count("await send_room_summary(") == 1
+    assert "summary_sent" in games_src and "summary_sent" in neko_src
     assert games_src.count("reveal_steps") == 1
     assert neko_src.count("reveal_steps") == 1
 
@@ -1715,3 +1717,268 @@ def test_no_muted_footer_in_containers():
     # Lì xì nút chỉ emoji trong container, custom_id persistent.
     lixi = LixiView(games)
     assert [b.custom_id for b in lixi.items] == ["inky_lixi:claim"]
+
+
+def test_taixiu_baucua_settle_resumes_after_restart_idempotent():
+    """Restart ở mọi mốc chốt ván không kẹt/không trả đôi: trước khóa
+    (open quá deadline), vừa khóa (locked+dice, chưa trả), lộ dở/đã
+    trả từng cược (paid), đã trả chưa tổng kết (payout_done), đã
+    tổng kết chưa xóa room (summary_sent). on_ready phải hẹn cả
+    phòng locked, không chỉ open."""
+    import asyncio as _a
+    import time as _t
+    from inky.store import MemoryStore
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    bot.store = games.store = neko.store = MemoryStore()
+    neko.emoji.app.update({
+        "yan13_dice": "<a:roll:1>", "yan16_bc": "<a:bc:2>",
+        "yan10_tick": "<:tick:5>", "yan10_cross": "<:cross:6>",
+        "yan8_gold": "<a:gold:7>",
+        "yan16_bc1": "<a:bc1:3>",
+        **{f"yan12_dice{i}": f"<:d{i}:{i}>" for i in range(1, 7)},
+        **{f"yan12_{c}": f"<:{c}:9>" for c in
+           ("nai", "bau", "ga", "ca", "cua", "tom")}})
+
+    class FakeMsg:
+        def __init__(self, mid):
+            self.id, self.edits = mid, []
+
+        async def edit(self, **kw):
+            self.edits.append(kw)
+
+    class FakeChannel:
+        id = 80001
+        guild = SimpleNamespace(id=80002, emojis=[])
+
+        def __init__(self):
+            self.msgs = {i: FakeMsg(i) for i in
+                         (8100, 8101, 8102, 8200, 8201, 8202)}
+            self.sent = []
+
+        async def fetch_message(self, mid):
+            return self.msgs[mid]
+
+        async def send(self, content=None, **kw):
+            self.sent.append((content, kw))
+            return SimpleNamespace(id=89999)
+
+    channel = FakeChannel()
+    bot.get_channel = lambda cid: channel
+
+    def gold(uid):
+        return int((neko.store.get("users", str(uid)) or {})
+                   .get("gold", 0))
+
+    def tx_room(**kw):
+        room = {"channel_id": 80001, "message_id": 8100,
+                "countdown_id": 8101, "dice_id": 8102,
+                "deadline": _t.time() - 5,
+                "bets": [{"user_id": 42, "choice": "xiu",
+                          "amount": 100}]}
+        room.update(kw)
+        neko.store.put("taixiu_rooms", "tx", room)
+
+    async def scenario():
+        # on_ready hẹn cả locked (nguyên nhân kẹt cũ: chỉ hẹn open)
+        tx_room(status="locked", dice=[5, 2, 2])
+        scheduled = []
+        neko._schedule_room = scheduled.append
+
+        async def _load():
+            return None
+        neko.emoji.load = _load
+        bot.get_guild = lambda gid: None
+        await neko.on_ready()
+        assert scheduled == ["tx"]
+        del neko._schedule_room
+
+        # Mốc vừa khóa/lộ dở: dice 5-2-2 đã lưu, chưa trả -> chốt
+        # tiếp đúng dice cũ, Xỉu thắng nhận 200, tổng kết reply phòng.
+        await neko._lock_and_roll("tx")
+        assert gold(42) == 200
+        assert neko.store.get("taixiu_rooms", "tx") is None
+        frames = [kw["content"] for kw in channel.msgs[8102].edits]
+        assert frames[-1].endswith("= **9**"), frames
+        assert len(channel.sent) == 1
+        assert "thắng **+100**" in channel.sent[0][0]
+        # Gọi lại sau khi xong: không trả đôi, không tổng kết đôi.
+        await neko._lock_and_roll("tx")
+        assert gold(42) == 200 and len(channel.sent) == 1
+
+        # Mốc đã trả từng cược (paid) chưa payout_done: không trả đôi.
+        tx_room(status="locked", dice=[5, 2, 2], bets=[
+            {"user_id": 42, "choice": "xiu", "amount": 100,
+             "paid": True, "net": 100}])
+        await neko._lock_and_roll("tx")
+        assert gold(42) == 200 and len(channel.sent) == 2
+
+        # Mốc đã trả xong chưa tổng kết: chỉ reveal + tổng kết.
+        tx_room(status="locked", dice=[5, 2, 2], payout_done=True,
+                settled=True,
+                result_text="<:d5:5> = **9**\n**Xỉu** • **Lẻ**\n"
+                            "— Tổng kết —\n<@42> thắng")
+        await neko._lock_and_roll("tx")
+        assert gold(42) == 200 and len(channel.sent) == 3
+        assert neko.store.get("taixiu_rooms", "tx") is None
+
+        # Mốc đã tổng kết chưa xóa room: dọn room, không gửi lại.
+        tx_room(status="locked", dice=[5, 2, 2], payout_done=True,
+                result_text="x\ny", summary_sent=True)
+        await neko._lock_and_roll("tx")
+        assert len(channel.sent) == 3
+        assert neko.store.get("taixiu_rooms", "tx") is None
+
+        # Mốc trước khóa: open quá deadline qua đường countdown.
+        import inky.cogs_neko as cn
+        old = cn.random.randint
+        cn.random.randint = lambda a, b: 2
+        try:
+            tx_room(status="open")
+            await neko._room_countdown("tx")
+        finally:
+            cn.random.randint = old
+        assert gold(42) == 400  # 2-2-2=6 Xỉu, nhận thêm 200
+        assert neko.store.get("taixiu_rooms", "tx") is None
+
+        # Bầu cua locked đã trả chưa tổng kết + on_ready hẹn locked.
+        games.store.put("baucua_rooms", "bc", {
+            "channel_id": 80001, "message_id": 8200,
+            "countdown_id": 8201, "dice_id": 8202, "status": "locked",
+            "deadline": _t.time() - 5, "dice": ["cua", "bau", "cua"],
+            "bets": [{"user_id": 43, "choice": "cua", "amount": 100,
+                      "paid": True, "net": 200}]})
+        games.store.put("users", "43", {"gold": 300})
+        keys = []
+        games._schedule_once = lambda k, coro: (keys.append(k),
+                                                coro.close())
+        await games.on_ready()
+        assert "bc:bc" in keys
+        del games._schedule_once
+        sent_before = len(channel.sent)
+        await games._baucua_countdown("bc")  # locked -> chốt tiếp
+        assert gold(43) == 300  # không trả đôi
+        assert games.store.get("baucua_rooms", "bc") is None
+        assert len(channel.sent) == sent_before + 1
+        assert "thắng **+200**" in channel.sent[-1][0]
+        frames = [kw["content"] for kw in channel.msgs[8202].edits]
+        assert frames[-1].count("<:cua:9>") == 2
+
+    _a.run(scenario())
+
+
+def test_monopoly_number_emoji_yan17_kimbe():
+    """Số monopoly là bộ Number0-9 animated kimbe (emoji.gg) hồng
+    gradient yan17_num0..9, đủ 0-9, 128px, đăng ký application
+    emoji; monopoly quay/kết quả dùng bộ này, không ô vuông xanh."""
+    from pathlib import Path as _P
+    from PIL import Image as _Im
+    from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
+    for d in range(10):
+        name = f"yan17_num{d}"
+        assert name in EMOJI_FALLBACK and name in ANIMATED_EMOJI
+        path = _P(f"inky/assets/emoji/{name}.gif")
+        im = _Im.open(path)
+        assert im.size == (128, 128) and im.n_frames > 1, name
+        assert path.stat().st_size < 256_000, name
+    assert "yan17_num" in _P(
+        "inky/assets/emoji/NOTICE.md").read_text()
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    neko.emoji.app.update({f"yan17_num{d}": f"<a:num{d}:{d}>"
+                           for d in range(10)})
+    assert games._num_faces(None) == [f"<a:num{d}:{d}>"
+                                      for d in range(10)]
+    src = _P("inky/cogs_games.py").read_text()
+    mono = src[src.index("async def monopoly"):src.index("# -- Ăn xin")]
+    assert "_num_faces" in mono and "0️⃣" not in mono
+
+
+def test_lixi_claim_ephemeral_all_branches():
+    """Bấm lì xì: defer ephemeral ngay, mọi nhánh hiện ephemeral rõ
+    (tự nhận/đã nhận/hết bao/hết giờ/thành công), không loading im."""
+    import asyncio as _a
+    import time as _t
+    from inky.store import MemoryStore
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    bot.store = games.store = neko.store = MemoryStore()
+    neko.emoji.app.update({"yan16_lixi": "<:lixi:1>",
+                           "yan8_gold": "<a:gold:2>"})
+
+    class Resp:
+        def __init__(self):
+            self.done = False
+            self.defer_kw = None
+            self.sent = []
+
+        def is_done(self):
+            return self.done
+
+        async def defer(self, **kw):
+            self.done = True
+            self.defer_kw = kw
+
+        async def send_message(self, text, **kw):
+            self.done = True
+            self.sent.append((text, kw))
+
+    class Follow:
+        def __init__(self, resp):
+            self.resp = resp
+
+        async def send(self, text, **kw):
+            self.resp.sent.append((text, kw))
+
+    def interaction(uid):
+        resp = Resp()
+        return SimpleNamespace(
+            response=resp, followup=Follow(resp),
+            user=SimpleNamespace(id=uid),
+            message=SimpleNamespace(id=9001), guild=None)
+
+    def record(**kw):
+        rec = {"owner": 42, "total": 1000, "remaining": 1000,
+               "claimed": {}, "channel_id": 1,
+               "deadline": _t.time() + 60, "done": False}
+        rec.update(kw)
+        games.store.put("lixi_events", "9001", rec)
+
+    async def scenario():
+        # chạy tuần tự từng ca, reset record giữa các ca
+        results = []
+        record()
+        ix = interaction(42)
+        await games.lixi_claim(ix)
+        results.append(ix)
+        record(claimed={"43": 100}, remaining=900)
+        ix = interaction(43)
+        await games.lixi_claim(ix)
+        results.append(ix)
+        record(remaining=0)
+        ix = interaction(44)
+        await games.lixi_claim(ix)
+        results.append(ix)
+        record(done=True)
+        ix = interaction(44)
+        await games.lixi_claim(ix)
+        results.append(ix)
+        record()
+        ix = interaction(44)
+        await games.lixi_claim(ix)
+        results.append(ix)
+        expect = ["tự nhận", "rồi", "hết Gold", "kết thúc",
+                  "Bạn nhận được"]
+        for ix, needle in zip(results, expect):
+            assert ix.response.defer_kw == {"ephemeral": True}
+            assert len(ix.response.sent) == 1, ix.response.sent
+            text, kw = ix.response.sent[0]
+            assert kw.get("ephemeral") is True, kw
+            assert needle in text, text
+        # Nhận thành công cộng Gold đúng share đã ghi.
+        rec = games.store.get("lixi_events", "9001")
+        share = rec["claimed"]["44"]
+        user = games.store.get("users", "44")
+        assert int(user.get("gold", 0)) == share > 0
+
+    _a.run(scenario())
