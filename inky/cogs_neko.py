@@ -21,10 +21,10 @@ from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel
 
 EMOJI_FALLBACK = {name: "" for name in (
-    "yan8_gold", "yan5_bag", "yan6_tick", "yan6_cross", "yan5_spin", "yan5_dice", "yan5_roll", "yan5_shake", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan5_nai", "yan5_bau", "yan5_ga", "yan5_ca", "yan5_cua", "yan5_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
+    "yan8_gold", "yan5_bag", "yan9_tick", "yan9_cross", "yan5_spin", "yan5_dice", "yan5_roll", "yan5_shake", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan5_nai", "yan5_bau", "yan5_ga", "yan5_ca", "yan5_cua", "yan5_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
 EMOJI_FALLBACK.update({f"yan6_dice{i}": "" for i in range(1, 7)})
 ANIMATED_EMOJI = {"yan8_gold", "yan5_spin", "yan5_roll", "yan5_shake",
-                  "yan6_tick", "yan6_cross", "yan5_coin"}
+                  "yan9_tick", "yan9_cross", "yan5_coin"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel
@@ -145,7 +145,7 @@ class Neko(commands.Cog):
 
     async def _react_mark(self, message, ok: bool):
         """Tick xanh/X đỏ custom động cho nối từ, không unicode mặc định."""
-        await self._react(message, "yan6_tick" if ok else "yan6_cross")
+        await self._react(message, "yan9_tick" if ok else "yan9_cross")
 
     async def _react(self, message, name):
         """Reaction emoji custom đẹp; retry rate-limit, lỗi không chặn thưởng."""
@@ -219,7 +219,7 @@ class Neko(commands.Cog):
     @discord.app_commands.describe(member="Người nhận Gold",
                                    amount="Số Gold tặng (vd 2000 hoặc 2k)")
     async def give(self, ctx, member: discord.Member, amount: str):
-        cross = self.emoji.get("yan6_cross", ctx.guild)
+        cross = self.emoji.get("yan9_cross", ctx.guild)
         if member.id == ctx.author.id:
             return await ctx.send(
                 f"{cross} Tự tặng mình thì Gold vẫn vậy thôi... "
@@ -397,7 +397,7 @@ class Neko(commands.Cog):
         room["bets"] = bets
         self.store.put("taixiu_rooms", room_id, room)
         await interaction.response.send_message(
-            f"{self.emoji.get('yan6_tick', interaction.guild)} Đã cược "
+            f"{self.emoji.get('yan9_tick', interaction.guild)} Đã cược "
             f"**{amount:,}** {self._gold(interaction.guild)} vào "
             f"**{nk.CHOICE_LABELS[choice]}**. Số dư còn "
             f"**{nk.gold_of(user):,}** Gold.", ephemeral=True)
@@ -511,12 +511,12 @@ class Neko(commands.Cog):
             detail = ", ".join(row["detail"])
             if row["net"] > 0:
                 lines.append(
-                    f"{self.emoji.get('yan6_tick', guild)} <@{uid}> "
+                    f"{self.emoji.get('yan9_tick', guild)} <@{uid}> "
                     f"({detail}) thắng **+{row['net']:,}** "
                     f"{self._gold(guild)}")
             elif row["net"] < 0:
                 lines.append(
-                    f"{self.emoji.get('yan6_cross', guild)} <@{uid}> "
+                    f"{self.emoji.get('yan9_cross', guild)} <@{uid}> "
                     f"({detail}) toạch **{row['net']:,}** "
                     f"{self._gold(guild)}")
             else:
@@ -530,7 +530,7 @@ class Neko(commands.Cog):
         for h in stats.get("history", []):
             dice = " ".join(str(d) for d in h["dice"])
             lines.append(
-                f"{self.emoji.get('yan6_tick' if h['won'] else 'yan6_cross')} "
+                f"{self.emoji.get('yan9_tick' if h['won'] else 'yan9_cross')} "
                 f"{dice} = {h.get('total', sum(h['dice']))} • "
                 f"cược {h['bet']:,} • chọn "
                 f"{nk.CHOICE_LABELS.get(h['choice'], h['choice'])}")
@@ -765,9 +765,9 @@ class Neko(commands.Cog):
                 user["vua_round_wins"] = \
                     int(user.get("vua_round_wins", 0)) + 1
                 self._save(user)
-                await self._react(message, "yan6_tick")
+                await self._react(message, "yan9_tick")
                 await message.channel.send(
-                    f"{self.emoji.get('yan6_tick', message.guild)} "
+                    f"{self.emoji.get('yan9_tick', message.guild)} "
                     f"{message.author.mention} đúng rồi! "
                     f"+{nk.VUA_ROUND_GOLD:,} {self._gold(message.guild)}")
                 return await self._vua_round(message.channel)
