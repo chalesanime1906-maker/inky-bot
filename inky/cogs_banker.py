@@ -9,6 +9,7 @@ refunded.
 import asyncio
 import random
 import time
+import traceback
 import uuid
 
 import discord
@@ -250,6 +251,7 @@ class Banker(commands.Cog):
             self.store.save_user(user)
             room_id = uuid.uuid4().hex[:10]
             room = {
+                "_id": room_id,
                 "channel_id": ctx.channel.id,
                 "guild_id": ctx.guild.id if ctx.guild else None,
                 "banker_id": ctx.author.id,
@@ -261,13 +263,15 @@ class Banker(commands.Cog):
                 "dice": None, "paid": False, "pool_applied": False,
                 "summary_sent": False, "refunded": False,
             }
-            self.store.put("nhacai_rooms", room_id, room)
+            room = self.store.put("nhacai_rooms", room_id, room)
             try:
                 if ctx.interaction:
                     await ctx.defer()
                 await self._send_round_board(ctx.channel, room,
                                              send=ctx.send)
             except Exception:
+                print(f"[inky] Lỗi mở sòng nhà cái {room_id}:")
+                traceback.print_exc()
                 self.store.delete("nhacai_rooms", room_id)
                 user = self.store.user(ctx.author.id)
                 nk.add_gold(user, pool)

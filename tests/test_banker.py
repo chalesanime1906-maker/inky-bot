@@ -204,3 +204,51 @@ def test_board_layout_emoji_and_help():
                  "yan23_chipstack"):
         assert (Path(__file__).parent.parent / "inky" / "assets"
                 / "emoji" / f"{name}.png").exists()
+
+
+def test_prefix_nhacai_1000_opens_board_json_store(tmp_path):
+    """Regression thật 24/12: iynhacai 1000 reply 'Mở sòng lỗi'
+    vì room local thiếu _id khi dựng board (store.put trả bản có
+    _id nhưng bị bỏ qua). Đi đúng đường prefix + JsonFileStore."""
+    from inky.store import JsonFileStore
+    store = JsonFileStore(tmp_path / "inky_store.json")
+    bot = SimpleNamespace(store=store, get_cog=lambda name: None,
+                          get_channel=lambda cid: None)
+    cog = Banker(bot)
+    cog._schedule = lambda room_id: None
+    _set_gold(store, 99, 5000)
+    sent = []
+
+    class Chan:
+        id = 555
+        guild = None
+
+        async def send(self, *args, **kwargs):
+            sent.append((args, kwargs))
+            return SimpleNamespace(id=1000 + len(sent))
+
+    chan = Chan()
+    ctx = SimpleNamespace(author=SimpleNamespace(id=99),
+                          channel=chan, guild=None,
+                          interaction=None, send=chan.send)
+    asyncio.run(cog.nhacai.callback(cog, ctx, "1000"))
+    texts = [a[0] for a, _k in sent if a]
+    assert not any("Mở sòng lỗi" in str(t) for t in texts)
+    view = sent[0][1]["view"]
+    labels = [i.label for i in view.items]
+    assert len(labels) == 23 and "Số 18" in labels
+
+    def count(comps):
+        return sum(1 + count(c.get("components", []))
+                   for c in comps)
+    # Giới hạn Discord Components V2: tối đa 40 component/tin.
+    assert count(view.to_components()) <= 40
+    rooms = JsonFileStore(tmp_path / "inky_store.json") \
+        .list_all("nhacai_rooms")
+    assert len(rooms) == 1
+    assert rooms[0]["_id"] and rooms[0]["message_id"]
+    assert rooms[0]["pool"] == 1000
+    assert all(rooms[0]["_id"] in i.custom_id
+               for i in view.items if i.custom_id
+               and "nhacai" in i.custom_id)
+    assert _gold(store, 99) == 4000     # quỹ giữ đúng 1.000

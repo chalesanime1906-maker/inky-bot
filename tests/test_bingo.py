@@ -216,3 +216,43 @@ def test_board_layout_emoji_help():
     for name in ("yan24_cage", "yan24_ticket", "yan24_box"):
         assert (Path(__file__).parent.parent / "inky" / "assets"
                 / "emoji" / f"{name}.gif").exists()
+
+
+def test_prefix_bingo_100_opens_room_json_store(tmp_path):
+    """Regression thật 24/12: iybingo 100 KeyError '_id' vì room
+    local thiếu _id khi dựng board. Đi đúng đường prefix +
+    JsonFileStore thật."""
+    from inky.store import JsonFileStore
+    store = JsonFileStore(tmp_path / "inky_store.json")
+    bot = SimpleNamespace(store=store, get_cog=lambda name: None,
+                          get_channel=lambda cid: None)
+    cog = Bingo(bot)
+    cog._schedule = lambda room_id: None
+    sent = []
+
+    class Chan:
+        id = 555
+        guild = None
+
+        async def send(self, *args, **kwargs):
+            sent.append((args, kwargs))
+            return SimpleNamespace(id=2000 + len(sent))
+
+    chan = Chan()
+    ctx = SimpleNamespace(author=SimpleNamespace(id=99),
+                          channel=chan, guild=None,
+                          interaction=None, send=chan.send)
+    asyncio.run(cog.bingo.callback(cog, ctx, "100"))
+    assert len(sent) == 1
+    view = sent[0][1]["view"]
+    labels = [i.label for i in view.items]
+    assert any("Tham gia (100)" in x for x in labels)
+    rooms = JsonFileStore(tmp_path / "inky_store.json") \
+        .list_all("bingo_rooms")
+    assert len(rooms) == 1
+    assert rooms[0]["_id"] and rooms[0]["message_id"]
+    assert rooms[0]["status"] == "waiting"
+    assert rooms[0]["ticket_price"] == 100
+    assert all(rooms[0]["_id"] in i.custom_id
+               for i in view.items if i.custom_id
+               and "inky_bingo:" in i.custom_id)

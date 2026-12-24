@@ -223,6 +223,7 @@ class Bingo(commands.Cog):
                 return None
             room_id = uuid.uuid4().hex[:10]
             room = {
+                "_id": room_id,
                 "channel_id": channel.id,
                 "guild_id": guild.id if guild else None,
                 "host_id": host_id, "ticket_price": int(price),
@@ -234,7 +235,7 @@ class Bingo(commands.Cog):
                 "payout_each": 0, "settled": False,
                 "summary_sent": False, "refunded": False,
             }
-            self.store.put("bingo_rooms", room_id, room)
+            room = self.store.put("bingo_rooms", room_id, room)
             if interaction is not None:
                 await ack_interaction(interaction)
                 send = interaction.followup.send
