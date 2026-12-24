@@ -54,3 +54,14 @@ mỗi nhóm. Từ trong wordlist chưa chắc được bot Neko trong game chấ
 Kho nối từ tiếng Anh `english_words.txt.gz` (~315k từ, lọc 3–12 chữ cái)
 từ danh sách words_alpha của dwyl/english-words
 (https://github.com/dwyl/english-words).
+
+- Bổ sung 2026-12-24 đợt 2 (72.480 → 92.195 từ): bigram 2 âm tiết trích
+  từ Wikipedia tiếng Việt (wikimedia/wikipedia 20231101.vi, 2 shard,
+  ~644k bài; nội dung CC BY-SA 4.0), chỉ nhận cụm tần suất >=5, PMI >=2.5,
+  hai âm đều là âm tiếng Việt đã biết, loại hư từ đầu/cuối và cụm viết hoa
+  giữa câu (tên riêng); cộng wordlist nối từ TuVung.txt
+  (PhamHuynhAnh16/Bot_Noi_Tu_Viet_Nam_Discord,
+  khanhdocnope/noi-tu-tieng-viet MIT), duyet/vietnamese-wordlist (GPL-2.0),
+  nvc77/noi-tu-tieng-viet, autocorrect-phrases của tuanlongsav/vkey
+  (CC BY-SA 4.0) và đầu mục viết thường của Từ điển Tiếng Việt
+  star_vietviet trong catusf/tudien (CC0-1.0).
