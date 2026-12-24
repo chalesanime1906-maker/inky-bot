@@ -17,7 +17,8 @@ from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
 from .cogs_minigames import MINI_DYNAMIC_ITEMS, Minigames, XocDiaView
 from .cogs_neko import Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
-from .common import BoardView, InkyContext, ack_interaction, board_kwargs
+from .common import (CASINO_DYNAMIC_ITEMS, BoardView, InkyContext,
+                     ack_interaction, board_kwargs)
 from .store import make_store
 
 # Bảng help copy kiểu Neko: embed viền đỏ + select 9 mục (không emoji),
@@ -262,7 +263,8 @@ class InkyBot(commands.Bot):
         # tạo trước bản persistent) khớp mẫu DynamicItem.
         self.add_dynamic_items(*DYNAMIC_ITEMS,
                                *MINI_DYNAMIC_ITEMS,
-                               *EARN_DYNAMIC_ITEMS)
+                               *EARN_DYNAMIC_ITEMS,
+                               *CASINO_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:

@@ -60,3 +60,9 @@ Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn 
 - `yan20_shop.gif`: shopping-cart (662519-shopping-cart), giỏ hàng xanh 80 frame 128x128 — cửa hàng.
 - `yan20_ticket.png`: ticket (139707-ticket, nguồn Golden Ticket), vé vàng huy hiệu, resize 128 — mua đất.
 Giữ nguyên artwork gốc, chỉ resize file 1024px xuống 128 cho nhẹ; application emoji tự gắn lúc bot khởi động. Loại bỏ sau khi xem ảnh: lúa "100"/Kirby cơm, cà rốt thỏ-bánh, ngô xanh như bí ngòi, bí mặt Halloween, cây thông Noel, Bulbasaur, mầm là gái anime, vé chữ MAKE TICKET, hoa héo kèm chữ 100, túi phân là túi ngọc/bell/weed.
+
+## yan21_* — Tổng kết casino (emoji.gg, tải 2026-12-24, đã xem contact sheet + size nhỏ)
+- `yan21_trophy.gif`: 1st-place (2417-1st-place), cúp vàng hạng nhất 144 frame 80x80 — tiêu đề tổng kết/người thắng.
+- `yan21_crown.gif`: crown (293484-crown), vương miện vàng đính đá màu 118 frame 128x128 — người thắng.
+- `yan21_confetti.gif`: confettiball (568378-confettiball), pháo giấy ruy băng vàng/hồng/xanh 63 frame 140x140 — mục người thắng.
+Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động. Loại bỏ sau khi xem ảnh: cúp kèm người/tay, vương miện đen/trắng, pháo kèm mèo/cừu.

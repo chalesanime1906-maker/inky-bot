@@ -18,8 +18,9 @@ import discord
 from discord.ext import commands
 
 from . import cards, config, neko_logic as nk, noi_tu, util
-from .common import (BoardView, ack_interaction, board_kwargs, embed,
-                     find_channel,
+from .common import (BoardView, ack_interaction, board_kwargs,
+                     casino_rows, casino_summary_embed,
+                     casino_summary_view, embed, find_channel,
                      send_room_summary, text_board)
 
 EMOJI_FALLBACK = {name: "" for name in (
@@ -41,7 +42,9 @@ EMOJI_FALLBACK.update({
     "yan20_soil": "🟫", "yan20_sprout": "🌱", "yan20_ripe": "✨",
     "yan20_wilt": "🥀", "yan20_seed": "🌰", "yan20_sow": "🌱",
     "yan20_basket": "🧺", "yan20_water": "💧", "yan20_fert": "🧪",
-    "yan20_shop": "🛒", "yan20_ticket": "🎟️"})
+    "yan20_shop": "🛒", "yan20_ticket": "🎟️",
+    "yan21_trophy": "🏆", "yan21_crown": "👑",
+    "yan21_confetti": "🎉"})
 ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin",
                   "yan16_bc", "yan16_bc1",
@@ -53,7 +56,8 @@ ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll
                   "yan19_ninja", "yan19_deer", "yan19_rabbit",
                   "yan19_pickaxe", "yan19_chest", "yan19_wheel",
                   "yan20_carot", "yan20_go_than", "yan20_sprout",
-                  "yan20_ripe", "yan20_water", "yan20_shop"}
+                  "yan20_ripe", "yan20_water", "yan20_shop",
+                  "yan21_trophy", "yan21_crown", "yan21_confetti"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel
@@ -93,7 +97,8 @@ class Emoji:
         if name in self.app:
             return self.app[name]
         if guild:
-            e = discord.utils.get(guild.emojis, name=name)
+            e = discord.utils.get(getattr(guild, "emojis", None) or [],
+                                  name=name)
             if e:
                 return str(e)
         return EMOJI_FALLBACK[name]
@@ -496,47 +501,73 @@ class Neko(commands.Cog):
     @commands.hybrid_command(name="taixiu",
                              description="Mở phòng tài xỉu cược Gold")
     async def taixiu(self, ctx):
+        async def existing(text):
+            # ephemeral chỉ hợp lệ với slash; prefix gửi thường.
+            if ctx.interaction:
+                await ctx.send(text, ephemeral=True)
+            else:
+                await ctx.send(text)
+
+        async def prepare():
+            if ctx.interaction:
+                await ctx.defer()
+
+        await self._open_taixiu(ctx.channel, ctx.guild,
+                                send_board=ctx.send,
+                                existing=existing, prepare=prepare)
+
+    async def casino_reopen(self, interaction, kind):
+        """Nút Mở ván mới dưới tổng kết tài xỉu (DynamicItem)."""
+        async def existing(text):
+            await interaction.response.send_message(
+                text, ephemeral=True)
+
+        async def prepare():
+            await ack_interaction(interaction)
+
+        await self._open_taixiu(
+            interaction.channel, interaction.guild,
+            send_board=interaction.followup.send,
+            existing=existing, prepare=prepare)
+
+    async def _open_taixiu(self, channel, guild, *, send_board,
+                           existing, prepare):
         # Một kênh một phòng casino: khóa theo kênh suốt check+tạo+
-        # gửi bảng để 2 lệnh liên tiếp (slash defer là điểm nhường
-        # task) không lọt hai phòng.
-        lock = self._room_open_locks.setdefault(ctx.channel.id,
+        # gửi bảng để lệnh/nút bấm liên tiếp không lọt hai phòng.
+        lock = self._room_open_locks.setdefault(channel.id,
                                                 asyncio.Lock())
         async with lock:
-            label, room = self._active_casino_room(ctx.channel.id)
+            label, room = self._active_casino_room(channel.id)
             if room is not None:
                 if label == "tài xỉu" and room.get("status") == "open":
                     self._schedule_room(room["_id"])
                 left = max(0, int(room.get("deadline", 0) - time.time()))
                 link = ""
-                if room.get("message_id") and ctx.guild:
+                if room.get("message_id") and guild:
                     link = (f"\nhttps://discord.com/channels/"
-                            f"{ctx.guild.id}/{ctx.channel.id}/"
+                            f"{guild.id}/{channel.id}/"
                             f"{room['message_id']}")
-                text = (f"{self.emoji.get('yan5_dice', ctx.guild)} "
+                text = (f"{self.emoji.get('yan5_dice', guild)} "
                         f"Phòng {label} đang chạy rồi"
                         + (f", còn **{left} giây** để cược"
                            if room.get("status") == "open" and left
                            else ", đang chốt kết quả")
                         + f" ở tin phía trên nhé.{link}")
-                # ephemeral chỉ hợp lệ với slash; prefix gửi thường.
-                if ctx.interaction:
-                    return await ctx.send(text, ephemeral=True)
-                return await ctx.send(text)
-            if ctx.interaction:
-                await ctx.defer()
+                return await existing(text)
+            await prepare()
             room_id = uuid.uuid4().hex[:10]
-            room = {"channel_id": ctx.channel.id, "status": "open",
+            room = {"channel_id": channel.id, "status": "open",
                     "deadline": time.time() + nk.TAIXIU_SECONDS,
                     "bets": []}
             self.store.put("taixiu_rooms", room_id, room)
             # Mẫu Neko: nút chọn cửa/số TRONG container; đếm ngược +
             # 3 xúc xắc lăn jumbo ở tin riêng NGOÀI bảng.
-            msg = await ctx.send(view=TaiXiuView(
-                self, board=self.taixiu_embed(room, ctx.guild)))
-            roll = self.emoji.get("yan13_dice", ctx.guild)
-            countdown = await ctx.channel.send(
+            msg = await send_board(view=TaiXiuView(
+                self, board=self.taixiu_embed(room, guild)))
+            roll = self.emoji.get("yan13_dice", guild)
+            countdown = await channel.send(
                 f"Đếm ngược: {nk.TAIXIU_SECONDS} giây")
-            dice_msg = await ctx.channel.send(f"{roll} {roll} {roll}")
+            dice_msg = await channel.send(f"{roll} {roll} {roll}")
             room = self.store.get("taixiu_rooms", room_id)
             room.update(message_id=msg.id, countdown_id=countdown.id,
                         dice_id=dice_msg.id)
@@ -774,8 +805,6 @@ class Neko(commands.Cog):
             revealed = dice_msg is not None and \
                 await util.reveal_steps(dice_msg, frames)
             if not room.get("summary_sent"):
-                summary = ("\n".join(result.split("\n")[1:])
-                           if revealed else result)
                 # Claim tổng kết TRƯỚC khi gửi: crash/restart đúng
                 # lúc gửi không gửi lại lần hai. Gửi lỗi rõ ràng thì
                 # nhả claim, giữ room để on_ready chốt tiếp.
@@ -783,9 +812,10 @@ class Neko(commands.Cog):
                 room["summary_claimed_at"] = time.time()
                 self.store.put("taixiu_rooms", room_id, room)
                 try:
-                    await send_room_summary(channel,
-                                            room.get("message_id"),
-                                            summary)
+                    await send_room_summary(
+                        channel, room.get("message_id"),
+                        view=self.taixiu_summary_view(
+                            room, dice, channel.guild))
                 except Exception:
                     room["summary_sent"] = False
                     self.store.put("taixiu_rooms", room_id, room)
@@ -794,6 +824,36 @@ class Neko(commands.Cog):
             self._rooms.pop(room_id, None)
         finally:
             self._settling.discard(room_id)
+
+    def taixiu_summary_view(self, room, dice, guild=None):
+        """Container tổng kết tài xỉu + nút Mở ván mới/Số dư.
+
+        Dựng từ bets đã chốt (net lưu từng cược) nên restart giữa
+        reveal vẫn ra đúng bảng, không trả tiền lần nữa.
+        """
+        total = sum(dice)
+        faces = " ".join(self.emoji.get(f"yan12_dice{d}", guild)
+                         for d in dice)
+        side = {"tai": "TÀI", "xiu": "XỈU"}.get(
+            nk.taixiu_side(dice), "BÃO")
+        parity = "CHẴN" if total % 2 == 0 else "LẺ"
+        trophy = self.emoji.get("yan21_trophy", guild)
+        board = casino_summary_embed(
+            title=f"# {trophy} TÀI XỈU — {side} • {parity}",
+            result_line=(f"## {faces}  `Tổng {total}`\n"
+                         f"{self.emoji.get('yan13_dice', guild)} "
+                         f"**{side.title()}** • **{parity.title()}**"),
+            rows=casino_rows(room.get("bets"), nk.CHOICE_LABELS),
+            gold=self._gold(guild),
+            crown=self.emoji.get("yan21_crown", guild),
+            confetti=self.emoji.get("yan21_confetti", guild),
+            cross=self.emoji.get("yan10_cross", guild),
+            empty_text="Không ai cược ván này, nhà cái ngồi chơi "
+                       "xơi nước. Bấm Mở ván mới làm ván nữa nhé!")
+        return casino_summary_view(
+            "taixiu", board,
+            new_emoji=self.emoji.get("yan13_dice", guild),
+            bag_emoji=self.emoji.get("yan12_bag", guild))
 
     def taixiu_result_text(self, room: dict, dice: list[int],
                            guild=None) -> str:

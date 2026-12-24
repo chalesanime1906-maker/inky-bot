@@ -78,13 +78,19 @@ class InkyContext(commands.Context):
         return await super().send(content, **kwargs)
 
 
-async def send_room_summary(channel, room_message_id, content: str):
-    """Gửi tổng kết ván reply thẳng vào tin embed phòng cho dễ theo dõi.
+async def send_room_summary(channel, room_message_id, content=None,
+                            view=None):
+    """Gửi tổng kết ván reply thẳng vào tin phòng cho dễ theo dõi.
 
+    ``view`` là container Components V2 (không gửi kèm content được).
     ``fail_if_not_exists=True``: tin phòng bị xóa thì Discord báo lỗi,
     lúc đó gửi thường để tổng kết không bị mất. Không ping tác giả tin
     phòng (chính bot).
     """
+    kwargs = {}
+    if view is not None:
+        kwargs["view"] = view
+        content = None
     if room_message_id:
         guild = getattr(channel, "guild", None)
         reference = discord.MessageReference(
@@ -94,10 +100,10 @@ async def send_room_summary(channel, room_message_id, content: str):
             fail_if_not_exists=True)
         try:
             return await channel.send(content, reference=reference,
-                                      mention_author=False)
+                                      mention_author=False, **kwargs)
         except discord.HTTPException:
             pass
-    return await channel.send(content)
+    return await channel.send(content, **kwargs)
 
 
 def embed(title: str, description: str = "", *, fields=None,
@@ -208,6 +214,190 @@ def text_board(text: str, accent=None) -> BoardView:
     nữa, nên mọi trạng thái cuối cũng phải là container.
     """
     return BoardView().set_board(text=text, accent=accent)
+
+
+def _btn_emoji(text):
+    """Chuỗi emoji custom -> PartialEmoji cho nút; rỗng/unicode -> giữ."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        return discord.PartialEmoji.from_str(text)
+    except Exception:
+        return None
+
+
+_CASINO_COGS = {"taixiu": "Neko", "baucua": "Games",
+                "xocdia": "Minigames"}
+
+
+class CasinoNewButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_casino_new:(?P<kind>taixiu|baucua|xocdia)"):
+    """Nút Mở ván mới dưới tổng kết casino, sống qua restart.
+
+    Dispatch một đường qua DynamicItem; cog tương ứng tự giữ luật
+    1 phòng/kênh + khóa mở phòng chống spam bấm đôi.
+    """
+
+    def __init__(self, kind, emoji=None):
+        super().__init__(discord.ui.Button(
+            label="Mở ván mới", style=discord.ButtonStyle.success,
+            emoji=_btn_emoji(emoji),
+            custom_id=f"inky_casino_new:{kind}"))
+        self.kind = kind
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["kind"])
+
+    async def callback(self, interaction):
+        cog = interaction.client.get_cog(_CASINO_COGS[self.kind])
+        try:
+            if cog is None:
+                raise RuntimeError("Casino cog chưa sẵn sàng")
+            await cog.casino_reopen(interaction, self.kind)
+        except Exception as exc:
+            print(f"[inky] Lỗi mở ván mới {self.kind}: "
+                  f"{type(exc).__name__}: {exc}")
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send(
+                        "Mở ván mới lỗi rồi, gõ lệnh mở phòng nhé.",
+                        ephemeral=True)
+                else:
+                    await interaction.response.send_message(
+                        "Mở ván mới lỗi rồi, gõ lệnh mở phòng nhé.",
+                        ephemeral=True)
+            except Exception:
+                pass
+
+
+class CasinoBalButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_casino_bal"):
+    """Nút Số dư của tôi dưới tổng kết: ai bấm xem số dư của mình."""
+
+    def __init__(self, emoji=None):
+        super().__init__(discord.ui.Button(
+            label="Số dư của tôi",
+            style=discord.ButtonStyle.secondary,
+            emoji=_btn_emoji(emoji), custom_id="inky_casino_bal"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls()
+
+    async def callback(self, interaction):
+        await ack_interaction(interaction, ephemeral=True)
+        bot = interaction.client
+        user = bot.store.user(interaction.user.id)
+        neko = bot.get_cog("Neko")
+        gold = neko.emoji.get("yan8_gold", interaction.guild) \
+            if neko else ""
+        bag = neko.emoji.get("yan12_bag", interaction.guild) \
+            if neko else ""
+        ticket = neko.emoji.get("yan12_ticket", interaction.guild) \
+            if neko else ""
+        tickets = int(user.get("ticket_neko",
+                               user.get("tickets", 0)) or 0)
+        await interaction.followup.send(
+            f"{bag} {interaction.user.mention}, bạn hiện có "
+            f"**{int(user.get('gold', 0) or 0):,}** {gold} và "
+            f"**{tickets:,}** {ticket} trong tài khoản của mình.",
+            ephemeral=True)
+
+
+CASINO_DYNAMIC_ITEMS = (CasinoNewButton, CasinoBalButton)
+
+
+def casino_summary_view(kind, board: discord.Embed, *,
+                        new_emoji="", bag_emoji="") -> BoardView:
+    """Container tổng kết casino: nội dung embed + 2 nút trong khung."""
+    return BoardView(timeout=None).set_board(
+        board, rows=[[CasinoNewButton(kind, emoji=new_emoji),
+                      CasinoBalButton(emoji=bag_emoji)]])
+
+
+def casino_rows(bets, labels):
+    """Cược đã chốt -> hàng theo người: cược/nhận/lời + chi tiết cửa.
+
+    ``net`` từng cược đã lưu lúc trả tiền (payout = cược + net) nên
+    dựng lại được cả sau restart từ room cũ, không trả tiền lần nữa.
+    """
+    per_user = {}
+    for bet in bets or []:
+        amount = int(bet.get("amount", 0))
+        net = int(bet.get("net", 0))
+        row = per_user.setdefault(
+            bet["user_id"],
+            {"uid": bet["user_id"], "stake": 0, "payout": 0,
+             "net": 0, "detail": []})
+        row["stake"] += amount
+        row["payout"] += amount + net
+        row["net"] += net
+        row["detail"].append((labels.get(bet["choice"],
+                                         bet["choice"]),
+                              amount, amount + net))
+    return sorted(per_user.values(), key=lambda r: -r["net"])
+
+
+def casino_summary_embed(*, title, result_line, rows, gold,
+                         crown="", confetti="", cross="",
+                         empty_text="Không ai cược ván này."):
+    """Embed tổng kết chung 3 game casino (chuyển thành container).
+
+    Thắng: mention + nhận/lời + từng cửa cược -> nhận. Thua gọn một
+    dòng/người. Không ai cược / không ai thắng / thua hết đều có
+    dòng riêng, không để mục trống.
+    """
+    winners = [r for r in rows if r["net"] > 0]
+    losers = [r for r in rows if r["net"] < 0]
+    draws = [r for r in rows if r["net"] == 0]
+    accent = HONEY if winners else (
+        ROSE if losers else discord.Color.from_rgb(127, 140, 141))
+    e = discord.Embed(title=title, description=result_line,
+                      color=accent)
+    if not rows:
+        e.add_field(name="Tổng kết", value=empty_text, inline=False)
+        return e
+    if winners:
+        lines = []
+        for r in winners:
+            detail = " • ".join(
+                f"{label} {amount:,} → {payout:,}"
+                for label, amount, payout in r["detail"])
+            lines.append(
+                f"{crown} <@{r['uid']}> nhận **{r['payout']:,}** "
+                f"{gold} (lời **+{r['net']:,}**)\n{detail}")
+        head = f"{confetti} Người thắng" if confetti \
+            else "Người thắng"
+        e.add_field(name=head, value="\n".join(lines), inline=False)
+    else:
+        e.add_field(name="Người thắng",
+                    value="Không ai thắng ván này.", inline=False)
+    tail = []
+    for r in losers:
+        detail = " • ".join(f"{label} {amount:,}"
+                             for label, amount, _p in r["detail"])
+        tail.append(f"{cross} <@{r['uid']}> ({detail}) mất "
+                    f"**{-r['net']:,}** {gold}")
+    for r in draws:
+        detail = " • ".join(f"{label} {amount:,}"
+                             for label, amount, _p in r["detail"])
+        tail.append(f"<@{r['uid']}> ({detail}) hòa vốn, nhận lại "
+                    f"**{r['payout']:,}** {gold}")
+    if tail:
+        e.add_field(name="Thua / hòa", value="\n".join(tail),
+                    inline=False)
+    total_stake = sum(r["stake"] for r in rows)
+    total_payout = sum(r["payout"] for r in rows)
+    e.add_field(
+        name="Tổng ván",
+        value=f"Tổng cược **{total_stake:,}** {gold} • "
+              f"Tổng trả **{total_payout:,}** {gold}",
+        inline=False)
+    return e
 
 
 def board_kwargs(view: BoardView) -> dict:

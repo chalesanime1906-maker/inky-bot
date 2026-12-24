@@ -1990,7 +1990,11 @@ def test_taixiu_baucua_settle_resumes_after_restart_idempotent():
         frames = [kw["content"] for kw in channel.msgs[8102].edits]
         assert frames[-1].endswith("= **9**"), frames
         assert len(channel.sent) == 1
-        assert "thắng **+100**" in channel.sent[0][0]
+        summary = _board_text(channel.sent[0][1]["view"])
+        assert "TÀI XỈU — XỈU • LẺ" in summary, summary
+        assert "nhận **200**" in summary and "lời **+100**" in summary
+        assert [b.label for b in channel.sent[0][1]["view"].items] == \
+            ["Mở ván mới", "Số dư của tôi"]
         # Gọi lại sau khi xong: không trả đôi, không tổng kết đôi.
         await neko._lock_and_roll("tx")
         assert gold(42) == 200 and len(channel.sent) == 1
@@ -2049,7 +2053,9 @@ def test_taixiu_baucua_settle_resumes_after_restart_idempotent():
         assert gold(43) == 300  # không trả đôi
         assert games.store.get("baucua_rooms", "bc") is None
         assert len(channel.sent) == sent_before + 1
-        assert "thắng **+200**" in channel.sent[-1][0]
+        summary = _board_text(channel.sent[-1][1]["view"])
+        assert "BẦU CUA — CUA • BẦU • CUA" in summary, summary
+        assert "nhận **300**" in summary and "lời **+200**" in summary
         frames = [kw["content"] for kw in channel.msgs[8202].edits]
         assert frames[-1].count("<:cua:9>") == 2
 
@@ -2912,8 +2918,9 @@ def test_xocdia_room_settle_once_and_casino_block():
     # 2 đỏ 2 trắng = Chẵn x2, tổng kết gửi 1 lần, room xóa
     assert nk.gold_of(bot.store.user(42)) == 100_000 + 2000
     assert bot.store.get("xocdia_rooms", "xd1") is None
-    summaries = [s for s in sent if s and "Tổng kết" in str(s)]
-    assert len(summaries) == 1 and "thắng **+1,000**" in summaries[0]
+    summaries = [s for s in sent if s and "XÓC ĐĨA —" in str(s)]
+    assert len(summaries) == 1 and "lời **+1,000**" in summaries[0]
+    assert "nhận **2,000**" in summaries[0]
     # Lộ từng đồng ngoài khung: khung cuối đủ 4 đồng
     coin_frames = [e for e in edits if e and "🔴" in str(e)
                    and "⚪" in str(e)]
@@ -2942,7 +2949,7 @@ def test_xocdia_open_expired_reveals_and_stuck_locked_resumes():
         "bets": [{"user_id": 42, "choice": "chan", "amount": 100}]})
     asyncio.run(cog._xocdia_countdown("xd-open"))
     assert bot.store.get("xocdia_rooms", "xd-open") is None
-    summaries = [x for x in sent if x and "Tổng kết" in str(x)]
+    summaries = [x for x in sent if x and "XÓC ĐĨA —" in str(x)]
     assert len(summaries) == 1
     # Xu ngoài khung là yan18 (fallback 🔴/⚪ trong test), không 🪙 unicode
     assert not any(str(e).strip() == "🪙 🪙 🪙 🪙" for e in edits if e)
@@ -2970,8 +2977,8 @@ def test_xocdia_open_expired_reveals_and_stuck_locked_resumes():
     assert bot.store.get("xocdia_rooms", "xd-stuck") is None
     # 1 đỏ 3 trắng = Lẻ x2 -> +200 đúng một lần
     assert nk.gold_of(bot.store.user(42)) == gold_after_open + 200
-    summaries = [x for x in sent if x and "Tổng kết" in str(x)]
-    assert len(summaries) == 1 and "thắng **+100**" in summaries[0]
+    summaries = [x for x in sent if x and "XÓC ĐĨA —" in str(x)]
+    assert len(summaries) == 1 and "lời **+100**" in summaries[0]
 
 
 def test_no_broken_mention_missing_gt():
@@ -2993,3 +3000,125 @@ def test_yan18_emoji_registered_and_files_ok():
         assert files[0].stat().st_size < 256 * 1024, name
         if files[0].suffix == ".gif":
             assert name in ANIMATED_EMOJI, name
+
+
+def test_casino_summary_containers_and_reopen_button():
+    """Tổng kết 3 game là container: kết quả lớn, thắng nhận/lời,
+    thua gọn, tổng cược/trả, nút Mở ván mới + Số dư trong khung.
+    Không ai cược / thua hết có dòng riêng. Nút mở ván tôn trọng
+    1 phòng/kênh."""
+    from inky.common import CasinoBalButton, CasinoNewButton
+    from inky.store import MemoryStore
+    bot = _ready_bot()
+    neko, games, mini = (bot.get_cog("Neko"), bot.get_cog("Games"),
+                         bot.get_cog("Minigames"))
+    bot.store = neko.store = games.store = mini.store = MemoryStore()
+    neko.emoji.app.update({
+        "yan8_gold": "<a:gold:7>", "yan12_bag": "<:bag:8>",
+        "yan10_cross": "<:cross:6>", "yan13_dice": "<a:roll:1>",
+        "yan16_bc": "<a:bc:2>", "yan18_coin_red": "<a:red:3>",
+        "yan18_coin_white": "<a:white:4>",
+        "yan21_trophy": "<a:trophy:21>", "yan21_crown": "<a:crown:22>",
+        "yan21_confetti": "<a:confetti:23>",
+        **{f"yan12_dice{i}": f"<:d{i}:{i}>" for i in range(1, 7)},
+        **{f"yan12_{c}": f"<:{c}:9>" for c in
+           ("nai", "bau", "ga", "ca", "cua", "tom")}})
+
+    # Tài xỉu đúng ảnh Kou: Xỉu 4,800 thắng +4,800, thêm người thua.
+    view = neko.taixiu_summary_view(
+        {"bets": [{"user_id": 42, "choice": "xiu", "amount": 4800,
+                   "paid": True, "net": 4800},
+                  {"user_id": 43, "choice": "tai", "amount": 1000,
+                   "paid": True, "net": -1000}]},
+        [2, 3, 3])
+    text = _board_text(view)
+    assert "TÀI XỈU — XỈU • CHẴN" in text, text
+    assert "<:d2:2> <:d3:3> <:d3:3>" in text and "`Tổng 8`" in text
+    assert "<@42> nhận **9,600**" in text and "lời **+4,800**" in text
+    assert "Xỉu 4,800 → 9,600" in text
+    assert "<@43> (Tài 1,000) mất **1,000**" in text
+    assert "Tổng cược **5,800**" in text
+    assert "Tổng trả **9,600**" in text
+    assert "<a:trophy:21>" in text and "<a:crown:22>" in text
+    assert [b.custom_id for b in view.items] == [
+        "inky_casino_new:taixiu", "inky_casino_bal"]
+    assert "— Tổng kết —" not in text
+
+    # Bầu cua thắng + xóc đĩa thua hết + không ai cược.
+    text = _board_text(games.baucua_summary_view(
+        {"bets": [{"user_id": 42, "choice": "cua", "amount": 100,
+                   "paid": True, "net": 200}]},
+        ["cua", "bau", "cua"]))
+    assert "BẦU CUA — CUA • BẦU • CUA" in text, text
+    assert "Cua 100 → 300" in text and "lời **+200**" in text
+    text = _board_text(mini.xocdia_summary_view(
+        {"bets": [{"user_id": 42, "choice": "chan", "amount": 500,
+                   "paid": True, "net": -500}]},
+        [True, False, False, False]))
+    assert "XÓC ĐĨA — LẺ" in text and "1 Đỏ • 3 Trắng" in text, text
+    assert "Không ai thắng ván này." in text
+    assert "mất **500**" in text
+    for empty in (neko.taixiu_summary_view({"bets": []}, [1, 1, 1]),
+                  games.baucua_summary_view({"bets": []},
+                                            ["ga", "ga", "ga"]),
+                  mini.xocdia_summary_view({"bets": []},
+                                           [True] * 4)):
+        assert "Không ai cược ván này" in _board_text(empty)
+        assert [b.label for b in empty.items] == [
+            "Mở ván mới", "Số dư của tôi"]
+
+    # DynamicItem mẫu khớp custom_id cũ sau restart.
+    assert CasinoNewButton("baucua").item.custom_id == \
+        "inky_casino_new:baucua"
+    assert CasinoBalButton().item.custom_id == "inky_casino_bal"
+
+    # Mở ván mới: kênh đang có phòng -> chặn; kênh trống -> mở 1.
+    sent, existing = [], []
+
+    class Channel:
+        def __init__(self, cid):
+            self.id, self.guild = cid, None
+
+        async def send(self, content=None, **kw):
+            sent.append(content)
+            return SimpleNamespace(id=9000 + len(sent))
+
+    async def scenario():
+        async def send_board(view=None, **kw):
+            sent.append(view)
+            return SimpleNamespace(id=9100)
+
+        async def on_existing(text):
+            existing.append(text)
+
+        async def prepare():
+            return None
+
+        neko.store.put("taixiu_rooms", "busy", {
+            "channel_id": 111, "status": "open",
+            "deadline": 9999999999, "message_id": 5, "bets": []})
+        await neko._open_taixiu(Channel(111), None,
+                                send_board=send_board,
+                                existing=on_existing, prepare=prepare)
+        assert len(existing) == 1 and "đang chạy rồi" in existing[0]
+        assert len(neko.store.list_all("taixiu_rooms")) == 1
+        await neko._open_taixiu(Channel(222), None,
+                                send_board=send_board,
+                                existing=on_existing, prepare=prepare)
+        rooms = [r for r in neko.store.list_all("taixiu_rooms")
+                 if r["channel_id"] == 222]
+        assert len(rooms) == 1 and rooms[0]["status"] == "open"
+        for task in list(neko._rooms.values()):
+            task.cancel()
+
+    asyncio.run(scenario())
+
+
+def test_yan21_emoji_registered_and_files_ok():
+    from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
+    for name in ("yan21_trophy", "yan21_crown", "yan21_confetti"):
+        assert name in EMOJI_FALLBACK, name
+        files = list(Path("inky/assets/emoji").glob(name + ".*"))
+        assert len(files) == 1 and files[0].suffix == ".gif", name
+        assert files[0].stat().st_size < 256 * 1024, name
+        assert name in ANIMATED_EMOJI, name

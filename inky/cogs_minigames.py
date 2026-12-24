@@ -17,7 +17,8 @@ from discord.ext import commands
 from . import games_logic as gl, neko_logic as nk, util
 from .cogs_games import parse_amount
 from .common import (BoardView, ack_interaction, board_kwargs,
-                     send_room_summary)
+                     casino_rows, casino_summary_embed,
+                     casino_summary_view, send_room_summary)
 
 BLUE = discord.Color.from_rgb(0, 168, 255)
 GREEN = discord.Color.from_rgb(46, 204, 113)
@@ -690,10 +691,42 @@ class Minigames(commands.Cog):
         name="xocdia", aliases=["xoc-dia"],
         description="Mở phòng xóc đĩa 30 giây")
     async def xocdia(self, ctx):
-        lock = self._room_locks.setdefault(ctx.channel.id,
+        async def existing(text):
+            if ctx.interaction:
+                await ctx.send(text, ephemeral=True)
+            else:
+                await ctx.send(text)
+
+        async def prepare():
+            if ctx.interaction:
+                await ctx.defer()
+
+        await self._open_xocdia(ctx.channel, ctx.guild,
+                                send_board=ctx.send,
+                                existing=existing, prepare=prepare)
+
+    async def casino_reopen(self, interaction, kind):
+        """Nút Mở ván mới dưới tổng kết xóc đĩa (DynamicItem)."""
+        async def existing(text):
+            await interaction.response.send_message(
+                text, ephemeral=True)
+
+        async def prepare():
+            await ack_interaction(interaction)
+
+        await self._open_xocdia(
+            interaction.channel, interaction.guild,
+            send_board=interaction.followup.send,
+            existing=existing, prepare=prepare)
+
+    async def _open_xocdia(self, channel, guild, *, send_board,
+                           existing, prepare):
+        # Một kênh một phòng casino, khóa suốt check+tạo+gửi bảng:
+        # lệnh/nút bấm liên tiếp không lọt hai phòng.
+        lock = self._room_locks.setdefault(channel.id,
                                            asyncio.Lock())
         async with lock:
-            label, room = self._active_casino_room(ctx.channel.id)
+            label, room = self._active_casino_room(channel.id)
             if room is not None:
                 if label == "xóc đĩa" and room.get("status") == "open":
                     self._schedule_once(
@@ -701,30 +734,28 @@ class Minigames(commands.Cog):
                         self._xocdia_countdown(room["_id"]))
                 left = max(0, int(room.get("deadline", 0) - time.time()))
                 link = ""
-                if room.get("message_id") and ctx.guild:
+                if room.get("message_id") and guild:
                     link = (f"\nhttps://discord.com/channels/"
-                            f"{ctx.guild.id}/{ctx.channel.id}/"
+                            f"{guild.id}/{channel.id}/"
                             f"{room['message_id']}")
-                text = (f"🪙 Phòng {label} đang chạy rồi"
+                text = (f"{self.em('yan18_coin_red', guild) or '🪙'} "
+                        f"Phòng {label} đang chạy rồi"
                         + (f", còn **{left} giây** để cược"
                            if room.get("status") == "open" and left
                            else ", đang chốt kết quả")
                         + f" ở tin phía trên nhé.{link}")
-                if ctx.interaction:
-                    return await ctx.send(text, ephemeral=True)
-                return await ctx.send(text)
-            if ctx.interaction:
-                await ctx.defer()
+                return await existing(text)
+            await prepare()
             room_id = uuid.uuid4().hex[:10]
-            room = {"channel_id": ctx.channel.id, "status": "open",
+            room = {"channel_id": channel.id, "status": "open",
                     "deadline": time.time() + gl.XOCDIA_SECONDS,
                     "bets": []}
             self.store.put("xocdia_rooms", room_id, room)
-            msg = await ctx.send(view=XocDiaView(
+            msg = await send_board(view=XocDiaView(
                 self, board=self.xocdia_embed(room)))
-            countdown = await ctx.channel.send(
+            countdown = await channel.send(
                 f"Đếm ngược: {gl.XOCDIA_SECONDS} giây")
-            coins = await ctx.channel.send(self._shake_frame())
+            coins = await channel.send(self._shake_frame())
             room.update(message_id=msg.id, countdown_id=countdown.id,
                         coins_id=coins.id)
             self.store.put("xocdia_rooms", room_id, room)
@@ -933,15 +964,15 @@ class Minigames(commands.Cog):
             revealed = coins_msg is not None and \
                 await util.reveal_steps(coins_msg, frames)
             if not room.get("summary_sent"):
-                summary = ("\n".join(result.split("\n")[1:])
-                           if revealed else result)
+                # Claim trước khi gửi chống tổng kết đôi khi crash/
+                # restart đúng lúc gửi; gửi lỗi rõ thì nhả claim.
                 room["summary_sent"] = True
                 room["summary_claimed_at"] = time.time()
                 self.store.put("xocdia_rooms", room_id, room)
                 try:
-                    await send_room_summary(channel,
-                                            room.get("message_id"),
-                                            summary)
+                    await send_room_summary(
+                        channel, room.get("message_id"),
+                        view=self.xocdia_summary_view(room, coins))
                 except Exception:
                     room["summary_sent"] = False
                     self.store.put("xocdia_rooms", room_id, room)
@@ -949,6 +980,35 @@ class Minigames(commands.Cog):
             self.store.delete("xocdia_rooms", room_id)
         finally:
             self._settling.discard(room_id)
+
+    def xocdia_summary_view(self, room, coins):
+        """Container tổng kết xóc đĩa + nút Mở ván mới/Số dư.
+
+        Dựng từ bets đã chốt (net từng cược) nên restart giữa
+        reveal vẫn đúng bảng, không trả tiền lần nữa.
+        """
+        reds = sum(1 for c in coins if c)
+        faces = " ".join((self.em("yan18_coin_red") or "🔴") if c
+                         else (self.em("yan18_coin_white") or "⚪")
+                         for c in coins)
+        kind = "CHẴN" if reds % 2 == 0 else "LẺ"
+        trophy = self.em("yan21_trophy")
+        board = casino_summary_embed(
+            title=f"# {trophy} XÓC ĐĨA — {kind}",
+            result_line=(f"## {faces}\n"
+                         f"**{reds} Đỏ • {4 - reds} Trắng** "
+                         f"— **{kind.title()}**"),
+            rows=casino_rows(room.get("bets"), gl.XOCDIA_LABELS),
+            gold=self.gold(),
+            crown=self.em("yan21_crown"),
+            confetti=self.em("yan21_confetti"),
+            cross=self.em("yan10_cross") or "❌",
+            empty_text="Không ai cược ván này, đĩa úp nguyên. "
+                       "Bấm Mở ván mới làm ván nữa nhé!")
+        return casino_summary_view(
+            "xocdia", board,
+            new_emoji=self.em("yan18_coin_red"),
+            bag_emoji=self.em("yan12_bag"))
 
     def xocdia_result(self, room, coins):
         reds = sum(1 for c in coins if c)

@@ -12,7 +12,9 @@ import discord
 from discord.ext import commands
 
 from . import games_logic as gl, neko_logic as nk, util
-from .common import (BoardView, ack_interaction, board_kwargs, embed,
+from .common import (BoardView, ack_interaction, board_kwargs,
+                     casino_rows, casino_summary_embed,
+                     casino_summary_view, embed,
                      send_room_summary, text_board)
 
 BLUE = discord.Color.from_rgb(125, 211, 252)
@@ -352,11 +354,42 @@ class Games(commands.Cog):
 
     @commands.hybrid_command(name="baucua", description="Mở phòng bầu cua")
     async def baucua(self, ctx):
-        # Một kênh một phòng casino, khóa suốt check+tạo+gửi bảng.
-        lock = self._room_open_locks.setdefault(ctx.channel.id,
+        async def existing(text):
+            if ctx.interaction:
+                await ctx.send(text, ephemeral=True)
+            else:
+                await ctx.send(text)
+
+        async def prepare():
+            if ctx.interaction:
+                await ctx.defer()
+
+        await self._open_baucua(ctx.channel, ctx.guild,
+                                send_board=ctx.send,
+                                existing=existing, prepare=prepare)
+
+    async def casino_reopen(self, interaction, kind):
+        """Nút Mở ván mới dưới tổng kết bầu cua (DynamicItem)."""
+        async def existing(text):
+            await interaction.response.send_message(
+                text, ephemeral=True)
+
+        async def prepare():
+            await ack_interaction(interaction)
+
+        await self._open_baucua(
+            interaction.channel, interaction.guild,
+            send_board=interaction.followup.send,
+            existing=existing, prepare=prepare)
+
+    async def _open_baucua(self, channel, guild, *, send_board,
+                           existing, prepare):
+        # Một kênh một phòng casino, khóa suốt check+tạo+gửi bảng:
+        # lệnh/nút bấm liên tiếp không lọt hai phòng.
+        lock = self._room_open_locks.setdefault(channel.id,
                                                 asyncio.Lock())
         async with lock:
-            label, room = self._active_casino_room(ctx.channel.id)
+            label, room = self._active_casino_room(channel.id)
             if room is not None:
                 if label == "bầu cua" and room.get("status") == "open":
                     self._schedule_once(
@@ -364,33 +397,30 @@ class Games(commands.Cog):
                         self._baucua_countdown(room["_id"]))
                 left = max(0, int(room.get("deadline", 0) - time.time()))
                 link = ""
-                if room.get("message_id") and ctx.guild:
+                if room.get("message_id") and guild:
                     link = (f"\nhttps://discord.com/channels/"
-                            f"{ctx.guild.id}/{ctx.channel.id}/"
+                            f"{guild.id}/{channel.id}/"
                             f"{room['message_id']}")
-                text = (f"{self.em('yan12_cua', ctx.guild)} "
+                text = (f"{self.em('yan12_cua', guild)} "
                         f"Phòng {label} đang chạy rồi"
                         + (f", còn **{left} giây** để cược"
                            if room.get("status") == "open" and left
                            else ", đang chốt kết quả")
                         + f" ở tin phía trên nhé.{link}")
-                if ctx.interaction:
-                    return await ctx.send(text, ephemeral=True)
-                return await ctx.send(text)
-            if ctx.interaction:
-                await ctx.defer()
+                return await existing(text)
+            await prepare()
             room_id = uuid.uuid4().hex[:10]
-            room = {"channel_id": ctx.channel.id, "status": "open",
+            room = {"channel_id": channel.id, "status": "open",
                     "deadline": time.time() + gl.BAUCUA_SECONDS,
                     "bets": []}
             self.store.put("baucua_rooms", room_id, room)
             # Mẫu Neko: nút 6 con TRONG container; đếm ngược + 3 GIF
             # bc/bc1 jumbo ở tin riêng NGOÀI bảng.
-            msg = await ctx.send(view=BauCuaView(
-                self, ctx.guild, board=self.baucua_embed(room, ctx.guild)))
-            countdown = await ctx.channel.send(
+            msg = await send_board(view=BauCuaView(
+                self, guild, board=self.baucua_embed(room, guild)))
+            countdown = await channel.send(
                 f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
-            dice_msg = await ctx.channel.send(self._baucua_shake(ctx.guild))
+            dice_msg = await channel.send(self._baucua_shake(guild))
             room.update(message_id=msg.id, countdown_id=countdown.id,
                         dice_id=dice_msg.id)
             self.store.put("baucua_rooms", room_id, room)
@@ -604,17 +634,16 @@ class Games(commands.Cog):
             revealed = dice_msg is not None and \
                 await util.reveal_steps(dice_msg, frames)
             if not room.get("summary_sent"):
-                summary = ("\n".join(result.split("\n")[1:])
-                           if revealed else result)
                 # Claim trước khi gửi chống tổng kết đôi khi crash/
                 # restart đúng lúc gửi; gửi lỗi rõ thì nhả claim.
                 room["summary_sent"] = True
                 room["summary_claimed_at"] = time.time()
                 self.store.put("baucua_rooms", room_id, room)
                 try:
-                    await send_room_summary(channel,
-                                            room.get("message_id"),
-                                            summary)
+                    await send_room_summary(
+                        channel, room.get("message_id"),
+                        view=self.baucua_summary_view(
+                            room, dice, channel.guild))
                 except Exception:
                     room["summary_sent"] = False
                     self.store.put("baucua_rooms", room_id, room)
@@ -622,6 +651,32 @@ class Games(commands.Cog):
             self.store.delete("baucua_rooms", room_id)
         finally:
             self._settling.discard(room_id)
+
+    def baucua_summary_view(self, room, dice, guild=None):
+        """Container tổng kết bầu cua + nút Mở ván mới/Số dư.
+
+        Dựng từ bets đã chốt (net từng cược) nên restart giữa
+        reveal vẫn đúng bảng, không trả tiền lần nữa.
+        """
+        faces = " ".join(self.em("yan12_" + d, guild) for d in dice)
+        names = " • ".join(f"**{gl.BAUCUA_LABELS[d]}**" for d in dice)
+        trophy = self.em("yan21_trophy", guild)
+        board = casino_summary_embed(
+            title=f"# {trophy} BẦU CUA — "
+                  + " • ".join(gl.BAUCUA_LABELS[d].upper()
+                               for d in dice),
+            result_line=f"## {faces}\n{names}",
+            rows=casino_rows(room.get("bets"), gl.BAUCUA_LABELS),
+            gold=self.gold(guild),
+            crown=self.em("yan21_crown", guild),
+            confetti=self.em("yan21_confetti", guild),
+            cross=self.em("yan10_cross", guild),
+            empty_text="Không ai cược ván này, sáu con về chuồng "
+                       "hết. Bấm Mở ván mới làm ván nữa nhé!")
+        return casino_summary_view(
+            "baucua", board,
+            new_emoji=self.em("yan16_bc", guild),
+            bag_emoji=self.em("yan12_bag", guild))
 
     def baucua_result(self, room, dice, guild=None):
         faces = " ".join(f"{self.em('yan12_' + d, guild)} "
