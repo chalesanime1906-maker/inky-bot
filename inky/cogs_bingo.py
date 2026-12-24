@@ -5,6 +5,7 @@ deadline/cờ trả tiền): restart giữa quay tiếp tục không quay trùng
 settlement idempotent. Một phòng Bingo mỗi kênh, không chặn casino.
 """
 import asyncio
+import io
 import random
 import time
 import uuid
@@ -13,6 +14,7 @@ import discord
 from discord.ext import commands
 
 from . import neko_logic as nk
+from .cards import render_bingo_card
 from .common import (BoardView, CasinoBalButton, _btn_emoji,
                      ack_interaction, board_kwargs,
                      send_room_summary)
@@ -74,27 +76,6 @@ def letter_of(number: int) -> str:
         if lo <= number <= hi:
             return name
     return "?"
-
-
-def card_grid(card, drawn, win_line=None) -> str:
-    """Lưới thẻ: ✅ số đã quay, ⭐ hàng thắng, ⬜ chưa quay."""
-    drawn = set(drawn)
-    win = set(win_line or [])
-    rows = ["**B**　　　**I**　　　**N**　　　**G**　　　**O**"]
-    for r in range(5):
-        cells = []
-        for c in range(5):
-            n = card[r][c]
-            if n == 0:
-                cells.append("⭐FREE" if (r, c) in win else "🆓FREE")
-            elif (r, c) in win:
-                cells.append(f"⭐{n:02d}")
-            elif n in drawn:
-                cells.append(f"✅{n:02d}")
-            else:
-                cells.append(f"⬜{n:02d}")
-        rows.append(" ".join(cells))
-    return "\n".join(rows)
 
 
 class BingoButton(
@@ -334,7 +315,7 @@ class Bingo(commands.Cog):
         except discord.HTTPException:
             return None
 
-    async def _show_on_board(self, room, view):
+    async def _show_on_board(self, room, view, files=None):
         """Hiện tổng kết/thiếu người bằng cách sửa chính board gốc.
 
         Không gửi container mới: board phòng chờ phía trên còn
@@ -348,17 +329,32 @@ class Bingo(commands.Cog):
         if room.get("message_id"):
             try:
                 msg = await channel.fetch_message(room["message_id"])
-                await msg.edit(**board_kwargs(view))
+                await msg.edit(**board_kwargs(view, files=files))
                 return msg
             except discord.HTTPException:
                 pass
         msg = await send_room_summary(
-            channel, room.get("message_id"), view=view)
+            channel, room.get("message_id"), view=view, files=files)
         latest = self.store.get("bingo_rooms", room["_id"]) or room
         latest["message_id"] = msg.id
         self.store.put("bingo_rooms", room["_id"], latest)
         room["message_id"] = msg.id
         return msg
+
+
+    def _card_png(self, room, uid, name, win_line=None) -> bytes:
+        player = room["players"][str(uid)]
+        pot = int(room["ticket_price"]) * len(room.get("players", {}))
+        return render_bingo_card(
+            player["card"], room.get("drawn", []), win_line,
+            player_name=name, ticket=int(room["ticket_price"]),
+            pot=pot)
+
+    def _card_file(self, room, uid, name, win_line=None,
+                   filename="bingo-card.png"):
+        return discord.File(
+            io.BytesIO(self._card_png(room, uid, name, win_line)),
+            filename)
 
     # -- nút bấm ----------------------------------------------------------
     async def action(self, interaction, action, room_id):
@@ -381,15 +377,18 @@ class Bingo(commands.Cog):
             text = (
                 f"# {self.em('yan24_ticket', interaction.guild)} "
                 f"Thẻ Bingo của {interaction.user.mention}\n"
-                f"{card_grid(card, drawn, line)}\n"
                 f"Hàng gần đủ nhất: "
                 f"**{best_progress(card, drawn)}/5** • Đã quay "
                 f"**{len(drawn)}/75** số"
                 + ("\n🎉 **ĐỦ HÀNG RỒI — bấm BINGO! ngay!**"
                    if line else ""))
+            name = getattr(interaction.user, "display_name", "") \
+                or str(interaction.user)
             return await interaction.response.send_message(
                 view=BoardView(timeout=None).set_board(
-                    text=text, accent=GOLD if line else PINK),
+                    text=text, accent=GOLD if line else PINK,
+                    image="bingo-card.png"),
+                file=self._card_file(room, uid, name, line),
                 ephemeral=True)
         if action == "bingo":
             return await self._call_bingo(interaction, room)
@@ -422,10 +421,13 @@ class Bingo(commands.Cog):
         room["players"][uid] = {"card": card, "paid": True,
                                 "refunded": False}
         self.store.put("bingo_rooms", room["_id"], room)
+        name = getattr(interaction.user, "display_name", "") \
+            or str(interaction.user)
         await interaction.response.send_message(
             f"{self.em('yan24_ticket', interaction.guild)} Đã mua "
-            f"vé **{price:,}** {self._gold(interaction.guild)}, "
-            f"thẻ của cậu:\n{card_grid(card, [])}",
+            f"vé **{price:,}** {self._gold(interaction.guild)} — "
+            f"thẻ của cậu đây, đủ hàng thì bấm **BINGO!** nhé.",
+            file=self._card_file(room, uid, name),
             ephemeral=True)
         await self._edit_board(room)
 
@@ -599,8 +601,9 @@ class Bingo(commands.Cog):
                 room["summary_sent"] = True
                 self.store.put("bingo_rooms", room_id, room)
                 try:
-                    await self._show_on_board(
-                        room, self.summary_view(room, channel.guild))
+                    view, files = self.summary_view(
+                        room, channel.guild)
+                    await self._show_on_board(room, view, files=files)
                 except Exception:
                     room["summary_sent"] = False
                     self.store.put("bingo_rooms", room_id, room)
@@ -625,20 +628,29 @@ class Bingo(commands.Cog):
             f"90% quỹ chia đều: mỗi người "
             f"**{room.get('payout_each', 0):,}** {gold}.",
         ]
+        files, images = [], []
         for uid in winners:
             player = room["players"][str(uid)]
             line = winning_line(player["card"], drawn)
             lines.append(
                 f"{self.em('yan21_crown', guild)} <@{uid}> nhận "
-                f"**{room.get('payout_each', 0):,}** {gold}\n"
-                f"{card_grid(player['card'], drawn, line)}")
+                f"**{room.get('payout_each', 0):,}** {gold}")
+            member = guild.get_member(int(uid)) if guild else None
+            name = (member.display_name if member
+                    else f"Người chơi {uid}")
+            filename = f"bingo-win-{uid}.png"
+            files.append(self._card_file(room, uid, name, line,
+                                         filename))
+            images.append(filename)
         rows = [[
             BingoNewButton(room["ticket_price"],
                            emoji=self.em("yan24_cage", guild)),
             CasinoBalButton(emoji=self.em("yan12_bag", guild)),
         ]]
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=GOLD, rows=rows)
+        view = BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GOLD, rows=rows,
+            image=images or None)
+        return view, files
 
     async def _refund_room(self, room_id):
         room = self.store.get("bingo_rooms", room_id)
@@ -672,7 +684,7 @@ class Bingo(commands.Cog):
                     CasinoBalButton(
                         emoji=self.em("yan12_bag", channel.guild))]])
             try:
-                await self._show_on_board(room, view)
+                await self._show_on_board(room, view, files=[])
             except Exception:
                 pass
         self.store.delete("bingo_rooms", room_id)

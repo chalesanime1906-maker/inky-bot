@@ -10,8 +10,9 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from inky.bot import HELP_CATEGORIES
-from inky.cogs_bingo import (Bingo, best_progress, card_grid,
-                             letter_of, make_card, winning_line)
+from inky.cards import render_bingo_card
+from inky.cogs_bingo import (Bingo, best_progress, letter_of,
+                             make_card, winning_line)
 from inky.store import MemoryStore
 
 
@@ -45,9 +46,6 @@ def test_winning_lines_all_directions():
         [(i, 4 - i) for i in range(5)]                # chéo ngược
     assert winning_line(card, [1, 16, 31, 46]) is None
     assert best_progress(card, [1, 16, 31, 46]) == 4
-    grid = card_grid(card, [1, 16, 31, 46, 61],
-                     [(0, c) for c in range(5)])
-    assert "⭐01" in grid and "FREE" in grid
 
 
 class FakeResp:
@@ -92,8 +90,10 @@ def _player(card=None):
 
 
 def _interaction(uid, sent):
-    return SimpleNamespace(user=SimpleNamespace(id=uid), guild=None,
-                           response=FakeResp(sent))
+    return SimpleNamespace(
+        user=SimpleNamespace(id=uid, display_name=f"Người {uid}",
+                             mention=f"<@{uid}>"),
+        guild=None, response=FakeResp(sent))
 
 
 def _gold(store, uid):
@@ -119,6 +119,11 @@ def test_join_deducts_and_insufficient_and_duplicate():
     asyncio.run(cog.action(_interaction(7, sent), "join", "room1"))
     assert _gold(store, 7) == 4000
     assert "7" in store.get("bingo_rooms", "room1")["players"]
+    # Ephemeral mua vé kèm ẢNH thẻ, không lưới text ô vuông trắng.
+    text, kwargs = sent[-1]
+    assert "⬜" not in text and "FREE" not in text
+    assert kwargs["file"].filename == "bingo-card.png"
+    assert kwargs["file"].fp.read(8) == b"\x89PNG\r\n\x1a\n"
     asyncio.run(cog.action(_interaction(7, sent), "join", "room1"))
     assert _gold(store, 7) == 4000        # không mua vé hai lần
 
@@ -327,6 +332,66 @@ def test_settle_summary_edits_original_board():
     assert chan.sent == []
     view = board.edits[-1]["view"]
     assert "BINGO!" in str(view.to_components())
+    assert "attachment://bingo-win-7.png" in \
+        str(view.to_components())
+    assert "⬜" not in str(view.to_components())
+    files = board.edits[-1]["attachments"]
+    assert [f.filename for f in files] == ["bingo-win-7.png"]
+    assert files[0].fp.read(8) == b"\x89PNG\r\n\x1a\n"
     labels = [i.label for i in view.items]
     assert "Mở ván mới" in labels and "BINGO!" not in labels
     assert _gold(store, 7) == 1800
+
+
+def test_render_bingo_card_image_states_and_cache():
+    """Ảnh thẻ: chưa quay / đã quay vài số / hàng thắng đều PNG
+    760px, khác nhau từng trạng thái, cache trả cùng bytes."""
+    import io as _io
+    from PIL import Image
+    card = [[7, 24, 40, 46, 71], [12, 16, 41, 50, 67],
+            [1, 21, 0, 57, 63], [13, 29, 44, 47, 62],
+            [9, 28, 35, 53, 73]]
+    fresh = render_bingo_card(card, [], player_name="Senti Đại Đế",
+                              ticket=1000, pot=2000)
+    drawn = render_bingo_card(card, [7, 24, 41, 57],
+                              player_name="Senti Đại Đế",
+                              ticket=1000, pot=2000)
+    win = render_bingo_card(
+        card, [1, 21, 57, 63],
+        win_line=[(2, c) for c in range(5)],
+        player_name="Senti Đại Đế", ticket=1000, pot=2000)
+    for png in (fresh, drawn, win):
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        img = Image.open(_io.BytesIO(png))
+        assert img.size == (760, 1084)
+    assert len({fresh, drawn, win}) == 3
+    # Cache: cùng trạng thái không render lại.
+    assert render_bingo_card(card, [57, 41, 24, 7],
+                             player_name="Senti Đại Đế",
+                             ticket=1000, pot=2000) is drawn
+    # Ô FREE giữa thẻ tím, ô chưa quay sáng, ô đã quay màu cột đỏ.
+    img = Image.open(_io.BytesIO(drawn)).convert("RGB")
+    assert img.getpixel((36 + 2 * 140 + 10,
+                         184 + 118 + 2 * 140 + 10)) == \
+        (124, 58, 237)                       # FREE tím
+    assert img.getpixel((36 + 8, 184 + 118 + 8)) == (239, 68, 68)
+    assert img.getpixel((36 + 2 * 140 + 8,
+                         184 + 118 + 8)) == (250, 248, 255)
+
+
+def test_view_card_sends_image_ephemeral():
+    cog, store = _cog()
+    card = [[1, 16, 31, 46, 61], [2, 17, 32, 47, 62],
+            [3, 18, 0, 48, 63], [4, 19, 34, 49, 64],
+            [5, 20, 35, 50, 65]]
+    _room(store, status="drawing", players={"7": _player(card)},
+          drawn=[1, 16, 31, 46])
+    sent = []
+    asyncio.run(cog.action(_interaction(7, sent), "view", "room1"))
+    _text, kwargs = sent[-1]
+    assert kwargs["ephemeral"] is True
+    assert kwargs["file"].filename == "bingo-card.png"
+    assert "attachment://bingo-card.png" in \
+        str(kwargs["view"].to_components())
+    assert "4/5" in str(kwargs["view"].to_components())
+    assert "⬜" not in str(kwargs["view"].to_components())

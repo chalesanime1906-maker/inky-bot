@@ -79,7 +79,7 @@ class InkyContext(commands.Context):
 
 
 async def send_room_summary(channel, room_message_id, content=None,
-                            view=None):
+                            view=None, files=None):
     """Gửi tổng kết ván reply thẳng vào tin phòng cho dễ theo dõi.
 
     ``view`` là container Components V2 (không gửi kèm content được).
@@ -88,6 +88,8 @@ async def send_room_summary(channel, room_message_id, content=None,
     phòng (chính bot).
     """
     kwargs = {}
+    if files:
+        kwargs["files"] = list(files)
     if view is not None:
         kwargs["view"] = view
         content = None
@@ -183,8 +185,11 @@ class BoardView(discord.ui.LayoutView):
         return self
 
     def set_board(self, board: discord.Embed | None = None, *,
-                  text: str | None = None, accent=None, rows=None):
-        """Dựng lại container: khối chữ + separator + hàng nút."""
+                  text: str | None = None, accent=None, rows=None,
+                  image=None):
+        """Dựng lại container: khối chữ + ảnh đính kèm (tên file
+        hoặc list tên file, hiện qua MediaGallery
+        attachment://<tên>) + separator + hàng nút."""
         if rows is not None:
             self._rows = [list(r) for r in rows if r]
         if text is not None:
@@ -196,6 +201,11 @@ class BoardView(discord.ui.LayoutView):
         else:
             blocks = []
         children = [discord.ui.TextDisplay(b) for b in blocks if b]
+        if image:
+            names = [image] if isinstance(image, str) else list(image)
+            children.append(discord.ui.MediaGallery(*[
+                discord.MediaGalleryItem(f"attachment://{name}")
+                for name in names]))
         if children and self._rows:
             children.append(discord.ui.Separator())
         children += [discord.ui.ActionRow(*row) for row in self._rows]
@@ -400,9 +410,14 @@ def casino_summary_embed(*, title, result_line, rows, gold,
     return e
 
 
-def board_kwargs(view: BoardView) -> dict:
-    """Kwargs sửa tin thành bảng container, gỡ content/embed cũ."""
-    return {"content": None, "embed": None, "view": view}
+def board_kwargs(view: BoardView, files=None) -> dict:
+    """Kwargs sửa tin thành bảng container, gỡ content/embed cũ.
+    ``files`` (list discord.File) thay toàn bộ đính kèm của tin —
+    board có ảnh MediaGallery phải truyền kèm file cùng tên."""
+    kwargs = {"content": None, "embed": None, "view": view}
+    if files is not None:
+        kwargs["attachments"] = list(files)
+    return kwargs
 
 
 def find_channel(guild: discord.Guild, kind: str):
