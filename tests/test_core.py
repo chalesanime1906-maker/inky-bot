@@ -177,7 +177,7 @@ def test_neko_vn_chain_win_and_no_self_connect():
     assert nk.vn_move(game, "pin xyz", 1, dictionary) == "wrong"
     assert nk.vn_move(game, "pin sạc", 1, dictionary) == "win"  # sạc cụt
     game = {"waiting": "hát", "used": {"nhà hát"}, "last": 7, "chain": 1}
-    assert nk.vn_move(game, "hát hay", 7, dictionary) == "wrong"  # tự nối
+    assert nk.vn_move(game, "hát hay", 7, dictionary) == "self"  # tự nối: nhắc đợi, không X
     assert nk.vn_move(game, "hát hay", 8, dictionary) == "win"
 
 
@@ -196,7 +196,7 @@ def test_neko_en_chain():
     assert nk.en_move(game, "hello", 1, words) == "wrong"  # sai chữ chờ
     assert nk.en_move(game, "elephant", 1, words) == "wrong"  # không trong kho
     assert nk.en_move(game, "egg", 1, words) == "ok"
-    assert nk.en_move(game, "grape", 1, words) == "wrong"  # tự nối
+    assert nk.en_move(game, "grape", 1, words) == "self"  # tự nối: nhắc đợi, không X
     assert nk.en_move(game, "grape", 2, words) == "ok"
     assert nk.en_move(game, "eagle", 1, words) == "win"  # hết từ chữ e chưa dùng
     assert len(nk.load_english()) > 100000
@@ -323,19 +323,19 @@ def test_noitu_repeat_self_and_wrong_syllable_rejected():
     assert nk.vn_move(game, "loại cá", 1, dictionary) == "wrong"
     assert game["waiting"] == "loài" and game["chain"] == 0
     assert nk.vn_move(game, "Loài Người", 1, dictionary) == "ok"
-    # Cùng người nối tiếp: wrong dù từ hợp lệ.
-    assert nk.vn_move(game, "người nhà", 1, dictionary) == "wrong"
+    # Cùng người nối tiếp từ hợp lệ: self (nhắc đợi đối thủ, không X).
+    assert nk.vn_move(game, "người nhà", 1, dictionary) == "self"
     assert game["waiting"] == "người" and game["last"] == 1
     assert nk.vn_move(game, "người loài", 2, dictionary) == "win"  # loài người đã dùng, cụt
     # Lặp từ đã đặt trong ván: wrong dù khớp âm chờ, chain giữ nguyên.
     assert nk.vn_move(game, "loài người", 1, dictionary) == "wrong"
     assert game["waiting"] == "loài" and game["chain"] == 2
     assert nk.vn_move(game, "chat thường thôi", 1, dictionary) == "ignore"
-    # EN: lặp từ + tự nối + sai chữ đều wrong.
+    # EN: tự nối là self; lặp từ/sai chữ là wrong.
     words = {"apple", "egg", "grape", "eagle", "emu"}
     game = {"waiting": "e", "used": {"apple"}, "last": None, "chain": 0}
     assert nk.en_move(game, "egg", 1, words) == "ok"
-    assert nk.en_move(game, "grape", 1, words) == "wrong"  # tự nối
+    assert nk.en_move(game, "grape", 1, words) == "self"  # tự nối: nhắc đợi, không X
     assert nk.en_move(game, "grape", 2, words) == "ok"
     assert nk.en_move(game, "egg", 1, words) == "wrong"  # lặp từ
     assert game["waiting"] == "e" and game["chain"] == 2

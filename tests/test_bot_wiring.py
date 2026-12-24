@@ -179,19 +179,20 @@ def test_noitu_each_correct_move_rewards_gold_no_self_farm():
     from inky.store import MemoryStore
     bot = _ready_bot(); neko = bot.get_cog("Neko")
     bot.store = neko.store = MemoryStore()  # cách ly dữ liệu local/Pika
-    marks = []
+    marks, sent = [], []
 
     async def fake_mark(message, ok):
         marks.append(ok)
     neko._react_mark = fake_mark
 
     def msg(channel_id, author_id, content):
+        async def send(text, **kwargs):
+            sent.append(text)
         return SimpleNamespace(
             author=SimpleNamespace(id=author_id, bot=False,
                                    mention=f"<@{author_id}>"),
             guild=SimpleNamespace(emojis=[]),
-            channel=SimpleNamespace(id=channel_id,
-                                    send=lambda *a, **k: asyncio.sleep(0)),
+            channel=SimpleNamespace(id=channel_id, send=send),
             content=content)
 
     bot.store.put("games", "910101", {
@@ -214,7 +215,10 @@ def test_noitu_each_correct_move_rewards_gold_no_self_farm():
     asyncio.run(neko.on_message(msg(910102, 910004, "grape")))       # đúng +10
     assert bot.store.user(910003)["gold"] == 10
     assert bot.store.user(910004)["gold"] == 10
-    assert marks == [True, False, True, False, True, False, True]
+    # Tự nối (VN+EN): không X, bot nhắc đợi đối thủ đúng câu Neko;
+    # chỉ từ lạ mới X. Âm chờ giữ nguyên nên người sau nối tiếp được.
+    assert marks == [True, True, False, True, True]
+    assert sent == ["Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!"] * 2
 
 
 def test_setup_hook_syncs_global_and_clears_old_guild_commands():

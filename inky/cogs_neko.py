@@ -732,8 +732,14 @@ class Neko(commands.Cog):
                 word = noi_tu.normalize(content)
             if result == "ignore":
                 return
+            if result == "self":
+                # Tự nối từ hợp lệ: kiểu Neko, không X, nhắc đợi đối thủ.
+                # Âm chờ giữ nguyên, không cộng Gold.
+                await message.channel.send(
+                    "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!")
+                return
             if result == "wrong":
-                # Sai âm/lặp từ/tự nối/từ lạ: X rõ, chain giữ nguyên.
+                # Sai âm/lặp từ/từ lạ: X rõ, chain giữ nguyên.
                 await self._react_mark(message, ok=False)
                 return
             if result == "win":

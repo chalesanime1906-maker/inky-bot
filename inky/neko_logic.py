@@ -189,21 +189,22 @@ def vn_continuations(waiting: str, used: set[str], dictionary=None) -> int:
 
 def vn_move(game: dict, word: str, author_id: int,
             dictionary=None) -> str:
-    """'ignore' | 'wrong' | 'ok' | 'win'. game sửa tại chỗ khi ok/win.
+    """'ignore' | 'wrong' | 'self' | 'ok' | 'win'. game sửa khi ok/win.
 
-    Tin đúng 2 âm tiết trong kênh ván là một nước nối: sai âm chờ, lặp từ
-    đã dùng trong ván, cùng người nối 2 lần liên tiếp hay từ không có trong
-    kho đều 'wrong' (bot thả X), chain/waiting/last giữ nguyên. Chỉ chat
-    khác 2 âm tiết mới 'ignore'.
+    Sai âm chờ, lặp từ đã dùng hay từ không có trong kho đều 'wrong'
+    (bot thả X). Riêng từ hợp lệ đúng âm chờ nhưng cùng người vừa nối
+    là 'self' — kiểu Neko: không X, bot nhắc đợi đối thủ. Cả hai đều
+    giữ nguyên chain/waiting/last. Chỉ chat khác 2 âm tiết mới 'ignore'.
     """
     word = noi_tu.normalize(word)
     if len(word.split()) != 2:
         return "ignore"  # chat thường, không phải nước nối
     used = {noi_tu.normalize(w) for w in game["used"]}
-    if not noi_tu.follows(word, game["waiting"]) \
-            or author_id == game.get("last") or word in used \
+    if not noi_tu.follows(word, game["waiting"]) or word in used \
             or not noi_tu.is_valid(word, dictionary):
         return "wrong"
+    if author_id == game.get("last"):
+        return "self"
     game["used"] = used
     game["used"].add(word)
     game["chain"] = game.get("chain", 0) + 1
@@ -246,9 +247,10 @@ def en_move(game: dict, word: str, author_id: int, words=None) -> str:
     if not re.fullmatch(r"[a-z]{3,}", word):
         return "ignore"  # chat thường, không phải nước nối
     used = {str(w).strip().lower() for w in game["used"]}
-    if word[0] != game["waiting"] or author_id == game.get("last") \
-            or word in used or word not in words:
+    if word[0] != game["waiting"] or word in used or word not in words:
         return "wrong"
+    if author_id == game.get("last"):
+        return "self"
     game["used"] = used
     game["used"].add(word)
     game["chain"] = game.get("chain", 0) + 1
