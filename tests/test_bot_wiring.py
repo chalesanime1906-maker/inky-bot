@@ -46,7 +46,8 @@ def test_bot_builds_with_all_commands():
     names = {c.name for c in bot.commands}
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
     assert set(bot.cogs) == {"Moderation", "Community", "Stats",
-                             "Neko", "Games", "Extra", "Minigames", "Earn"}
+                             "Neko", "Games", "Extra", "Minigames", "Earn",
+                             "Banker", "Bingo", "Gacha", "Profile"}
     assert not (REMOVED_COMMANDS & names)
     # Slash toàn cục: mọi server dùng được, không còn bản riêng guild (tránh trùng)
     import discord
@@ -1100,7 +1101,8 @@ def test_help_board_neko_style():
     asyncio.run(select.callback(interaction))
     assert events == ["defer", ("edit", "# 🔮 Hướng dẫn kiếm Gold")]
     assert [o.label for o in select.options] == [
-        "Minigame & Casino", "Chơi nối từ", "Vua Tiếng Việt",
+        "Minigame & Casino", "Gacha động vật", "Chơi nối từ",
+        "Vua Tiếng Việt",
         "Nối từ tiếng anh", "Kiếm Gold", "Game Bầu Cua", "Game Xù xi",
         "Tính năng khác", "Thông tin BOT"]
     assert all(o.emoji is None and o.description for o in select.options)
