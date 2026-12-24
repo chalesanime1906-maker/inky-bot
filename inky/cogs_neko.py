@@ -561,14 +561,16 @@ class Neko(commands.Cog):
 
     @noitu.command(name="english", description="Bắt đầu ván nối từ tiếng Anh")
     async def noitu_english(self, ctx):
-        opening = nk.en_opening()
-        self.store.put("games", str(ctx.channel.id), {
-            "mode": "en", "waiting": opening[-1], "used": [opening],
-            "last": None, "chain": 0})
+        opening = self._begin_game(ctx.channel.id, "en")
         await ctx.send(f"**{opening}** — **{opening[-1]}**")
 
     @noitu.command(name="stop", description="Dừng ván nối từ")
     async def noitu_stop(self, ctx):
+        doc = self.store.get("games", str(ctx.channel.id))
+        if doc:  # giữ lịch sử khóa 20 ván, chỉ đánh dấu ván đã kết thúc
+            hist = self._load_history(ctx.channel.id, doc["mode"], doc)
+            hist["active"] = False
+            self._save_history(ctx.channel.id, doc["mode"], hist)
         self.store.delete("games", str(ctx.channel.id))
         await ctx.send("Đã dừng ván nối từ.")
 
@@ -578,11 +580,49 @@ class Neko(commands.Cog):
         await ctx.send(f"Âm **{syllable}**: **{word}**" if word
                        else f"Âm **{syllable}** cụt đường rồi.")
 
+    # Lịch sử khóa từ 20 ván: collection riêng theo kênh + mode, sống qua
+    # stop/mở ván mới/restart. Ván cũ chưa có lịch sử thì migrate: các từ
+    # đã dùng trong ván hiện tại coi như dùng ở ván đó.
+    def _load_history(self, channel_id, mode, doc=None):
+        hist = self.store.get("noitu_history", f"{channel_id}:{mode}")
+        if hist:
+            return {"game_no": int(hist.get("game_no", 1)),
+                    "last_used": {str(w): int(g) for w, g in
+                                  (hist.get("last_used") or {}).items()},
+                    "active": bool(hist.get("active", True))}
+        game_no = int((doc or {}).get("game_no", 1))
+        return {"game_no": game_no,
+                "last_used": {str(w): game_no
+                              for w in (doc or {}).get("used", [])},
+                "active": bool(doc)}
+
+    def _save_history(self, channel_id, mode, hist):
+        self.store.put("noitu_history", f"{channel_id}:{mode}", hist)
+
+    def _begin_game(self, channel_id, mode):
+        """Mở ván mới: số ván +1, từ mở không lấy từ đang khóa 20 ván,
+        ghi từ mở vào lịch sử. Trả từ mở ván."""
+        doc = self.store.get("games", str(channel_id))
+        if doc and doc.get("mode") != mode:
+            doc = None
+        hist = self._load_history(channel_id, mode, doc)
+        had = self.store.get("noitu_history", f"{channel_id}:{mode}")
+        game_no = hist["game_no"] + 1 if (had or doc) else 1
+        locked = nk.locked_words(hist["last_used"], game_no)
+        opening = nk.en_opening(exclude=locked) if mode == "en" \
+            else nk.vn_opening(exclude=locked)
+        hist = {"game_no": game_no, "active": True,
+                "last_used": nk.record_word(hist["last_used"], opening,
+                                            game_no)}
+        self._save_history(channel_id, mode, hist)
+        self.store.put("games", str(channel_id), {
+            "mode": mode, "game_no": game_no,
+            "waiting": opening[-1] if mode == "en" else opening.split()[1],
+            "used": [opening], "last": None, "chain": 0})
+        return opening
+
     async def _open_vn(self, channel):
-        opening = nk.vn_opening()
-        self.store.put("games", str(channel.id), {
-            "mode": "vn", "waiting": opening.split()[1], "used": [opening],
-            "last": None, "chain": 0})
+        opening = self._begin_game(channel.id, "vn")
         await channel.send(f"**{opening}**\nNối **{opening.split()[1]}**")
         return opening
 
@@ -594,24 +634,14 @@ class Neko(commands.Cog):
         reward = (f"+{nk.WIN_GOLD:,} thắng ván +{nk.MOVE_GOLD:,} từ đúng "
                   f"= +{total:,} {self._gold(message.guild)} "
                   f"(số dư {nk.gold_of(user):,})")
-        if mode == "en":
-            opening = nk.en_opening()
-            self.store.put("games", str(message.channel.id), {
-                "mode": "en", "waiting": opening[-1], "used": [opening],
-                "last": None, "chain": 0})
-            await message.channel.send(
-                f"{trophy} {message.author.mention} thắng ván nối từ với "
-                f"**{word}**! {reward}\n"
-                f"Lượt mới: **{opening}** — **{opening[-1]}**")
-        else:
-            opening = nk.vn_opening()
-            self.store.put("games", str(message.channel.id), {
-                "mode": "vn", "waiting": opening.split()[1],
-                "used": [opening], "last": None, "chain": 0})
-            await message.channel.send(
-                f"{trophy} {message.author.mention} thắng ván nối từ với "
-                f"**{word}**! {reward}\n"
-                f"Lượt mới: **{opening}** — nối **{opening.split()[1]}**")
+        # Từ thắng đã được ghi lịch sử ở ván vừa kết thúc trong on_message;
+        # _begin_game tăng số ván cho ván mới.
+        opening = self._begin_game(message.channel.id, mode)
+        nxt = (f"**{opening}** — **{opening[-1]}**" if mode == "en"
+               else f"**{opening}** — nối **{opening.split()[1]}**")
+        await message.channel.send(
+            f"{trophy} {message.author.mention} thắng ván nối từ với "
+            f"**{word}**! {reward}\nLượt mới: {nxt}")
 
     # -- Vua Tiếng Việt: start! / /vua / iy vua -------------------------------
     @commands.hybrid_command(name="vua",
@@ -721,16 +751,29 @@ class Neko(commands.Cog):
             if not doc:
                 return
             last = doc.get("last")
+            hist = self._load_history(message.channel.id, doc["mode"], doc)
             game = {"waiting": doc["waiting"], "used": set(doc["used"]),
                     "last": int(last) if last is not None else None,
-                    "chain": doc.get("chain", 0)}
+                    "chain": doc.get("chain", 0),
+                    "game_no": int(doc.get("game_no", hist["game_no"]))}
             if doc["mode"] == "en":
-                result = nk.en_move(game, content, message.author.id)
+                result = nk.en_move(game, content, message.author.id,
+                                    history=hist["last_used"])
                 word = content.strip().lower()
             else:
-                result = nk.vn_move(game, content, message.author.id)
+                result = nk.vn_move(game, content, message.author.id,
+                                    history=hist["last_used"])
                 word = noi_tu.normalize(content)
             if result == "ignore":
+                return
+            if result == "locked":
+                # Từ đã dùng trong 20 ván gần nhất: kiểu Neko, không X,
+                # nhắn rõ còn bao nhiêu ván nữa. Âm chờ giữ nguyên,
+                # không cộng Gold.
+                await message.channel.send(
+                    f"Từ **{word}** đã dùng rồi, đợi thêm "
+                    f"**{game['locked_remaining']} ván** nữa mới dùng "
+                    f"lại được!")
                 return
             if result == "self":
                 # Tự nối từ hợp lệ: kiểu Neko, không X, nhắc đợi đối thủ.
@@ -739,15 +782,21 @@ class Neko(commands.Cog):
                     "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!")
                 return
             if result == "wrong":
-                # Sai âm/lặp từ/từ lạ: X rõ, chain giữ nguyên.
+                # Sai âm/từ lạ: X rõ, chain giữ nguyên.
                 await self._react_mark(message, ok=False)
                 return
+            # Từ đúng (ok/win): ghi lịch sử khóa 20 ván trước mọi thứ khác.
+            hist["game_no"] = game["game_no"]
+            hist["last_used"] = game["history"]
+            hist["active"] = True
+            self._save_history(message.channel.id, doc["mode"], hist)
             if result == "win":
                 await self._win(message, word, doc["mode"])
                 await self._react_mark(message, ok=True)
                 return
             self.store.put("games", str(message.channel.id), {
-                "mode": doc["mode"], "waiting": game["waiting"],
+                "mode": doc["mode"], "game_no": game["game_no"],
+                "waiting": game["waiting"],
                 "used": sorted(game["used"]), "last": game["last"],
                 "chain": game["chain"]})
             user = self._user(message.author.id)

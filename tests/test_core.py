@@ -327,8 +327,9 @@ def test_noitu_repeat_self_and_wrong_syllable_rejected():
     assert nk.vn_move(game, "người nhà", 1, dictionary) == "self"
     assert game["waiting"] == "người" and game["last"] == 1
     assert nk.vn_move(game, "người loài", 2, dictionary) == "win"  # loài người đã dùng, cụt
-    # Lặp từ đã đặt trong ván: wrong dù khớp âm chờ, chain giữ nguyên.
-    assert nk.vn_move(game, "loài người", 1, dictionary) == "wrong"
+    # Lặp từ đã đặt trong ván: locked (không X), còn đợi 20 ván.
+    assert nk.vn_move(game, "loài người", 1, dictionary) == "locked"
+    assert game["locked_remaining"] == 20
     assert game["waiting"] == "loài" and game["chain"] == 2
     assert nk.vn_move(game, "chat thường thôi", 1, dictionary) == "ignore"
     # EN: tự nối là self; lặp từ/sai chữ là wrong.
@@ -337,7 +338,8 @@ def test_noitu_repeat_self_and_wrong_syllable_rejected():
     assert nk.en_move(game, "egg", 1, words) == "ok"
     assert nk.en_move(game, "grape", 1, words) == "self"  # tự nối: nhắc đợi, không X
     assert nk.en_move(game, "grape", 2, words) == "ok"
-    assert nk.en_move(game, "egg", 1, words) == "wrong"  # lặp từ
+    assert nk.en_move(game, "egg", 1, words) == "locked"  # lặp từ: khóa 20 ván
+    assert game["locked_remaining"] == 20
     assert game["waiting"] == "e" and game["chain"] == 2
 
 
@@ -359,3 +361,42 @@ def test_noi_tu_case_and_unicode_nfd():
     assert nk.vn_move(game, "Thước đo", 1) == "ok"
     assert nk.vn_move(game, "đo đạc", 2) == "ok"
     assert nk.vn_move(game, unicodedata.normalize("NFD", "Đạc đẽo"), 1) in ("ok", "win")
+
+
+def test_noitu_cooldown_20_games_boundary():
+    from inky import neko_logic as nk
+    dictionary = {"loài": ["loài người"], "người": ["người nhà", "người loài"],
+                  "nhà": ["nhà hát"], "hát": ["hát hay"], "hay": []}
+    # Từ dùng ở ván 1: 19 ván sau (ván 20) còn khóa 1 ván, đủ 20 ván sau
+    # (ván 21) và 21 ván sau (ván 22) dùng lại bình thường.
+    for game_no, expected, remaining in [(20, "locked", 1), (21, "ok", None),
+                                         (22, "ok", None)]:
+        game = {"waiting": "loài", "used": {"chủng loài"}, "last": None,
+                "chain": 0, "game_no": game_no}
+        result = nk.vn_move(game, "loài người", 1, dictionary,
+                            history={"loài người": 1})
+        assert result == expected, game_no
+        if remaining is not None:
+            assert game["locked_remaining"] == remaining
+            assert game["waiting"] == "loài" and game["chain"] == 0
+        else:  # dùng lại được thì ghi lịch sử ván mới
+            assert game["history"]["loài người"] == game_no
+    # Đường nối duy nhất đang bị khóa thì nước trước đó thắng luôn.
+    game = {"waiting": "người", "used": {"loài người"}, "last": 2,
+            "chain": 1, "game_no": 5}
+    assert nk.vn_move(game, "người loài", 1, dictionary,
+                      history={"loài người": 5}) == "win"
+    # EN cùng luật khóa 20 ván.
+    words = {"apple", "egg", "grape"}
+    game = {"waiting": "e", "used": {"apple"}, "last": None, "chain": 0,
+            "game_no": 20}
+    assert nk.en_move(game, "egg", 1, words, history={"egg": 1}) == "locked"
+    assert game["locked_remaining"] == 1
+    game["game_no"] = 21
+    assert nk.en_move(game, "egg", 1, words, history={"egg": 1}) == "ok"
+    # Từ mở ván không lấy từ đang khóa.
+    big = {"a": ["a b", "a d"],
+           "b": [f"b c{i}" for i in range(8)],
+           "d": [f"d e{i}" for i in range(8)]}
+    assert nk.vn_opening(big, rng=random.Random(0),
+                         exclude={"a b"}) == "a d"

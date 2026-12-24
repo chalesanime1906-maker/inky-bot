@@ -13,6 +13,7 @@ from . import noi_tu
 
 MOVE_GOLD = 10            # mỗi từ nối đúng VN/EN
 WIN_GOLD = 850            # thưởng thắng ván nối từ (VN + EN), cộng thêm MOVE_GOLD
+COOLDOWN_GAMES = 20       # từ đã dùng ở ván G, tới ván G+20 mới dùng lại được
 DAILY_BASE = 1000         # điểm danh /daily
 DAILY_STREAK_BONUS = 100  # cộng thêm mỗi ngày chuỗi, tối đa +1000
 VUA_ROUNDS = 5
@@ -170,47 +171,96 @@ def settle_taixiu(user: dict, bet: int, choice: str,
             "net": payout - bet, "total": sum(dice)}
 
 
+# -- Khóa từ đã dùng 20 ván (kiểu Neko) ------------------------------------
+# history: {từ: số ván cuối được dùng hợp lệ}, lưu bền theo kênh + mode.
+# Từ dùng ở ván G bị khóa ở các ván G..G+19 (còn G+20-hiện tại ván nữa),
+# từ ván G+20 dùng lại bình thường.
+
+def cooldown_remaining(history: dict, word: str, game_no: int) -> int:
+    last = (history or {}).get(word)
+    if last is None:
+        return 0
+    return max(0, int(last) + COOLDOWN_GAMES - int(game_no))
+
+
+def locked_words(history: dict, game_no: int) -> set[str]:
+    return {w for w in (history or {})
+            if cooldown_remaining(history, w, game_no) > 0}
+
+
+def record_word(history: dict, word: str, game_no: int) -> dict:
+    """Ghi từ vừa dùng hợp lệ ở ván game_no; tỉa mục đã hết khóa."""
+    history = {w: int(g) for w, g in (history or {}).items()
+               if int(g) + COOLDOWN_GAMES > int(game_no)}
+    history[word] = int(game_no)
+    return history
+
+
 # -- Nối từ tiếng Việt (người nối người, bot chỉ chấm) ----------------------
 
-def vn_opening(dictionary=None, rng=None) -> str:
+def vn_opening(dictionary=None, rng=None, exclude=None) -> str:
     """Từ mở ván: âm cuối phải có nhiều đường nối (>=8), tránh ván cụt sớm
-    kiểu 'sạc pin' -> 'pin sạc' thắng ngay, và từ lạ kiểu 'mixi moi'."""
+    kiểu 'sạc pin' -> 'pin sạc' thắng ngay, và từ lạ kiểu 'mixi moi'.
+    Không mở bằng từ đang khóa 20 ván, đường nối cũng không tính từ khóa."""
     dictionary = dictionary or noi_tu.load_dict()
     rng = rng or random
+    exclude = exclude or set()
+    counts = {s: sum(1 for w in words if w not in exclude)
+              for s, words in dictionary.items()}
     pool = [w for words in dictionary.values() for w in words
-            if len(dictionary.get(w.split()[1], [])) >= 8]
+            if w not in exclude and counts.get(w.split()[1], 0) >= 8]
     return rng.choice(pool)
 
 
-def vn_continuations(waiting: str, used: set[str], dictionary=None) -> int:
+def vn_continuations(waiting: str, used: set[str], dictionary=None,
+                     locked=None) -> int:
     dictionary = dictionary or noi_tu.load_dict()
-    return sum(1 for w in dictionary.get(waiting, []) if w not in used)
+    blocked = set(used) | set(locked or ())
+    return sum(1 for w in dictionary.get(waiting, []) if w not in blocked)
 
 
 def vn_move(game: dict, word: str, author_id: int,
-            dictionary=None) -> str:
-    """'ignore' | 'wrong' | 'self' | 'ok' | 'win'. game sửa khi ok/win.
+            dictionary=None, history=None) -> str:
+    """'ignore'|'wrong'|'locked'|'self'|'ok'|'win'. game sửa khi ok/win.
 
-    Sai âm chờ, lặp từ đã dùng hay từ không có trong kho đều 'wrong'
-    (bot thả X). Riêng từ hợp lệ đúng âm chờ nhưng cùng người vừa nối
-    là 'self' — kiểu Neko: không X, bot nhắc đợi đối thủ. Cả hai đều
-    giữ nguyên chain/waiting/last. Chỉ chat khác 2 âm tiết mới 'ignore'.
+    Sai âm chờ hay từ không có trong kho: 'wrong' (bot thả X). Từ hợp lệ
+    đúng âm chờ nhưng đã dùng trong 20 ván gần nhất (kể cả lặp ngay trong
+    ván này): 'locked', game['locked_remaining'] = số ván còn phải đợi —
+    kiểu Neko: không X, bot nhắn còn bao nhiêu ván nữa. Cùng người vừa
+    nối: 'self', nhắc đợi đối thủ. Cả ba giữ nguyên chain/waiting/last,
+    không cộng Gold. Chỉ chat khác 2 âm tiết mới 'ignore'.
+    history {từ: ván cuối dùng} được cập nhật tại chỗ khi ok/win; thiếu
+    history (ván cũ) thì coi các từ đã dùng là dùng ở ván hiện tại.
     """
     word = noi_tu.normalize(word)
     if len(word.split()) != 2:
         return "ignore"  # chat thường, không phải nước nối
+    game_no = int(game.get("game_no", 1))
     used = {noi_tu.normalize(w) for w in game["used"]}
-    if not noi_tu.follows(word, game["waiting"]) or word in used \
+    if history is None:
+        history = {w: game_no for w in used}
+    else:
+        history = {noi_tu.normalize(w): int(g) for w, g in history.items()}
+    game["history"] = history
+    if not noi_tu.follows(word, game["waiting"]) \
             or not noi_tu.is_valid(word, dictionary):
         return "wrong"
+    remaining = cooldown_remaining(history, word, game_no)
+    if word in used:
+        remaining = max(remaining, COOLDOWN_GAMES)
+    if remaining > 0:
+        game["locked_remaining"] = remaining
+        return "locked"
     if author_id == game.get("last"):
         return "self"
     game["used"] = used
     game["used"].add(word)
+    game["history"] = record_word(history, word, game_no)
     game["chain"] = game.get("chain", 0) + 1
     game["waiting"] = word.split()[1]
     game["last"] = author_id
-    if vn_continuations(game["waiting"], game["used"], dictionary) == 0:
+    if vn_continuations(game["waiting"], game["used"], dictionary,
+                        locked_words(game["history"], game_no)) == 0:
         return "win"
     return "ok"
 
@@ -228,40 +278,61 @@ def load_english() -> set[str]:
     return _en_cache
 
 
-def en_opening(words=None, rng=None) -> str:
+def en_opening(words=None, rng=None, exclude=None) -> str:
     words = words or load_english()
     rng = rng or random
-    pool = [w for w in words if 4 <= len(w) <= 7
+    exclude = exclude or set()
+    pool = [w for w in words if w not in exclude and 4 <= len(w) <= 7
             and sum(1 for x in words if x[0] == w[-1]) >= 50] \
         if len(words) < 5000 else None
     if pool is None:  # từ điển thật: dùng bảng đếm chữ đầu đã cache
         load_english()
-        pool = [w for w in words if 4 <= len(w) <= 7
+        pool = [w for w in words if w not in exclude and 4 <= len(w) <= 7
                 and _en_starts.get(w[-1], 0) >= 500]
     return rng.choice(pool)
 
 
-def en_move(game: dict, word: str, author_id: int, words=None) -> str:
+def en_move(game: dict, word: str, author_id: int, words=None,
+            history=None) -> str:
+    """Như vn_move: từ đã dùng trong 20 ván gần nhất -> 'locked' kèm
+    game['locked_remaining'], không X, âm chờ giữ nguyên."""
     words = words or load_english()
     word = (word or "").strip().lower()
     if not re.fullmatch(r"[a-z]{3,}", word):
         return "ignore"  # chat thường, không phải nước nối
+    game_no = int(game.get("game_no", 1))
     used = {str(w).strip().lower() for w in game["used"]}
-    if word[0] != game["waiting"] or word in used or word not in words:
+    if history is None:
+        history = {w: game_no for w in used}
+    else:
+        history = {str(w).strip().lower(): int(g)
+                   for w, g in history.items()}
+    game["history"] = history
+    if word[0] != game["waiting"] or word not in words:
         return "wrong"
+    remaining = cooldown_remaining(history, word, game_no)
+    if word in used:
+        remaining = max(remaining, COOLDOWN_GAMES)
+    if remaining > 0:
+        game["locked_remaining"] = remaining
+        return "locked"
     if author_id == game.get("last"):
         return "self"
     game["used"] = used
     game["used"].add(word)
+    game["history"] = record_word(history, word, game_no)
     game["chain"] = game.get("chain", 0) + 1
     game["waiting"] = word[-1]
     game["last"] = author_id
+    locked = locked_words(game["history"], game_no)
     if len(words) > 5000:  # từ điển thật: còn nhiều từ bắt đầu bằng chữ này
         load_english()
-        if _en_starts.get(game["waiting"], 0) > len(game["used"]):
+        blocked = sum(1 for w in game["used"] | locked
+                      if w[0] == game["waiting"])
+        if _en_starts.get(game["waiting"], 0) > blocked:
             return "ok"
     if not any(w[0] == game["waiting"] and w not in game["used"]
-               for w in words):
+               and w not in locked for w in words):
         return "win"
     return "ok"
 

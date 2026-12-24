@@ -234,3 +234,55 @@ def test_setup_hook_syncs_global_and_clears_old_guild_commands():
     asyncio.run(bot.setup_hook())
     assert calls == [None, 1584611519042162832]
     assert {c.name for c in bot.tree.get_commands()} >= EXPECTED_COMMANDS
+
+
+def test_noitu_locked_word_message_no_cross_no_gold():
+    """Từ khóa 20 ván: bot nhắn còn mấy ván, không X, không Gold, âm chờ
+    giữ nguyên; đủ 20 ván sau dùng lại được. Ván cũ chưa lịch sử migrate."""
+    from inky.store import MemoryStore
+    bot = _ready_bot(); neko = bot.get_cog("Neko")
+    bot.store = neko.store = MemoryStore()
+    marks, sent = [], []
+
+    async def fake_mark(message, ok):
+        marks.append(ok)
+    neko._react_mark = fake_mark
+
+    def msg(channel_id, author_id, content):
+        async def send(text, **kwargs):
+            sent.append(text)
+        return SimpleNamespace(
+            author=SimpleNamespace(id=author_id, bot=False,
+                                   mention=f"<@{author_id}>"),
+            guild=SimpleNamespace(emojis=[]),
+            channel=SimpleNamespace(id=channel_id, send=send),
+            content=content)
+
+    # loài người dùng ở ván 1, nay ván 20: còn đợi 1 ván.
+    bot.store.put("games", "910201", {
+        "mode": "vn", "game_no": 20, "waiting": "loài",
+        "used": ["chủng loài"], "last": None, "chain": 0})
+    bot.store.put("noitu_history", "910201:vn", {
+        "game_no": 20, "active": True, "last_used": {"loài người": 1}})
+    asyncio.run(neko.on_message(msg(910201, 910011, "loài người")))
+    assert sent == ["Từ **loài người** đã dùng rồi, đợi thêm **1 ván** "
+                    "nữa mới dùng lại được!"]
+    assert marks == []  # không X, không tick
+    assert bot.store.user(910011).get("gold", 0) == 0
+    assert bot.store.get("games", "910201")["waiting"] == "loài"
+    # Ván 21 (đủ 20 ván sau): dùng lại được, +10 Gold, lịch sử cập nhật.
+    doc = bot.store.get("games", "910201"); doc["game_no"] = 21
+    bot.store.put("games", "910201", doc)
+    asyncio.run(neko.on_message(msg(910201, 910011, "loài người")))
+    assert marks == [True]
+    assert bot.store.user(910011)["gold"] == 10
+    hist = bot.store.get("noitu_history", "910201:vn")
+    assert hist["last_used"]["loài người"] == 21
+    # Ván cũ không game_no/lịch sử: lặp từ đã dùng -> locked 20, không X.
+    bot.store.put("games", "910202", {
+        "mode": "vn", "waiting": "loài", "used": ["loài người"],
+        "last": 910012, "chain": 1})
+    asyncio.run(neko.on_message(msg(910202, 910013, "loài người")))
+    assert sent[-1] == ("Từ **loài người** đã dùng rồi, đợi thêm "
+                        "**20 ván** nữa mới dùng lại được!")
+    assert marks == [True]
