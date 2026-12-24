@@ -31,14 +31,20 @@ EMOJI_FALLBACK.update({f"yan17_num{d}": "" for d in range(10)})
 EMOJI_FALLBACK.update({
     "yan18_rocket": "🚀", "yan18_boom": "💥", "yan18_cards": "🂠",
     "yan18_ball": "🔴", "yan18_chip": "🎡", "yan18_horse": "🐎",
-    "yan18_coin_red": "🔴", "yan18_coin_white": "⚪"})
+    "yan18_coin_red": "🔴", "yan18_coin_white": "⚪",
+    "yan19_work": "👨‍🍳", "yan19_thief": "🥷", "yan19_police": "🚨",
+    "yan19_ninja": "🥷", "yan19_deer": "🦌", "yan19_rabbit": "🐇",
+    "yan19_pickaxe": "⛏️", "yan19_chest": "🧰", "yan19_wheel": "🎡"})
 ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin",
                   "yan16_bc", "yan16_bc1",
                   *(f"yan17_num{d}" for d in range(10)),
                   "yan18_rocket", "yan18_boom", "yan18_cards",
                   "yan18_ball", "yan18_horse",
-                  "yan18_coin_red", "yan18_coin_white"}
+                  "yan18_coin_red", "yan18_coin_white",
+                  "yan19_work", "yan19_thief", "yan19_police",
+                  "yan19_ninja", "yan19_deer", "yan19_rabbit",
+                  "yan19_pickaxe", "yan19_chest", "yan19_wheel"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel

@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands
 
 from . import config
+from .cogs_earn import EARN_DYNAMIC_ITEMS, Earn
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
 from .cogs_extra import Extra
@@ -90,6 +91,12 @@ HELP_CATEGORIES = [
      "**`/me`** · `iyme` — Hồ sơ: Gold, vé, thắng nối từ/Vua, chuỗi daily\n"
      "**`/give @user <số>`** · `iygive @user <số>` — Tặng Gold (vd `2k`; người nhận trần 100.000/ngày)\n"
      "**`/goldtop`** · `iygoldtop` — Bảng xếp hạng Gold\n"
+     "**`iywork`** · `/work` — Đi làm nhận 600-2.000 Gold (hồi 1 giờ)\n"
+     "**`iyhunt`** · `/hunt` — Săn thú bán 300-8.000, huyền thoại giá cao (hồi 30 phút)\n"
+     "**`iydig`** · `/dig` — Đào đất tìm xu/đá quý/rương 200-6.000 (hồi 45 phút)\n"
+     "**`iywheel`** · `/wheel` — Vòng quay miễn phí trúng tới 10.000 (hồi 12 giờ)\n"
+     "**`iycrime`** · `/crime` — Phi vụ 65% ăn 1.500-5.000, bị bắt phạt (hồi 2 giờ)\n"
+     "**`iyrob @user`** · `/rob` — Cướp 5-15% Gold người khác, thua đền 1.000 (hồi 4 giờ)\n"
      "Kiếm thêm: nối từ +300/từ đúng, Vua Tiếng Việt +500/vòng, farm/câu cá bán lấy Gold."),
     ("baucua", "Game Bầu Cua", "Cược Nai Bầu Gà Cá Cua Tôm",
      "**`/baucua`** · `iybaucua` — Mở phòng Bầu Cua 30 giây\n"
@@ -219,6 +226,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(community)
         await self.add_cog(games)
         await self.add_cog(mini)
+        await self.add_cog(Earn(self))
         await self.add_cog(Stats(self))
         await self.add_cog(Extra(self))
         # View persistent để nút/select sống qua restart.
@@ -256,7 +264,8 @@ class InkyBot(commands.Bot):
         # Nút/select custom_id chứa uid/kênh/game_id (kể cả bảng cũ
         # tạo trước bản persistent) khớp mẫu DynamicItem.
         self.add_dynamic_items(*DYNAMIC_ITEMS,
-                               *MINI_DYNAMIC_ITEMS)
+                               *MINI_DYNAMIC_ITEMS,
+                               *EARN_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:

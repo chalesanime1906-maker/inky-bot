@@ -20,6 +20,7 @@ EXPECTED_COMMANDS = {
     "xu-xi", "meono", "bj", "rank", "lixi", "monopoly", "anxin",
     "report", "them-tu", "check-var", "rmbg",
     "crash", "hilo", "plinko", "roulette", "duathu", "xocdia",
+    "work", "crime", "rob", "hunt", "dig", "wheel",
 }
 REMOVED_COMMANDS = {"top", "quest", "topweek", "level"}
 
@@ -45,7 +46,7 @@ def test_bot_builds_with_all_commands():
     names = {c.name for c in bot.commands}
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
     assert set(bot.cogs) == {"Moderation", "Community", "Stats",
-                             "Neko", "Games", "Extra", "Minigames"}
+                             "Neko", "Games", "Extra", "Minigames", "Earn"}
     assert not (REMOVED_COMMANDS & names)
     # Slash toàn cục: mọi server dùng được, không còn bản riêng guild (tránh trùng)
     import discord

@@ -26,3 +26,15 @@ Bộ Number0–Number9 animated của **kimbe** trên emoji.gg
 - `yan18_coin_red.gif`: Redheartcoin (772338-redheartcoin), xu đỏ tim xoay 18 frame 150x150 — đồng đỏ Xóc đĩa.
 - `yan18_coin_white.gif`: Gray_Lego_Coin (1496-gray-lego-coin), xu bạc xoay nghiêng 32 frame 65x65 — đồng trắng Xóc đĩa.
 Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động.
+
+## yan19_* — 6 lệnh kiếm Gold (emoji.gg, tải 2026-12-24, đã xem contact sheet từng ảnh)
+- `yan19_work.gif`: kirbychef (12256-kirbychef), Kirby hồng đội mũ bếp cầm chảo 4 frame 128x125 — iywork.
+- `yan19_thief.gif`: peeporobber (4979-peeporobber), Pepe áo sọc bịt mặt xách túi tiền chạy 6 frame 96x96 — iycrime.
+- `yan19_police.gif`: gapolice (2884-gapolice), Pepe lái xe cảnh sát đèn nhấp nháy 6 frame 112x112 — bị bắt.
+- `yan19_ninja.gif`: GUPE_NINJA (41416-gupe-ninja), ninja ném bom khói biến mất 29 frame 96x96 — iyrob.
+- `yan19_deer.gif`: DeerFloss (9707-deerfloss), nai nâu cute có gạc nhảy 16 frame 113x128 — iyhunt.
+- `yan19_rabbit.gif`: rabbit (999334-rabbit), thỏ trắng 37 frame 140x140 — thú thường iyhunt.
+- `yan19_pickaxe.gif`: NetheritePickaxe (8394-netheritepickaxe), cuốc tím Minecraft xoay 55 frame 128x128 — iydig.
+- `yan19_chest.gif`: Chest (5414-chest), rương gỗ mở nắp 26 frame 128x128 — rương kho báu iydig.
+- `yan19_wheel.gif`: hamsterwheel (559035-hamsterwheel), hamster chạy vòng quay 4 frame 66x73 — iywheel (emoji.gg không có vòng quay thưởng animated đúng chủ thể; ô giải chạy chậm dần trên bảng).
+Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động.

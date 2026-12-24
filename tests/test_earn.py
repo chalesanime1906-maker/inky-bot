@@ -1,0 +1,206 @@
+"""6 lệnh kiếm Gold: tiền, cooldown persistent, rob chặn, bảng/animation."""
+import asyncio
+import random
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from inky import cogs_earn as ce
+from inky import neko_logic as nk
+from inky.store import MemoryStore
+
+
+class FakeMsg:
+    def __init__(self):
+        self.edits = []
+
+    async def edit(self, **kwargs):
+        self.edits.append(kwargs["view"])
+
+
+class FakeCtx:
+    def __init__(self, uid=111):
+        self.author = SimpleNamespace(
+            id=uid, bot=False, mention=f"<@{uid}>")
+        self.guild = None
+        self.sent = []
+
+    async def send(self, content=None, **kwargs):
+        msg = FakeMsg()
+        self.sent.append((content, kwargs.get("view"), msg))
+        return msg
+
+
+def make_cog(store=None, seed=0):
+    store = store or MemoryStore()
+    bot = SimpleNamespace(store=store, get_cog=lambda name: None)
+    cog = ce.Earn(bot)
+    cog.rng = random.Random(seed)
+    return cog, store
+
+
+def board_text(view):
+    texts = []
+    for comp in view.to_components():
+        for child in comp.get("components", []):
+            if child["type"] == 10:
+                texts.append(child["content"])
+    return "\n".join(texts)
+
+
+def run(coro):
+    with patch.object(ce.asyncio, "sleep", new=AsyncMock()):
+        return asyncio.run(coro)
+
+
+def test_earn_roll_ranges_and_rates():
+    rng = random.Random(7)
+    for _ in range(500):
+        assert 600 <= ce.roll_work(rng)["amount"] <= 2000
+        c = ce.roll_crime(rng, 300)
+        assert 1500 <= c["amount"] <= 5000 if c["ok"] \
+            else -300 <= c["amount"] <= 0
+        r = ce.roll_rob(rng, 100000, 500)
+        assert 5000 <= r["amount"] <= 10000 if r["ok"] \
+            else r["amount"] == -500
+        h = ce.roll_hunt(rng)
+        assert h["amount"] == 0 or 300 <= h["amount"] <= 8000
+        d = ce.roll_dig(rng)
+        assert d["amount"] == 0 or 200 <= d["amount"] <= 6000
+        assert ce.roll_wheel(rng) in {p for p, _ in ce.WHEEL_PRIZES}
+    # Tỉ lệ xấp xỉ spec trên mẫu lớn.
+    rng = random.Random(11)
+    n = 20000
+    assert abs(sum(ce.roll_crime(rng, 99999)["ok"]
+                   for _ in range(n)) / n - 0.65) < 0.02
+    assert abs(sum(ce.roll_rob(rng, 99999, 99999)["ok"]
+                   for _ in range(n)) / n - 0.55) < 0.02
+    assert abs(sum(not ce.roll_hunt(rng)["ok"]
+                   for _ in range(n)) / n - 0.20) < 0.02
+    assert abs(sum(not ce.roll_dig(rng)["ok"]
+                   for _ in range(n)) / n - 0.25) < 0.02
+    ev = sum(p * w for p, w in ce.WHEEL_PRIZES) / \
+        sum(w for _, w in ce.WHEEL_PRIZES)
+    assert 600 < ev < 750  # ~670/12 giờ, không phá kinh tế
+
+
+def test_earn_work_pays_once_then_cooldown_persistent():
+    cog, store = make_cog()
+    ctx = FakeCtx()
+    run(cog.work.callback(cog, ctx))
+    user = store.user(111)
+    assert 600 <= nk.gold_of(user) <= 2000
+    assert user["earn_cd_work"] > 0
+    # Bảng đầu + animation sửa + bảng cuối có chip Nhận/Số dư/Hồi chiêu,
+    # nút số dư trong khung custom_id persistent.
+    _c, view, msg = ctx.sent[0]
+    assert len(msg.edits) >= 6
+    final = board_text(msg.edits[-1])
+    assert "Nhận:" in final and "Số dư mới:" in final
+    assert "Hồi chiêu: `1 giờ`" in final
+    buttons = msg.edits[-1].items
+    assert buttons[0].custom_id == "inky_earn_bal:111"
+    # Lần hai ngay: bảng cooldown, tiền không đổi.
+    before = nk.gold_of(user)
+    ctx2 = FakeCtx()
+    run(cog.work.callback(cog, ctx2))
+    assert nk.gold_of(store.user(111)) == before
+    assert "chưa đi làm tiếp được" in board_text(ctx2.sent[0][1])
+    assert "Còn lại:" in board_text(ctx2.sent[0][1])
+    # Cog mới cùng store (restart): cooldown vẫn còn.
+    cog2, _ = make_cog(store)
+    assert ce.cooldown_left(store.user(111), "work") > 3500
+    # Hết cooldown thì làm tiếp được.
+    user = store.user(111)
+    user["earn_cd_work"] = time.time() - ce.COOLDOWNS["work"] - 1
+    store.save_user(user)
+    run(cog2.work.callback(cog2, FakeCtx()))
+    assert nk.gold_of(store.user(111)) > before
+
+
+def test_earn_crime_fine_never_negative_balance():
+    for seed in range(30):
+        cog, store = make_cog(seed=seed)
+        user = store.user(111)
+        user["gold"] = 300
+        store.save_user(user)
+        run(cog.crime.callback(cog, FakeCtx()))
+        assert nk.gold_of(store.user(111)) >= 0
+
+
+def test_earn_rob_blocks_and_transfers():
+    cog, store = make_cog(seed=3)
+    robber, victim = store.user(111), store.user(222)
+    robber["gold"], victim["gold"] = 5000, 20000
+    store.save_user(robber)
+    store.save_user(victim)
+    me = SimpleNamespace(id=111, bot=False, mention="<@111>")
+    bot_user = SimpleNamespace(id=999, bot=True, mention="<@999>")
+    poor = SimpleNamespace(id=333, bot=False, mention="<@333>")
+    for target in (me, bot_user, poor):
+        ctx = FakeCtx()
+        run(cog.rob.callback(cog, ctx, target))
+        assert ctx.sent[0][0]  # tin chặn text thường
+    # Bị chặn không ăn cooldown, tiền nguyên.
+    assert "earn_cd_rob" not in store.user(111)
+    assert nk.gold_of(store.user(111)) == 5000
+    # Cướp thật: tổng tiền hai người không đổi, cooldown ghi.
+    target = SimpleNamespace(id=222, bot=False, mention="<@222>")
+    ctx = FakeCtx()
+    run(cog.rob.callback(cog, ctx, target))
+    total = nk.gold_of(store.user(111)) + nk.gold_of(store.user(222))
+    assert total == 25000
+    assert store.user(111)["earn_cd_rob"] > 0
+    final = board_text(ctx.sent[0][2].edits[-1])
+    assert "<@222>" in final  # nạn nhân được báo trong bảng
+    assert "Hồi chiêu: `4 giờ`" in final
+
+
+def test_earn_hunt_dig_wheel_boards_and_cooldowns():
+    cog, store = make_cog(seed=5)
+    for name, cd in (("hunt", "30 phút"), ("dig", "45 phút"),
+                     ("wheel", "12 giờ")):
+        ctx = FakeCtx()
+        run(getattr(cog, name).callback(cog, ctx))
+        _c, _v, msg = ctx.sent[0]
+        assert len(msg.edits) >= 3  # animation sửa bảng nhiều nhịp
+        final = board_text(msg.edits[-1])
+        assert f"Hồi chiêu: `{cd}`" in final
+        assert "Số dư mới:" in final
+        assert store.user(111)[f"earn_cd_{name}"] > 0
+    # Wheel: ô chạy dừng đúng ô trúng trong bảng cuối.
+    ctx = FakeCtx(444)
+    cog2, store2 = make_cog(seed=9)
+    run(cog2.wheel.callback(cog2, ctx))
+    final = board_text(ctx.sent[0][2].edits[-1])
+    prize = nk.gold_of(store2.user(444))
+    assert f"【{prize:,}】" in final or (prize == 0 and "【0】" in final)
+
+
+def test_earn_yan19_emoji_registered_and_files_exist():
+    from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
+    names = ["yan19_work", "yan19_thief", "yan19_police",
+             "yan19_ninja", "yan19_deer", "yan19_rabbit",
+             "yan19_pickaxe", "yan19_chest", "yan19_wheel"]
+    emoji_dir = Path(__file__).parent.parent / "inky/assets/emoji"
+    for name in names:
+        assert name in EMOJI_FALLBACK and name in ANIMATED_EMOJI
+        path = emoji_dir / f"{name}.gif"
+        assert path.exists() and 0 < path.stat().st_size < 256 * 1024
+        assert path.read_bytes()[:3] == b"GIF"
+    notice = (emoji_dir / "NOTICE.md").read_text(encoding="utf-8")
+    for name in names:
+        assert name in notice
+
+
+def test_earn_help_lists_new_commands():
+    from inky.bot import HELP_CATEGORIES
+    gold = next(body for key, _l, _d, body in HELP_CATEGORIES
+                if key == "gold")
+    for cmd in ("iywork", "iycrime", "iyrob", "iyhunt", "iydig",
+                "iywheel"):
+        assert cmd in gold
