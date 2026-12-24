@@ -148,7 +148,7 @@ class Games(commands.Cog):
         room["bets"] = bets
         self.store.put("baucua_rooms", room_id, room)
         await interaction.response.send_message(
-            f"{self.em('yan9_tick', interaction.guild)} Đã cược "
+            f"{self.em('yan10_tick', interaction.guild)} Đã cược "
             f"**{amount:,}** {self.gold(interaction.guild)} vào "
             f"{self.em('yan5_' + choice, interaction.guild)} "
             f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
@@ -244,11 +244,11 @@ class Games(commands.Cog):
         for uid, row in per_user.items():
             detail = ", ".join(row["d"])
             if row["net"] > 0:
-                lines.append(f"{self.em('yan9_tick', guild)} <@{uid}> "
+                lines.append(f"{self.em('yan10_tick', guild)} <@{uid}> "
                              f"({detail}) thắng **+{row['net']:,}** "
                              f"{self.gold(guild)}")
             elif row["net"] < 0:
-                lines.append(f"{self.em('yan9_cross', guild)} <@{uid}> "
+                lines.append(f"{self.em('yan10_cross', guild)} <@{uid}> "
                              f"({detail}) toạch **{row['net']:,}** "
                              f"{self.gold(guild)}")
             else:
@@ -280,7 +280,7 @@ class Games(commands.Cog):
         result = (f"{self.em('yan5_trophy', ctx.guild)} Thắng "
                   f"**+{payout - amount:,}** {self.gold(ctx.guild)} "
                   f"(x{mult})" if mult else
-                  f"{self.em('yan9_cross', ctx.guild)} Toạch **{amount:,}** "
+                  f"{self.em('yan10_cross', ctx.guild)} Toạch **{amount:,}** "
                   f"{self.gold(ctx.guild)}")
         await ctx.send(embed=embed(
             f"{self.em('yan5_star', ctx.guild)} Slot Inky",
@@ -342,7 +342,7 @@ class Games(commands.Cog):
         for plot in farm["plots"]:
             crop = gl.CROPS[plot["crop"]]
             left = int(plot["ready"] - now)
-            state = (f"{self.em('yan9_tick', ctx.guild)} chín, `iy farm harvest`" if left <= 0
+            state = (f"{self.em('yan10_tick', ctx.guild)} chín, `iy farm harvest`" if left <= 0
                      else f"còn {left // 60} phút {left % 60} giây")
             lines.append(f"{self.em('yan5_seedling', ctx.guild)} "
                          f"{crop['label']}: {state}")
@@ -452,7 +452,7 @@ class Games(commands.Cog):
         if can not in gl.RODS:
             lines = [f"`{k}` {r['label']}: {r['price']:,} Gold • cá hiếm "
                      f"x{r['rare']} • chờ {r['cd']}s"
-                     + (f" {self.em('yan9_tick', ctx.guild)} đang dùng" if data["rod"] == k else
+                     + (f" {self.em('yan10_tick', ctx.guild)} đang dùng" if data["rod"] == k else
                         " (đã có)" if k in data["rods"] else "")
                      for k, r in gl.RODS.items()]
             return await ctx.send(embed=embed(
@@ -957,7 +957,7 @@ class Games(commands.Cog):
                         "Mọi người còn lại +500 Gold.")
                 else:
                     await channel.send(
-                        f"{self.em('yan9_cross', channel.guild)} Tố cáo sai! "
+                        f"{self.em('yan10_cross', channel.guild)} Tố cáo sai! "
                         f"<@{uid}> không phải gián điệp. Gián điệp thật là "
                         f"<@{game['spy']}>, địa điểm **{game['place']}**.")
                 break
@@ -979,7 +979,7 @@ class Games(commands.Cog):
                 "và thắng +1,000 Gold!")
         else:
             await interaction.response.send_message(
-                f"{self.em('yan9_cross', interaction.guild)} Gián điệp "
+                f"{self.em('yan10_cross', interaction.guild)} Gián điệp "
                 f"<@{game['spy']}> đoán sai (**{guess}**), địa điểm thật "
                 f"**{game['place']}**. Dân thắng!")
 
@@ -1166,7 +1166,7 @@ class MineView(discord.ui.View):
             boom = game["done"] and cell in game["mines"]
             button = discord.ui.Button(
                 label="✕" if boom else "✓" if opened else "·",
-                emoji=(discord.PartialEmoji.from_str(cog.em("yan5_bomb")) if boom and cog.em("yan5_bomb").startswith("<") else discord.PartialEmoji.from_str(cog.em("yan9_tick")) if opened and cog.em("yan9_tick").startswith("<") else None),
+                emoji=(discord.PartialEmoji.from_str(cog.em("yan5_bomb")) if boom and cog.em("yan5_bomb").startswith("<") else discord.PartialEmoji.from_str(cog.em("yan10_tick")) if opened and cog.em("yan10_tick").startswith("<") else None),
                 style=(discord.ButtonStyle.danger if boom else
                        discord.ButtonStyle.success if opened else
                        discord.ButtonStyle.secondary),

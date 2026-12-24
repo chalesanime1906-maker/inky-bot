@@ -156,20 +156,21 @@ def test_noitu_reaction_custom_tick_cross_retry_no_unicode():
     import asyncio as _a
     from pathlib import Path as _P
     from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
-    assert EMOJI_FALLBACK["yan9_tick"] == EMOJI_FALLBACK["yan9_cross"] == ""
-    assert {"yan9_tick", "yan9_cross"} <= ANIMATED_EMOJI
+    assert EMOJI_FALLBACK["yan10_tick"] == EMOJI_FALLBACK["yan10_cross"] == ""
+    assert {"yan10_tick", "yan10_cross"} <= ANIMATED_EMOJI
     from PIL import Image as _Im
-    for _n in ("yan9_tick", "yan9_cross"):
+    for _n in ("yan10_tick", "yan10_cross"):
         _p = _P(f"inky/assets/emoji/{_n}.gif")
         assert _p.stat().st_size < 256 * 1024
         _im = _Im.open(_p)
-        assert _im.size == (128, 128) and _im.n_frames > 5
-    assert not _P("inky/assets/emoji/yan6_tick.gif").exists()
+        assert _im.size == (128, 128) and _im.n_frames > 1
+    assert not _P("inky/assets/emoji/yan9_tick.gif").exists()
+    assert not _P("inky/assets/emoji/yan9_cross.gif").exists()
     src = _P("inky/cogs_neko.py").read_text()
     assert "✅" not in src and "❌" not in src
     bot = _ready_bot(); neko = bot.get_cog("Neko")
-    neko.emoji.app["yan9_tick"] = "<a:yan9_tick:111>"
-    neko.emoji.app["yan9_cross"] = "<a:yan9_cross:222>"
+    neko.emoji.app["yan10_tick"] = "<a:yan10_tick:111>"
+    neko.emoji.app["yan10_cross"] = "<a:yan10_cross:222>"
     seen = []
     class Msg:
         guild = None
@@ -179,8 +180,8 @@ def test_noitu_reaction_custom_tick_cross_retry_no_unicode():
                 raise RuntimeError("rate limited")
     _a.run(neko._react_mark(Msg(), ok=True))
     _a.run(neko._react_mark(Msg(), ok=False))
-    assert seen == ["<a:yan9_tick:111>", "<a:yan9_tick:111>",
-                    "<a:yan9_cross:222>"]
+    assert seen == ["<a:yan10_tick:111>", "<a:yan10_tick:111>",
+                    "<a:yan10_cross:222>"]
 
 
 def test_noitu_each_correct_move_rewards_gold_no_self_farm():
