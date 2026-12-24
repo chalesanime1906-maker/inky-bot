@@ -26,14 +26,17 @@ HELP_FIELDS = [
     ("Thông báo & lịch",
      "`/announce` • `/schedule` • `/schedules` • `/unschedule`", False),
     ("Casino", "`/baucua` • `/taixiu` • `/xu-xi cuoc:<số>` xù xì "
-     "30-250k thắng x2 • `iy slot <cược>` • `iy cf <số/all> [ngua/up]` • "
+     "30-250k thắng x2 • `/bj cuoc:<số>` Blackjack Hit/Stand thắng x2, "
+     "blackjack x2.5 • `iy slot <cược>` • `iy cf <số/all> [ngua/up]` • "
      "`iy txx <số> <cược>` • `iy mine <cược> <mìn>`", False),
     ("Farm & cá", "`iy farm` nút trồng/thu/nhổ • `iy farm shop` 4 món "
      "đổi mỗi giờ, refresh 10k • `iy farm buy <1-4> <số>` • đất 1 "
      "ticket • `iy fish` • `iy craft` • `iy army` • `iy boss fight` • "
      "`iy pvp @user` • `/pvptop`", False),
-    ("Party", "`/masoi` ma sói 8-35 • `/spyfall` 3 chế độ Cổ Điển/"
-     "CSBĐ1/CSBĐ2 • `/meono` Mèo Nổ 2-10 người", False),
+    ("Party", "`/masoi` ma sói 8-35 • `/spyfall` Cổ Điển hỏi 5p+vote/"
+     "CSBĐ1 từ khóa gần giống/CSBĐ2 nhiều gián điệp 7-8 vòng • "
+     "`/meono` Mèo Nổ 2-10: Favor/Nope/combo mèo, lượt 60s, "
+     "`nmn stop` dừng khẩn", False),
     ("Giveaway & ticket",
      "`/giveaway` • `/reroll` • `/ticketpanel` • `/pickroles`", False),
 ]

@@ -17,7 +17,7 @@ EXPECTED_COMMANDS = {
     "daily", "bal", "give", "goldtop", "taixiu", "taixiustats", "vua", "me",
     "baucua", "slot", "cf", "txx", "farm", "fish", "craft", "army",
     "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mine",
-    "xu-xi", "meono",
+    "xu-xi", "meono", "bj",
 }
 REMOVED_COMMANDS = {"rank", "top", "quest", "topweek", "level"}
 
@@ -128,7 +128,7 @@ def test_animated_emoji_files_and_names():
     assert "yan12_loading" not in games_src
     assert "_baucua_shake" in games_src
     xuxi_src = games_src.split("async def xuxi_pick")[1].split(
-        "# -- Mèo Nổ")[0]
+        "# -- Blackjack")[0]
     assert "Số dư" not in xuxi_src
 
 
@@ -520,8 +520,8 @@ def test_party_lobby_xuxi_farm_views_layout():
     assert ek1[2].disabled and not ek2[2].disabled
     assert [b.label for b in ek2] == ["Tham Gia", "Rời Phòng",
                                       "Bắt Đầu", "Hủy Phòng"]
-    # View ván mèo nổ 3+3 nút.
-    assert [b.row for b in EkView(games, 1).children] == [0, 0, 0, 1, 1, 1]
+    # View ván mèo nổ: Xem/Đánh/Rút hàng 1, Nope/Bỏ cuộc hàng 2.
+    assert [b.row for b in EkView(games, 1).children] == [0, 0, 0, 1, 1]
     # Farm: nút trồng/thu/nhổ/đất; shop Mua[1-4] một hàng + Refresh.
     user = {"_id": "1", "gold": 0}
     farm_btns = FarmView(games, 1, user).children
@@ -853,3 +853,56 @@ def test_cf_owo_spin_message_edited_to_result():
         assert bot.store.user(930001)["gold"] == 0
     finally:
         cg.gl.coinflip, cg.CF_SPIN_SECONDS = real_flip, real_sleep
+
+
+def test_meono_board_blackjack_spy_views():
+    from inky import games_logic as gl
+    from inky.cogs_games import BlackjackView, EkView, SpyView
+    import random
+    bot = _ready_bot()
+    games = bot.get_cog("Games")
+    # /meono gọi thẳng mở lobby (không phải group), iy meono stop dừng khẩn.
+    meono = bot.get_command("meono")
+    assert meono is not None
+    slash_meono = next(c for c in bot.tree.get_commands()
+                       if c.name == "meono")
+    assert [p.name for p in slash_meono.parameters] == ["hanh_dong"]
+    assert bot.get_command("blackjack") is bot.get_command("bj")
+    # Bàn Mèo Nổ: nút Xem/Đánh/Rút (số lượt)/Nope/Bỏ cuộc.
+    state = gl.ek_new([1, 2, 3], random.Random(5))
+    state["turns_left"] = 2
+    games._ek[4242] = state
+    labels = [b.label for b in EkView(games, 4242, state).children]
+    assert labels == ["🎴 Xem bài", "🃏 Đánh bài",
+                      "⬇️ Rút bài (còn 2 lượt)", "🚫 Nope", "🏳️ Bỏ cuộc"]
+    embed = games.ek_embed(4242)
+    assert embed.title.startswith("💣 Mèo Nổ - Lượt của")
+    assert "Bộ bài còn" in embed.description
+    assert "Hướng vòng" in embed.description
+    assert "Chồng bỏ" in embed.description
+    assert "Gỡ Bom x1" in embed.description
+    # Đang chờ Nope: nút Nope bật, Đánh/Rút tắt.
+    state["hands"]["1"] = ["bo_luot"]
+    assert gl.ek_declare(state, 1, "bo_luot") is None
+    view = EkView(games, 4242, state)
+    disabled = {b.label: b.disabled for b in view.children}
+    assert disabled["🚫 Nope"] is False
+    assert disabled["🃏 Đánh bài"] is True
+    assert "Chờ Nope" in games.ek_embed(4242).description
+    games._ek.pop(4242, None)
+    # Blackjack: embed dealer lá úp + nút Hit/Stand.
+    game = gl.bj_new(1000, deck=["5♠", "9♥", "6♦", "7♣", "10♠", "2♥"])
+    bj_labels = [b.label for b in BlackjackView(games, 1, game).children]
+    assert bj_labels == ["🃏 Rút thêm (Hit)", "✋ Dằn bài (Stand)"]
+    bj_embed = games.bj_embed(1, game)
+    assert "🂠" in bj_embed.description and "tổng **?**" in bj_embed.description
+    assert "Cược giữ: **1,000**" in bj_embed.description
+    revealed = games.bj_embed(1, game, reveal=True,
+                              result="🏆 **Thắng!** Nhận **2,000**")
+    assert "🂠" not in revealed.description
+    # Spyfall CSBĐ1 không có nút đoán địa điểm, Cổ Điển có.
+    spy_labels = [b.label for b in SpyView(games, 1, [1, 2, 3],
+                                           show_guess=False).children]
+    assert not any("Đoán địa điểm" in label for label in spy_labels)
+    spy_labels = [b.label for b in SpyView(games, 1, [1, 2, 3]).children]
+    assert any("Đoán địa điểm" in label for label in spy_labels)

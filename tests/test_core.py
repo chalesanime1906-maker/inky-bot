@@ -462,15 +462,16 @@ def test_xuxi_meono_spy_modes_farm_shop():
     assert state["turns_left"] == 2
     err, _ = gl.ek_play(state, 2, "xao_bai")
     assert err is not None  # chưa tới lượt
-    # Spyfall 3 chế độ: đồng phạm + thời gian.
+    # Spyfall 3 chế độ đúng luật mới (chi tiết ở test riêng bên dưới).
     classic = gl.spy_assign_mode([1, 2, 3, 4], "classic", random.Random(1))
-    assert classic["accomplice"] is None and classic["seconds"] == 480
+    assert classic["spies"] == [classic["spy"]]
+    assert classic["discuss"] == 300 and classic["max_players"] == 12
     csbd1 = gl.spy_assign_mode([1, 2, 3, 4], "csbd1", random.Random(1))
-    assert csbd1["accomplice"] not in (None, csbd1["spy"])
-    assert csbd1["seconds"] == 480
-    csbd2 = gl.spy_assign_mode([1, 2, 3, 4], "csbd2", random.Random(1))
-    assert csbd2["accomplice"] not in (None, csbd2["spy"])
-    assert csbd2["seconds"] == 600
+    assert len(csbd1["spies"]) == 1 and csbd1["discuss"] == 300
+    assert csbd1["keyword"] != csbd1["spy_keyword"]
+    csbd2 = gl.spy_assign_mode(list(range(8)), "csbd2", random.Random(1))
+    assert len(csbd2["spies"]) == 3 and csbd2["rounds"] == 8
+    assert csbd2["discuss"] == 60 and csbd2["vote_seconds"] == 60
     # Ma sói tự chọn role vẫn cân bằng.
     roles = gl.ww_assign_prefs(
         list(range(8)), {0: "soi", 1: "soi", 2: "tien_tri"},
@@ -498,3 +499,154 @@ def test_xuxi_meono_spy_modes_farm_shop():
     farm["seeds"]["lua"] = 1
     assert gl.plant(user, "lua", 1000) is None
     assert gl.uproot(user, 0) == "lua" and farm["plots"] == []
+
+
+def test_meono_favor_nope_combo_attack_surrender():
+    from inky import games_logic as gl
+    import random
+    rng = random.Random(7)
+    # Bộ bài đủ lá mới: Favor/Nope/5 loại mèo combo.
+    state = gl.ek_new([1, 2, 3], random.Random(3), now=1000)
+    assert state["direction"] == 1 and state["pending"] is None
+    assert state["stats"]["1"] == {"draws": 0, "turns": 0}
+    # Favor bị Nope chặn: không cướp được, lá Favor vào chồng bỏ.
+    state["hands"] = {"1": ["favor", "go_bom"], "2": ["nope", "meo_dua"],
+                      "3": ["bo_luot"]}
+    assert gl.ek_declare(state, 1, "favor", target=2) is None
+    assert gl.ek_draw(state, 1) [0] is not None  # đang chờ Nope
+    assert gl.ek_nope(state, 2) is None
+    assert gl.ek_nope(state, 2) is not None  # không tự chồng Nope
+    event = gl.ek_resolve_pending(state, rng)
+    assert event["blocked"] is True and event["info"] is None
+    assert state["hands"]["2"] == ["meo_dua"]
+    assert "favor" in state["discard"] and "nope" in state["discard"]
+    # Nope chồng Nope: hiệu ứng sống lại, Favor cướp được lá.
+    state["hands"] = {"1": ["favor", "nope"], "2": ["nope", "meo_taco"],
+                      "3": ["bo_luot"]}
+    assert gl.ek_declare(state, 1, "favor", target=2) is None
+    assert gl.ek_nope(state, 2) is None
+    assert gl.ek_nope(state, 1) is None  # người đánh chồng Nope lại
+    event = gl.ek_resolve_pending(state, rng)
+    assert event["blocked"] is False and event["info"] == "meo_taco"
+    assert "meo_taco" in state["hands"]["1"]
+    # Combo 2 mèo giống cướp lá ngẫu nhiên; 1 lá mèo không đánh được.
+    state["hands"]["1"] = ["meo_dua", "meo_dua", "meo_taco"]
+    state["hands"]["3"] = ["xao_bai", "go_bom"]
+    assert gl.ek_declare(state, 1, "meo_taco", target=3) is not None
+    assert gl.ek_declare(state, 1, "meo_dua", target=3) is None
+    event = gl.ek_resolve_pending(state, rng)
+    assert event["combo"] is True and event["info"] in ("xao_bai", "go_bom")
+    assert len(state["hands"]["3"]) == 1
+    assert state["discard"].count("meo_dua") == 2
+    # Attack cộng lượt rút: 1 -> người kế nợ 2, bị Attack tiếp -> nợ 4.
+    state["hands"]["1"] = ["tan_cong"]
+    assert gl.ek_play(state, 1, "tan_cong", rng)[0] is None
+    assert gl.ek_current(state) == 2 and state["turns_left"] == 2
+    state["hands"]["2"] = ["tan_cong"]
+    assert gl.ek_play(state, 2, "tan_cong", rng)[0] is None
+    assert gl.ek_current(state) == 3 and state["turns_left"] == 4
+    # Skip giảm nợ lượt rút thay vì qua người.
+    state["hands"]["3"] = ["bo_luot"]
+    assert gl.ek_play(state, 3, "bo_luot", rng)[0] is None
+    assert gl.ek_current(state) == 3 and state["turns_left"] == 3
+    # Rút bài ghi thống kê draws/turns.
+    state["deck"] = ["xao_bai"]
+    err, event = gl.ek_draw(state, 3, rng)
+    assert err is None and event == "safe:xao_bai"
+    assert state["stats"]["3"]["draws"] == 1
+    assert state["stats"]["3"]["turns"] >= 1
+    # Bỏ cuộc: rời ván, còn 1 người thì thắng; cấm chơi đếm ngược.
+    assert gl.ek_surrender(state, 2) is None
+    assert 2 not in state["alive"] and state["winner"] is None
+    assert gl.ek_surrender(state, 3) is None
+    assert state["winner"] == 1 and state["surrendered"] == [2, 3]
+    user = {"_id": "2", "gold": 5000, "ek_ban_until": 1300}
+    assert gl.ek_ban_left(user, 1000) == 300
+    assert gl.ek_ban_left(user, 1400) == 0
+    gl.ek_record_stats(user, state, 2)
+    assert user["ek_stats"]["games"] == 1
+    assert user["ek_stats"]["surrenders"] == 1
+    assert user["ek_stats"]["wins"] == 0
+    # Hằng số phạt/cấm/lượt đúng yêu cầu.
+    assert gl.EK_SURRENDER_PENALTY == 2000
+    assert gl.EK_BAN_SECONDS == 300 and gl.EK_TURN_SECONDS == 60
+
+
+def test_spyfall_modes_rules():
+    from inky import games_logic as gl
+    import random
+    # Cổ Điển: tối đa 12, 1 gián điệp, hỏi 5p + vote 1p, 1 vòng.
+    cfg = gl.SPY_MODES["classic"]
+    assert (cfg["max"], cfg["discuss"], cfg["vote"], cfg["rounds"]) \
+        == (12, 300, 60, 1)
+    # CSBĐ1: từ khóa gần giống, gián điệp cầm từ lệch, 5p + vote 1 vòng.
+    game = gl.spy_assign_mode(list(range(6)), "csbd1", random.Random(2))
+    assert len(game["spies"]) == 1 and game["rounds"] == 1
+    assert (game["keyword"], game["spy_keyword"]) in gl.SPY_KEYWORD_PAIRS
+    # CSBĐ2: tối đa 10, gián điệp 4-5:1, 6-7:2, 8-10:3; 7-8 vòng.
+    assert gl.SPY_MODES["csbd2"]["max"] == 10
+    assert [gl.spy_spy_count("csbd2", n) for n in (4, 5, 6, 7, 8, 10)] \
+        == [1, 1, 2, 2, 3, 3]
+    assert gl.spy_rounds("csbd2", 4) == 7
+    assert gl.spy_rounds("csbd2", 7) == 7
+    assert gl.spy_rounds("csbd2", 8) == 8
+    assert gl.spy_rounds("csbd2", 10) == 8
+    for n in (4, 6, 10):
+        game = gl.spy_assign_mode(list(range(n)), "csbd2",
+                                  random.Random(n))
+        assert len(game["spies"]) == gl.spy_spy_count("csbd2", n)
+        assert game["discuss"] == 60 and game["vote_seconds"] == 60
+    # Tally vote: nhiều phiếu nhất thắng, hòa thì không ai bị loại.
+    assert gl.spy_tally({1: 3, 2: 3, 3: 1}, [1, 2, 3]) == 3
+    assert gl.spy_tally({1: 3, 2: 1}, [1, 2, 3]) is None
+    assert gl.spy_tally({}, [1, 2, 3]) is None
+    assert gl.spy_tally({9: 3, 1: 2}, [1, 2, 3]) == 2  # phiếu người ngoài bỏ
+
+
+def test_blackjack_logic():
+    from inky import games_logic as gl
+    import random
+    # Điểm Át mềm/cứng, blackjack tự nhiên.
+    assert gl.bj_value(["A♠", "K♥"]) == 21
+    assert gl.bj_is_blackjack(["A♠", "K♥"])
+    assert gl.bj_value(["A♠", "6♥"]) == 17
+    assert gl.bj_value(["A♠", "6♥", "9♦"]) == 16
+    assert gl.bj_value(["10♠", "6♥", "9♦"]) == 25
+    # Chia bài: deck pop từ cuối, người 2 lá, dealer 2 lá (lá đầu úp).
+    game = gl.bj_new(1000, deck=["5♠", "9♥", "6♦", "7♣", "10♠", "2♥"])
+    assert game["player"] == ["2♥", "10♠"]
+    assert game["dealer"] == ["7♣", "6♦"]
+    # Hit tới 21 / bust.
+    assert gl.bj_hit(game) == "21" and gl.bj_value(game["player"]) == 21
+    game = gl.bj_new(1000, deck=["10♦", "9♦", "7♣", "6♥", "10♠"])
+    assert gl.bj_hit(game) == "bust"
+    assert gl.bj_outcome(game) == "lose"
+    assert gl.bj_payout(1000, "lose") == 0
+    # Dealer rút tới >=17, đứng ở 17.
+    game = {"bet": 1000, "deck": ["5♠", "4♥"], "player": ["10♠", "9♥"],
+            "dealer": ["6♦", "10♣"], "done": False, "outcome": None}
+    gl.bj_dealer_play(game)
+    assert gl.bj_value(game["dealer"]) == 20
+    assert gl.bj_outcome(game) == "lose"  # 19 < 20
+    game["dealer"] = ["A♦", "6♣"]  # soft 17 đứng
+    game["deck"] = ["5♠"]
+    gl.bj_dealer_play(game)
+    assert game["dealer"] == ["A♦", "6♣"]
+    assert gl.bj_outcome(game) == "win"  # 19 > 17
+    # Dealer bust, hòa, blackjack x2.5, thắng x2, hòa hoàn vốn.
+    game["dealer"] = ["10♦", "6♣", "9♠"]
+    assert gl.bj_outcome(game) == "win"
+    game["player"] = ["10♠", "8♥"]
+    game["dealer"] = ["10♦", "8♣"]
+    assert gl.bj_outcome(game) == "push"
+    assert gl.bj_payout(1000, "push") == 1000
+    assert gl.bj_payout(1000, "win") == 2000
+    assert gl.bj_payout(1000, "blackjack") == 2500
+    game["player"] = ["A♠", "K♥"]
+    game["dealer"] = ["10♦", "7♣"]
+    assert gl.bj_outcome(game) == "blackjack"
+    game["dealer"] = ["A♦", "Q♣"]
+    assert gl.bj_outcome(game) == "push"
+    # Bộ bài đủ 52 lá không trùng.
+    deck = gl.bj_deck(random.Random(1))
+    assert len(deck) == 52 and len(set(deck)) == 52

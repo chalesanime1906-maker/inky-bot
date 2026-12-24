@@ -528,17 +528,51 @@ SPY_PLACES = ("Bệnh viện", "Trường học", "Sân bay", "Nhà hàng", "Bã
               "Rạp chiếu phim", "Chợ đêm", "Thư viện", "Khách sạn",
               "Trạm vũ trụ", "Tàu ngầm", "Casino", "Sở thú", "Nhà thờ",
               "Phòng gym", "Quán cà phê", "Động Yan của Inky")
-SPY_SECONDS = 8 * 60
-# 3 chế độ như Neko: cổ điển / CSBĐ 1 (1 vòng, có đồng phạm) /
-# CSBĐ 2 (nhiều vòng, có đồng phạm).
+# CSBĐ1: dân nhận từ khóa chính, gián điệp nhận từ gần giống (kiểu
+# "người lạ" cầm từ lệch) — thảo luận để tìm người cầm từ khác.
+SPY_KEYWORD_PAIRS = (
+    ("bãi biển", "bể bơi"), ("cà phê", "trà sữa"), ("máy bay", "tàu hỏa"),
+    ("bệnh viện", "phòng khám"), ("trường học", "thư viện"),
+    ("chợ đêm", "siêu thị"), ("rạp chiếu phim", "nhà hát"),
+    ("khách sạn", "homestay"), ("sở thú", "công viên"),
+    ("phòng gym", "sân bóng"), ("tàu ngầm", "thuyền buồm"),
+    ("casino", "quán game"), ("nhà hàng", "quán ăn"),
+    ("sân bay", "bến xe"), ("núi", "đồi"), ("sông", "hồ"),
+    ("mèo", "hổ"), ("xe máy", "xe đạp"), ("điện thoại", "máy tính bảng"),
+    ("bánh mì", "bánh bao"),
+)
+# 3 chế độ đúng mẫu Neko/Kitsune:
+# - classic: tối đa 12, 1 gián điệp không biết địa điểm, hỏi 5p -> vote.
+# - csbd1: từ khóa gần giống, 1 gián điệp, thảo luận 5p -> vote 1 vòng.
+# - csbd2: tối đa 10, nhiều gián điệp theo số người, 7-8 vòng
+#   (1p thảo luận + 1p vote loại 1 người mỗi vòng).
 SPY_MODES = {
-    "classic": {"label": "Cổ Điển", "seconds": 8 * 60,
-                "accomplice": False, "rounds": 1},
-    "csbd1": {"label": "CSBĐ 1 (1 Vòng)", "seconds": 8 * 60,
-              "accomplice": True, "rounds": 1},
-    "csbd2": {"label": "CSBĐ 2 (Nhiều Vòng)", "seconds": 10 * 60,
-              "accomplice": True, "rounds": 0},  # 0 = nhiều vòng
+    "classic": {"label": "Cổ Điển", "min": 3, "max": 12,
+                "discuss": 5 * 60, "vote": 60, "rounds": 1},
+    "csbd1": {"label": "CSBĐ 1 (1 Vòng)", "min": 3, "max": 12,
+              "discuss": 5 * 60, "vote": 60, "rounds": 1},
+    "csbd2": {"label": "CSBĐ 2 (Nhiều Vòng)", "min": 4, "max": 10,
+              "discuss": 60, "vote": 60, "rounds": 8},
 }
+SPY_SECONDS = SPY_MODES["classic"]["discuss"]
+
+
+def spy_spy_count(mode: str, players: int) -> int:
+    """Số gián điệp: CSBĐ2 4-5 người:1, 6-7:2, 8-10:3; còn lại 1."""
+    if mode != "csbd2":
+        return 1
+    if players <= 5:
+        return 1
+    if players <= 7:
+        return 2
+    return 3
+
+
+def spy_rounds(mode: str, players: int) -> int:
+    """CSBĐ2 chơi 7 vòng khi ít người, 8 vòng khi từ 8 người."""
+    if mode != "csbd2":
+        return 1
+    return 8 if players >= 8 else 7
 
 
 def spy_assign(player_ids: list[int], rng=None) -> tuple[int, str]:
@@ -548,17 +582,35 @@ def spy_assign(player_ids: list[int], rng=None) -> tuple[int, str]:
 
 def spy_assign_mode(player_ids: list[int], mode: str = "classic",
                     rng=None) -> dict:
-    """{spy, accomplice|None, place, mode, seconds} theo chế độ."""
+    """Chia vai theo chế độ. ``spies`` là danh sách gián điệp (``spy``
+    giữ gián điệp đầu tiên cho code cũ); CSBĐ1 kèm cặp từ khóa."""
     rng = rng or random
-    cfg = SPY_MODES.get(mode, SPY_MODES["classic"])
+    mode = mode if mode in SPY_MODES else "classic"
+    cfg = SPY_MODES[mode]
     ids = list(player_ids)
     rng.shuffle(ids)
-    return {"spy": ids[0],
-            "accomplice": ids[1] if cfg["accomplice"] and len(ids) > 2
-            else None,
+    spies = ids[:spy_spy_count(mode, len(ids))]
+    keyword, spy_keyword = rng.choice(SPY_KEYWORD_PAIRS)
+    return {"spy": spies[0], "spies": spies, "accomplice": None,
             "place": rng.choice(SPY_PLACES),
-            "mode": mode if mode in SPY_MODES else "classic",
-            "seconds": cfg["seconds"]}
+            "keyword": keyword, "spy_keyword": spy_keyword,
+            "mode": mode, "seconds": cfg["discuss"],
+            "discuss": cfg["discuss"], "vote_seconds": cfg["vote"],
+            "rounds": spy_rounds(mode, len(ids)),
+            "max_players": cfg["max"]}
+
+
+def spy_tally(votes: dict, alive: list) -> int | None:
+    """Người nhiều phiếu nhất trong vòng vote; hòa/không phiếu -> None."""
+    counts: dict[int, int] = {}
+    for voter, target in votes.items():
+        if voter in alive and target in alive:
+            counts[target] = counts.get(target, 0) + 1
+    if not counts:
+        return None
+    top = max(counts.values())
+    winners = [u for u, c in counts.items() if c == top]
+    return winners[0] if len(winners) == 1 else None
 
 
 # -- Mine (dò mìn cược Gold) ---------------------------------------------------------
@@ -603,28 +655,46 @@ def mine_cashout(game: dict) -> int:
 
 # -- Mèo Nổ (Exploding Kittens, kênh neko・bùm) --------------------------------
 EK_MIN, EK_MAX, EK_LOBBY_SECONDS = 2, 10, 120
+EK_TURN_SECONDS = 60        # mỗi lượt 60 giây, hết giờ tự rút (AFK)
+EK_NOPE_SECONDS = 10        # cửa sổ chờ Nope sau khi đánh bài
+EK_SURRENDER_PENALTY = 2_000
+EK_BAN_SECONDS = 5 * 60     # bỏ cuộc cấm chơi 5 phút
 EK_CARDS = {
     "meo_no": "Mèo Nổ",
     "go_bom": "Gỡ Bom",
-    "xem_truoc": "Xem Trước",
-    "bo_luot": "Bỏ Lượt",
-    "xao_bai": "Xáo Bài",
-    "tan_cong": "Tấn Công",
-    "meo": "Mèo Thường",
+    "xem_truoc": "Xem Trước (See the Future)",
+    "bo_luot": "Bỏ Lượt (Skip)",
+    "xao_bai": "Xáo Bài (Shuffle)",
+    "tan_cong": "Tấn Công (Attack)",
+    "favor": "Xin Lá (Favor)",
+    "nope": "Chặn (Nope)",
+    "meo_dua": "Mèo Dưa Hấu",
+    "meo_taco": "Mèo Taco",
+    "meo_khoai": "Mèo Khoai Tây",
+    "meo_cau_vong": "Mèo Cầu Vồng",
+    "meo_rieng": "Mèo Sầu Riêng",
+    "meo": "Mèo Thường",  # ván cũ còn lá này thì vẫn hiển thị được
 }
-EK_PLAYABLE = ("xem_truoc", "bo_luot", "xao_bai", "tan_cong")
+EK_CATS = ("meo_dua", "meo_taco", "meo_khoai", "meo_cau_vong", "meo_rieng")
+EK_PLAYABLE = ("xem_truoc", "bo_luot", "xao_bai", "tan_cong", "favor")
+EK_TARGETED = ("favor",)  # + combo 2 mèo giống nhau
 
 
-def ek_new(player_ids: list[int], rng=None) -> dict:
+def ek_new(player_ids: list[int], rng=None, now: float | None = None) -> dict:
     """Ván Mèo Nổ: mỗi người 4 bài + 1 Gỡ Bom, bộ bài có (n-1) Mèo Nổ.
 
-    State thuần dict/list (id dạng str trong hands) để test/lưu được.
-    ``turn`` là index trong ``alive``; ``turns_left`` >1 khi bị Tấn Công.
+    State thuần dict/list (id dạng str trong hands/stats) để test được.
+    ``turn`` là index trong ``alive``, ``direction`` hướng vòng (+1),
+    ``turns_left`` số lượt rút còn nợ (Tấn Công cộng dồn 2/4),
+    ``pending`` là bài đang chờ cửa sổ Nope, ``log`` hành động gần đây,
+    ``stats`` rút/lượt từng người cho bảng kết thúc.
     """
     rng = rng or random
     players = list(player_ids)
     deck = (["xem_truoc"] * 5 + ["bo_luot"] * 5 + ["xao_bai"] * 4
-            + ["tan_cong"] * 4 + ["meo"] * 12 + ["go_bom"] * 2)
+            + ["tan_cong"] * 4 + ["favor"] * 4 + ["nope"] * 5
+            + [cat for cat in EK_CATS for _ in range(4)]
+            + ["go_bom"] * 2)
     rng.shuffle(deck)
     hands = {}
     for uid in players:
@@ -632,8 +702,12 @@ def ek_new(player_ids: list[int], rng=None) -> dict:
     deck += ["meo_no"] * (len(players) - 1)
     rng.shuffle(deck)
     return {"players": players, "alive": list(players), "hands": hands,
-            "deck": deck, "discard": [], "turn": 0, "turns_left": 1,
-            "winner": None}
+            "deck": deck, "discard": [], "turn": 0, "direction": 1,
+            "turns_left": 1, "winner": None, "pending": None,
+            "log": [], "surrendered": [], "afk": [],
+            "started_at": now if now is not None else time.time(),
+            "stats": {str(uid): {"draws": 0, "turns": 0}
+                      for uid in players}}
 
 
 def ek_current(state: dict):
@@ -642,80 +716,340 @@ def ek_current(state: dict):
     return state["alive"][state["turn"] % len(state["alive"])]
 
 
-def _ek_advance(state: dict, extra_turns: int = 0) -> None:
-    """Kết thúc 1 lượt: còn turns_left thì cùng người đi tiếp."""
-    if state["turns_left"] > 1 and not extra_turns:
+def _ek_log(state: dict, text: str) -> None:
+    state.setdefault("log", []).append(text)
+    del state["log"][:-8]
+
+
+def _ek_next_index(state: dict, idx: int) -> int:
+    return (idx + state.get("direction", 1)) % len(state["alive"])
+
+
+def _ek_advance(state: dict, next_turns: int | None = None) -> None:
+    """Kết thúc 1 lượt rút: còn nợ lượt thì cùng người đi tiếp, hết nợ
+    thì chuyển người kế theo hướng vòng. ``next_turns`` ép số lượt rút
+    người kế phải chịu (Tấn Công 2/4)."""
+    if next_turns is None and state["turns_left"] > 1:
         state["turns_left"] -= 1
         return
-    state["turn"] = (state["turn"] + 1) % len(state["alive"])
-    state["turns_left"] = 1 + extra_turns
+    state["turn"] = _ek_next_index(state, state["turn"])
+    state["turns_left"] = next_turns if next_turns is not None else 1
+    current = ek_current(state)
+    if current is not None:
+        stats = state.setdefault("stats", {}).setdefault(
+            str(current), {"draws": 0, "turns": 0})
+        stats["turns"] += 1
 
 
-def ek_play(state: dict, uid, card: str, rng=None) -> tuple[str | None, object]:
-    """Đánh 1 lá bài hành động. Trả (lỗi, thông tin phụ).
+def ek_declare(state: dict, uid, card: str, target=None):
+    """Tuyên bố đánh bài -> vào cửa sổ chờ Nope, chưa áp hiệu ứng.
 
-    xem_truoc -> list 3 lá trên cùng; xao_bai/bo_luot/tan_cong -> None.
-    Bỏ Lượt/Tấn Công kết thúc lượt không rút bài; Tấn Công bắt người
-    kế tiếp đi 2 lượt.
+    ``card`` là lá hành động, hoặc 1 loại mèo khi đánh combo 2 lá giống
+    nhau cướp lá ngẫu nhiên của ``target``. Trả lỗi hoặc None.
+    """
+    if state.get("winner") is not None:
+        return "Ván kết thúc rồi."
+    if state.get("pending"):
+        return "Đang chờ Nope cho lá trước, chờ chút đã."
+    if ek_current(state) != uid:
+        return "Chưa tới lượt cậu."
+    hand = state["hands"].get(str(uid), [])
+    combo = card in EK_CATS
+    if combo:
+        if hand.count(card) < 2:
+            return f"Cần 2 lá {EK_CARDS[card]} giống nhau mới cướp được."
+        cards = [card, card]
+    elif card in EK_PLAYABLE:
+        if card not in hand:
+            return f"Cậu không có lá {EK_CARDS[card]}."
+        cards = [card]
+    else:
+        return "Lá này không đánh được."
+    if combo or card in EK_TARGETED:
+        if target is None or target == uid or target not in state["alive"]:
+            return "Chọn một người còn sống khác để nhắm vào nhé."
+        if not state["hands"].get(str(target)):
+            return "Người đó hết bài rồi, chọn người khác nhé."
+    for c in cards:
+        hand.remove(c)
+    state["pending"] = {"actor": uid, "card": card, "cards": cards,
+                        "target": target, "combo": combo,
+                        "nopes": 0, "last_nope_by": None}
+    _ek_log(state, f"<@{uid}> đánh {EK_CARDS[card]}"
+            + (" x2 (combo cướp lá)" if combo else "")
+            + (f" → <@{target}>" if target else "")
+            + ", chờ Nope...")
+    return None
+
+
+def ek_nope(state: dict, uid):
+    """Đánh Nope chặn lá đang chờ; Nope chồng Nope thì hiệu ứng sống lại.
+
+    Ai còn sống cũng Nope được trừ người vừa Nope ngay trước (không tự
+    chồng lên chính mình). Trả lỗi hoặc None.
+    """
+    pending = state.get("pending")
+    if not pending:
+        return "Không có lá nào đang chờ để chặn."
+    if uid not in state["alive"]:
+        return "Cậu không còn trong ván."
+    if pending.get("last_nope_by") == uid:
+        return "Cậu vừa Nope rồi, chờ người khác chồng Nope đã."
+    hand = state["hands"].get(str(uid), [])
+    if "nope" not in hand:
+        return "Cậu không có lá Chặn (Nope)."
+    hand.remove("nope")
+    state["discard"].append("nope")
+    pending["nopes"] += 1
+    pending["last_nope_by"] = uid
+    _ek_log(state, f"<@{uid}> đánh Nope (x{pending['nopes']})!")
+    return None
+
+
+def ek_resolve_pending(state: dict, rng=None) -> dict | None:
+    """Hết cửa sổ Nope: áp hiệu ứng nếu số Nope chẵn, lẻ thì bị chặn.
+
+    Trả dict sự kiện {card, actor, target, blocked, info} — info là
+    3 lá trên cùng với Xem Trước, lá cướp được với Favor/combo.
     """
     rng = rng or random
-    if state.get("winner") is not None:
-        return "Ván kết thúc rồi.", None
-    if ek_current(state) != uid:
-        return "Chưa tới lượt cậu.", None
-    if card not in EK_PLAYABLE:
-        return "Lá này không đánh được.", None
-    hand = state["hands"].get(str(uid), [])
-    if card not in hand:
-        return f"Cậu không có lá {EK_CARDS[card]}.", None
-    hand.remove(card)
-    state["discard"].append(card)
+    pending = state.pop("pending", None)
+    if not pending:
+        return None
+    actor, card, target = pending["actor"], pending["card"], pending["target"]
+    state["discard"].extend(pending["cards"])
+    event = {"card": card, "actor": actor, "target": target,
+             "combo": pending["combo"], "blocked": pending["nopes"] % 2 == 1,
+             "info": None}
+    if event["blocked"]:
+        _ek_log(state, f"{EK_CARDS[card]} của <@{actor}> bị Nope chặn!")
+        return event
+    if pending["combo"] or card == "favor":
+        victim_hand = state["hands"].get(str(target), [])
+        if victim_hand:
+            stolen = victim_hand.pop(rng.randrange(len(victim_hand)))
+            state["hands"].setdefault(str(actor), []).append(stolen)
+            event["info"] = stolen
+            _ek_log(state, f"<@{actor}> cướp 1 lá của <@{target}>.")
+        return event
     if card == "xem_truoc":
-        return None, list(reversed(state["deck"][-3:]))
-    if card == "xao_bai":
+        event["info"] = list(reversed(state["deck"][-3:]))
+        _ek_log(state, f"<@{actor}> xem 3 lá trên cùng.")
+    elif card == "xao_bai":
         rng.shuffle(state["deck"])
-        return None, None
-    if card == "bo_luot":
+        _ek_log(state, f"<@{actor}> đã Xáo Bài.")
+    elif card == "bo_luot":
+        _ek_log(state, f"<@{actor}> Bỏ Lượt, không rút bài.")
         _ek_advance(state)
-        return None, None
-    # tan_cong: bỏ hết lượt còn lại của mình, người sau đi thêm 1 lượt
-    state["turns_left"] = 1
-    _ek_advance(state, extra_turns=1)
-    return None, None
+    elif card == "tan_cong":
+        # Người kế chịu gấp đôi số lượt rút mình còn nợ: 1->2, 2->4.
+        owed = state["turns_left"] * 2
+        _ek_log(state, f"<@{actor}> Tấn Công! Người kế phải rút "
+                       f"{owed} lượt.")
+        _ek_advance(state, next_turns=owed)
+    return event
+
+
+def ek_play(state: dict, uid, card: str, rng=None, target=None):
+    """Đánh bài áp ngay không chờ Nope (giữ cho test/caller cũ).
+
+    Trả (lỗi, info): Xem Trước -> 3 lá trên cùng, Favor/combo -> lá
+    cướp được, còn lại None.
+    """
+    error = ek_declare(state, uid, card, target=target)
+    if error:
+        return error, None
+    event = ek_resolve_pending(state, rng)
+    return None, event["info"] if event else None
 
 
 def ek_draw(state: dict, uid, rng=None) -> tuple[str | None, str | None]:
     """Rút 1 lá kết thúc lượt. Trả (lỗi, sự kiện).
 
-    Sự kiện: 'safe:<card>' rút thường, 'defused' gỡ bom thành công
-    (Mèo Nổ nhét lại ngẫu nhiên vào bộ bài), 'boom' bị loại,
-    'win' người rút là người sống sót cuối cùng sau sự kiện này.
+    Sự kiện: 'safe:<card>', 'defused' (gỡ bom, Mèo Nổ nhét lại bộ bài),
+    'boom' bị loại, 'win' ván kết thúc sau cú nổ này.
     """
     rng = rng or random
     if state.get("winner") is not None:
         return "Ván kết thúc rồi.", None
+    if state.get("pending"):
+        return "Đang chờ Nope, chưa rút được.", None
     if ek_current(state) != uid:
         return "Chưa tới lượt cậu.", None
     if not state["deck"]:
         return "Bộ bài hết rồi.", None
+    stats = state.setdefault("stats", {}).setdefault(
+        str(uid), {"draws": 0, "turns": 0})
+    stats["draws"] += 1
+    if stats["turns"] == 0:
+        stats["turns"] = 1
     card = state["deck"].pop()
     hand = state["hands"].setdefault(str(uid), [])
     if card != "meo_no":
         hand.append(card)
+        _ek_log(state, f"<@{uid}> rút 1 lá.")
         _ek_advance(state)
         return None, f"safe:{card}"
     if "go_bom" in hand:
         hand.remove("go_bom")
         state["discard"].append("go_bom")
         state["deck"].insert(rng.randrange(len(state["deck"]) + 1), "meo_no")
+        _ek_log(state, f"<@{uid}> rút Mèo Nổ nhưng Gỡ Bom kịp!")
         _ek_advance(state)
         return None, "defused"
     state["discard"].append("meo_no")
+    state["discard"].extend(hand)
+    state["hands"][str(uid)] = []
     idx = state["alive"].index(uid)
     state["alive"].remove(uid)
+    _ek_log(state, f"💥 <@{uid}> rút phải Mèo Nổ, bị loại!")
     if len(state["alive"]) == 1:
         state["winner"] = state["alive"][0]
         return None, "win"
     state["turn"] = idx % len(state["alive"])
     state["turns_left"] = 1
+    current = ek_current(state)
+    state["stats"].setdefault(str(current),
+                              {"draws": 0, "turns": 0})["turns"] += 1
     return None, "boom"
+
+
+def ek_surrender(state: dict, uid) -> str | None:
+    """Bỏ cuộc: rời ván, bài vào chồng bỏ. Phạt Gold/cấm chơi do cog lo.
+
+    Trả lỗi hoặc None; còn 1 người thì người đó thắng (kể cả 1v1 —
+    anti-abuse: không thưởng Gold, chỉ ghi thống kê).
+    """
+    if state.get("winner") is not None:
+        return "Ván kết thúc rồi."
+    if uid not in state["alive"]:
+        return "Cậu không còn trong ván."
+    pending = state.get("pending")
+    if pending and pending["actor"] == uid:
+        state["discard"].extend(pending["cards"])
+        state["pending"] = None
+    was_current = ek_current(state) == uid
+    idx = state["alive"].index(uid)
+    state["discard"].extend(state["hands"].get(str(uid), []))
+    state["hands"][str(uid)] = []
+    state["alive"].remove(uid)
+    state.setdefault("surrendered", []).append(uid)
+    _ek_log(state, f"🏳️ <@{uid}> bỏ cuộc.")
+    if len(state["alive"]) == 1:
+        state["winner"] = state["alive"][0]
+    elif was_current:
+        state["turn"] = idx % len(state["alive"])
+        state["turns_left"] = 1
+        current = ek_current(state)
+        state["stats"].setdefault(str(current),
+                                  {"draws": 0, "turns": 0})["turns"] += 1
+    elif idx < state["turn"]:
+        state["turn"] -= 1
+    return None
+
+
+def ek_ban_left(user: dict, now: float) -> int:
+    """Giây cấm Mèo Nổ còn lại vì bỏ cuộc (0 = chơi được)."""
+    return max(0, int(float(user.get("ek_ban_until", 0)) - now))
+
+
+def ek_record_stats(user: dict, state: dict, uid) -> None:
+    """Cộng thống kê ván vào hồ sơ: ván/thắng/rút/lượt/bỏ cuộc/AFK."""
+    record = user.setdefault("ek_stats", {"games": 0, "wins": 0,
+                                          "draws": 0, "turns": 0,
+                                          "surrenders": 0, "afk": 0})
+    mine = state.get("stats", {}).get(str(uid), {})
+    record["games"] += 1
+    record["wins"] += 1 if state.get("winner") == uid else 0
+    record["draws"] += int(mine.get("draws", 0))
+    record["turns"] += int(mine.get("turns", 0))
+    record["surrenders"] += 1 if uid in state.get("surrendered", []) else 0
+    record["afk"] += 1 if uid in state.get("afk", []) else 0
+
+
+# -- Blackjack --------------------------------------------------------------------
+BJ_RANKS = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10",
+            "J", "Q", "K")
+BJ_SUITS = ("♠", "♥", "♦", "♣")
+BJ_MAX_BET = 250_000
+
+
+def bj_deck(rng=None) -> list[str]:
+    rng = rng or random
+    deck = [f"{rank}{suit}" for suit in BJ_SUITS for rank in BJ_RANKS]
+    rng.shuffle(deck)
+    return deck
+
+
+def bj_value(hand: list[str]) -> int:
+    """Tổng điểm, Át tính 11 rồi hạ xuống 1 khi quá 21."""
+    total, aces = 0, 0
+    for card in hand:
+        rank = card[:-1]
+        if rank == "A":
+            aces += 1
+            total += 11
+        elif rank in ("J", "Q", "K"):
+            total += 10
+        else:
+            total += int(rank)
+    while total > 21 and aces:
+        total -= 10
+        aces -= 1
+    return total
+
+
+def bj_is_blackjack(hand: list[str]) -> bool:
+    return len(hand) == 2 and bj_value(hand) == 21
+
+
+def bj_new(bet: int, rng=None, deck: list[str] | None = None) -> dict:
+    """Ván mới: chia xen kẽ người/dealer, dealer 1 lá úp (lá đầu)."""
+    deck = list(deck) if deck is not None else bj_deck(rng)
+    player = [deck.pop(), deck.pop()]
+    dealer = [deck.pop(), deck.pop()]
+    return {"bet": bet, "deck": deck, "player": player,
+            "dealer": dealer, "done": False, "outcome": None}
+
+
+def bj_hit(game: dict) -> str:
+    """Người rút thêm 1 lá; trả 'bust' | '21' | 'ok'."""
+    game["player"].append(game["deck"].pop())
+    value = bj_value(game["player"])
+    return "bust" if value > 21 else "21" if value == 21 else "ok"
+
+
+def bj_dealer_play(game: dict) -> None:
+    """Dealer mở bài, rút tới khi >= 17 (đứng cả soft 17)."""
+    while bj_value(game["dealer"]) < 17:
+        game["dealer"].append(game["deck"].pop())
+
+
+def bj_outcome(game: dict) -> str:
+    """'blackjack' | 'win' | 'push' | 'lose' theo góc nhìn người chơi.
+    Gọi sau khi dealer đã rút xong (trừ blackjack tự nhiên 2 lá đầu)."""
+    player, dealer = game["player"], game["dealer"]
+    p_bj, d_bj = bj_is_blackjack(player), bj_is_blackjack(dealer)
+    if p_bj and d_bj:
+        return "push"
+    if p_bj:
+        return "blackjack"
+    if d_bj:
+        return "lose"
+    p, d = bj_value(player), bj_value(dealer)
+    if p > 21:
+        return "lose"
+    if d > 21 or p > d:
+        return "win"
+    return "push" if p == d else "lose"
+
+
+def bj_payout(bet: int, outcome: str) -> int:
+    """Nhận về gồm vốn: thắng x2, blackjack x2.5, hòa hoàn vốn."""
+    if outcome == "blackjack":
+        return bet * 5 // 2
+    if outcome == "win":
+        return bet * 2
+    if outcome == "push":
+        return bet
+    return 0
