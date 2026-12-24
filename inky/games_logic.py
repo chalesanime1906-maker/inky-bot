@@ -1394,3 +1394,83 @@ def xocdia_payout(choice: str, amount: int, reds: int) -> int:
     if choice == "trang4":
         return amount * 15 if reds == 0 else 0
     return 0
+
+
+# Caro PvP/đấu bot: bàn 5x5, 4 quân liên tiếp ngang/dọc/chéo là thắng.
+# Cược tùy chọn 0 hoặc 30..250k; PvP thắng nhận tổng 2 cược x0.95
+# (nhà ăn 5%), đấu bot thắng nhận x1.9 cược — cùng công thức bet*1.9.
+CARO_SIZE = 5
+CARO_WIN = 4
+CARO_MIN_BET = 30
+CARO_CHALLENGE_SECONDS = 60
+CARO_TURN_SECONDS = 90
+
+
+def caro_lines():
+    """Mọi dãy 4 ô thắng được trên bàn 5x5 (chỉ số ô 0..24)."""
+    lines = []
+    for r in range(CARO_SIZE):
+        for c in range(CARO_SIZE):
+            for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+                cells = [(r + dr * i, c + dc * i)
+                         for i in range(CARO_WIN)]
+                if all(0 <= x < CARO_SIZE and 0 <= y < CARO_SIZE
+                       for x, y in cells):
+                    lines.append([x * CARO_SIZE + y for x, y in cells])
+    return lines
+
+
+CARO_LINES = caro_lines()
+
+
+def caro_winner(board):
+    """(quân thắng, [4 ô thắng]) hoặc None. board: list 25 ''/'X'/'O'."""
+    for line in CARO_LINES:
+        mark = board[line[0]]
+        if mark and all(board[i] == mark for i in line):
+            return mark, list(line)
+    return None
+
+
+def caro_payout(bet: int) -> int:
+    """Tiền người thắng nhận về (gồm vốn): PvP tổng cược x0.95,
+    đấu bot x1.9 cược — cả hai đều bet*1.9, làm tròn xuống."""
+    return int(bet * 19 // 10)
+
+
+def _caro_cell_score(board, cell, mark, foe):
+    """Điểm ô trống cho ``mark``: dãy càng gần thắng càng cao,
+    dãy đã bị đối thủ chặn thì 0; cộng điểm phòng thủ tương tự."""
+    score = 0
+    for line in CARO_LINES:
+        if cell not in line:
+            continue
+        mine = sum(1 for i in line if board[i] == mark)
+        theirs = sum(1 for i in line if board[i] == foe)
+        if theirs == 0:
+            score += (1, 10, 100, 1000)[mine]
+        if mine == 0:
+            score += (1, 8, 80, 800)[theirs]
+    r, c = divmod(cell, CARO_SIZE)
+    score += 6 - (abs(r - 2) + abs(c - 2)) * 2  # ưu tiên trung tâm
+    return score
+
+
+def caro_ai_move(board, ai="O", human="X", rng=None):
+    """Nước đi của bot: thắng ngay > chặn thắng > điểm cao nhất
+    (heuristic dãy + trung tâm, hòa bốc thăm). None khi bàn đầy."""
+    rng = rng or random
+    empty = [i for i, v in enumerate(board) if not v]
+    if not empty:
+        return None
+    for mark in (ai, human):  # thắng ngay trước, rồi chặn đối thủ thắng
+        for cell in empty:
+            board[cell] = mark
+            won = caro_winner(board)
+            board[cell] = ""
+            if won:
+                return cell
+    scored = [(_caro_cell_score(board, cell, ai, human), cell)
+              for cell in empty]
+    best = max(s for s, _ in scored)
+    return rng.choice([c for s, c in scored if s == best])

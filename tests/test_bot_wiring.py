@@ -19,7 +19,7 @@ EXPECTED_COMMANDS = {
     "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mines",
     "xu-xi", "meono", "bj", "rank", "lixi", "monopoly", "anxin",
     "report", "them-tu", "check-var", "rmbg",
-    "crash", "hilo", "plinko", "roulette", "duathu", "xocdia",
+    "crash", "hilo", "plinko", "roulette", "duathu", "xocdia", "caro",
     "work", "crime", "rob", "hunt", "dig", "wheel",
 }
 REMOVED_COMMANDS = {"top", "quest", "topweek", "level"}
@@ -218,6 +218,9 @@ def test_noitu_reaction_custom_tick_cross_retry_no_unicode():
     assert not _P("inky/assets/emoji/yan9_tick.gif").exists()
     assert not _P("inky/assets/emoji/yan9_cross.gif").exists()
     src = _P("inky/cogs_neko.py").read_text()
+    # ❌ chỉ được ở fallback quân X Caro (yan22_x), reaction nối từ
+    # vẫn cấm unicode tick/X mặc định.
+    src = src.replace('"yan22_x": "❌"', "")
     assert "✅" not in src and "❌" not in src
     bot = _ready_bot(); neko = bot.get_cog("Neko")
     neko.emoji.app["yan10_tick"] = "<a:yan10_tick:111>"
@@ -834,7 +837,7 @@ def test_room_summary_replies_to_room_embed():
 def test_noitu_warnings_and_win_reply_to_player_message():
     """Sai âm đầu/tự nối/từ khóa/thắng: bot reply thẳng vào tin của
     người chơi (reference đúng tin đó, mention_author=False); ba cảnh
-    báo tự xóa sau 10 giây, tin thắng/lượt mới không xóa."""
+    báo tự xóa sau 5 giây, tin thắng/lượt mới không xóa."""
     from inky.store import MemoryStore
     import inky.cogs_neko as cn
     bot = _ready_bot(); neko = bot.get_cog("Neko")
@@ -859,11 +862,11 @@ def test_noitu_warnings_and_win_reply_to_player_message():
             to_reference=lambda fail_if_not_exists=True:
                 ("ref", mid, fail_if_not_exists))
 
-    def assert_reply(index, mid, delete_after=10):
+    def assert_reply(index, mid, delete_after=5):
         kwargs = sent[index][1]
         assert kwargs["reference"] == ("ref", mid, False)
         assert kwargs["mention_author"] is False
-        # Cảnh báo tự xóa sau 10 giây; tin thắng/lượt mới ở lại.
+        # Cảnh báo tự xóa sau 5 giây; tin thắng/lượt mới ở lại.
         assert kwargs["delete_after"] == delete_after
 
     # Sai âm đầu.

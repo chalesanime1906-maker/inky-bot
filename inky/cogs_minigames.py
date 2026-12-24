@@ -8,17 +8,20 @@ bước đã lưu). Tiếng Việt, cược tối đa 250k, không footer mờ.
 import asyncio
 import math
 import random
+import re
 import time
 import uuid
+from types import SimpleNamespace
 
 import discord
 from discord.ext import commands
 
 from . import games_logic as gl, neko_logic as nk, util
 from .cogs_games import parse_amount
-from .common import (BoardView, ack_interaction, board_kwargs,
-                     casino_rows, casino_summary_embed,
-                     casino_summary_view, send_room_summary)
+from .common import (BoardView, CasinoBalButton, _btn_emoji,
+                     ack_interaction, board_kwargs, casino_rows,
+                     casino_summary_embed, casino_summary_view,
+                     send_room_summary)
 
 BLUE = discord.Color.from_rgb(0, 168, 255)
 GREEN = discord.Color.from_rgb(46, 204, 113)
@@ -90,7 +93,18 @@ class Minigames(commands.Cog):
             await interaction.response.edit_message(**board_kwargs(view))
 
     def _spawn(self, key, coro):
-        task = asyncio.create_task(coro)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            coro.close()
+            return
+        except AttributeError:
+            pass  # asyncio bị test monkeypatch (FastAsyncio)
+        try:
+            task = asyncio.create_task(coro)
+        except RuntimeError:
+            coro.close()
+            return
 
         def _log(t, key=key):
             if not t.cancelled() and t.exception() is not None:
@@ -158,13 +172,13 @@ class Minigames(commands.Cog):
         if channel is None:
             try:
                 channel = await self.bot.fetch_channel(game["channel_id"])
-            except discord.HTTPException:
+            except Exception:
                 return None
         if not game.get("message_id"):
             return None
         try:
             return await channel.fetch_message(game["message_id"])
-        except discord.HTTPException:
+        except Exception:
             return None
 
     async def _edit_board(self, game, view):
@@ -174,7 +188,7 @@ class Minigames(commands.Cog):
         try:
             await msg.edit(**board_kwargs(view))
             return True
-        except discord.HTTPException:
+        except Exception:
             return False
 
     async def _guard(self, interaction, game, label):
@@ -208,6 +222,17 @@ class Minigames(commands.Cog):
             elif kind == "race":
                 self._schedule_once(f"mini:{gid}", self._race_run(gid))
             # hilo: chờ người chơi bấm nút, không cần timer.
+        for game in self.store.list_all("caro_games"):
+            if game.get("status") in ("challenge", "playing"):
+                self._schedule_once(f"caro:{game['_id']}",
+                                    self._caro_timeout(game["_id"]))
+                turn_uid = (game["x_player"]
+                            if game.get("turn_mark") == "X"
+                            else game["o_player"])
+                if game["status"] == "playing" and not turn_uid:
+                    self._schedule_once(
+                        f"caro-bot:{game['_id']}",
+                        self._caro_bot_move(game["_id"]))
         for room in self.store.list_all("xocdia_rooms"):
             if room.get("settled") and room.get("summary_sent"):
                 self.store.delete("xocdia_rooms", room["_id"])
@@ -1057,6 +1082,456 @@ class Minigames(commands.Cog):
                 lines.append(f"<@{uid}> ({detail}) hòa vốn")
         return "\n".join(lines)
 
+    # -- Caro PvP / đấu bot -------------------------------------------------
+    def _caro_mark_emoji(self, mark, guild=None):
+        if mark == "X":
+            return self.em("yan22_x", guild) or "❌"
+        return self.em("yan22_o", guild) or "⭕"
+
+    def _caro_player_label(self, game, mark):
+        uid = game["x_player"] if mark == "X" else game["o_player"]
+        return "**Inky (bot)**" if not uid else f"<@{uid}>"
+
+    def _caro_bet_line(self, game, guild=None):
+        bet = int(game.get("bet", 0))
+        if not bet:
+            return "Không cược, chơi cho vui"
+        return (f"Cược **{bet:,}** {self.gold(guild)}/người • "
+                f"Thắng nhận **{gl.caro_payout(bet):,}** • Hòa hoàn cược")
+
+    def caro_board_text(self, game, guild=None):
+        vs = self.em("yan22_vs", guild) or "⚔️"
+        x_em = self._caro_mark_emoji("X", guild)
+        o_em = self._caro_mark_emoji("O", guild)
+        status = game.get("status")
+        if status == "challenge":
+            return (f"# {vs} THÁCH ĐẤU CARO\n"
+                    f"{x_em} <@{game['challenger']}> thách đấu "
+                    f"{o_em} <@{game['opponent']}>\n"
+                    f"{self._caro_bet_line(game, guild)}\n"
+                    f"Bàn 5x5, **4 quân liên tiếp** ngang/dọc/chéo là "
+                    f"thắng, {x_em} đi trước.\n"
+                    f"<@{game['opponent']}> bấm **Chấp nhận** "
+                    f"<t:{int(game['deadline'])}:R> nữa là hết hạn.")
+        head = (f"# {vs} CARO 5x5 — 4 quân thắng\n"
+                f"{x_em} {self._caro_player_label(game, 'X')}  {vs}  "
+                f"{o_em} {self._caro_player_label(game, 'O')}\n"
+                f"{self._caro_bet_line(game, guild)} • "
+                f"Nước **{game.get('moves', 0)}**")
+        if status == "playing":
+            mark = game["turn_mark"]
+            turn_em = self._caro_mark_emoji(mark, guild)
+            who = self._caro_player_label(game, mark)
+            if game.get("thinking"):
+                line = f"Lượt: {turn_em} {who} đang nghĩ…"
+            else:
+                line = (f"Lượt: {turn_em} {who} — hết giờ "
+                        f"<t:{int(game['deadline'])}:R> "
+                        f"(quá {gl.CARO_TURN_SECONDS} giây thua ván)")
+            return f"{head}\n{line}"
+        # done
+        result = game.get("result")
+        trophy = self.em("yan21_trophy", guild) or "🏆"
+        crown = self.em("yan21_crown", guild) or "👑"
+        confetti = self.em("yan21_confetti", guild) or "🎉"
+        flag = self.em("yan22_flag", guild) or "🏳️"
+        if result in ("declined", "expired"):
+            word = "đã từ chối" if result == "declined" else "hết hạn"
+            return (f"# {flag} THÁCH ĐẤU CARO {word.upper()}\n"
+                    f"{x_em} <@{game['challenger']}> thách đấu "
+                    f"{o_em} <@{game['opponent']}> — {word}, "
+                    f"không ai mất Gold.")
+        if result == "draw":
+            refund = (f" Hoàn **{game['bet']:,}** {self.gold(guild)}"
+                      f"/người." if game.get("bet") else "")
+            return (f"# {trophy} CARO — HÒA!\n{head.split(chr(10), 1)[1]}\n"
+                    f"Bàn đầy không ai đủ 4 quân.{refund}")
+        winner = game.get("winner")
+        wmark = "X" if winner == game["x_player"] else "O"
+        w_em = self._caro_mark_emoji(wmark, guild)
+        who = self._caro_player_label(game, wmark)
+        reason = {"win": "4 quân liên tiếp",
+                  "surrender": "đối thủ đầu hàng",
+                  "timeout": "đối thủ quá giờ"}.get(result, result)
+        money = ""
+        if game.get("bet") and winner:
+            money = (f"\n{crown} {who} nhận "
+                     f"**{gl.caro_payout(game['bet']):,}** "
+                     f"{self.gold(guild)} "
+                     f"(lời +{gl.caro_payout(game['bet']) - game['bet']:,})")
+        elif game.get("bet"):
+            money = f"\n{flag} Bot thắng, nhà cái giữ cược."
+        return (f"# {trophy} CARO — {who} THẮNG!\n"
+                f"{head.split(chr(10), 1)[1]}\n"
+                f"{confetti} {w_em} thắng nhờ {reason} • "
+                f"{game.get('moves', 0)} nước{money}")
+
+    def caro_accent(self, game):
+        if game.get("status") == "challenge":
+            return PURPLE
+        if game.get("status") == "playing":
+            return PINK if game.get("turn_mark") == "X" else BLUE
+        if game.get("result") == "draw":
+            return GREY
+        if game.get("result") in ("declined", "expired"):
+            return GREY
+        return YELLOW
+
+    def _caro_save(self, game_id, game):
+        self.store.put("caro_games", game_id, game)
+
+    def _caro_new_record(self, channel_id, guild_id, challenger,
+                         opponent, bet, x_player):
+        game_id = uuid.uuid4().hex[:10]
+        o_player = opponent if x_player == challenger else challenger
+        game = {"status": "challenge", "challenger": challenger,
+                "opponent": opponent, "vs_bot": opponent == 0,
+                "bet": int(bet), "board": [""] * 25,
+                "x_player": x_player, "o_player": o_player,
+                "turn_mark": "X", "moves": 0, "escrow": False,
+                "paid": False, "winner": None, "win_cells": [],
+                "result": None, "thinking": False,
+                "channel_id": channel_id, "guild_id": guild_id,
+                "message_id": None,
+                "deadline": time.time() + gl.CARO_CHALLENGE_SECONDS,
+                "created_at": time.time(),
+                "rematch_used": False, "new_used": False}
+        self._caro_save(game_id, game)
+        return game_id, game
+
+    def _caro_watch(self, game_id):
+        self._schedule(f"caro:{game_id}", self._caro_timeout(game_id))
+
+    async def _caro_timeout(self, game_id):
+        while True:
+            game = self.store.get("caro_games", game_id)
+            if not game or game.get("status") == "done":
+                return
+            wait = game["deadline"] - time.time()
+            if wait > 0:
+                await asyncio.sleep(wait + 0.05)
+                continue
+            async with self._lock(f"caro:{game_id}"):
+                game = self.store.get("caro_games", game_id)
+                if not game or game.get("status") == "done":
+                    return
+                if time.time() < game["deadline"]:
+                    continue
+                if game["status"] == "challenge":
+                    game.update(status="done", result="expired")
+                    self._caro_save(game_id, game)
+                    await self._edit_board(
+                        game, CaroView(self, game_id, game))
+                    return
+                turn_uid = (game["x_player"]
+                            if game["turn_mark"] == "X"
+                            else game["o_player"])
+                if not turn_uid:
+                    # Lượt bot quá giờ: bot đi luôn, không phạt người.
+                    self._schedule(f"caro-bot:{game_id}",
+                                   self._caro_bot_move(game_id))
+                    return
+                winner = (game["o_player"]
+                          if game["turn_mark"] == "X"
+                          else game["x_player"])
+                self._caro_finish(game_id, game, winner, "timeout")
+                await self._edit_board(
+                    game, CaroView(self, game_id, game))
+                return
+
+    def _caro_finish(self, game_id, game, winner, result,
+                     win_cells=None):
+        """Chốt ván đúng một lần: ghi done trước, trả tiền, ghi paid.
+        winner: uid người thắng, 0 = bot, None = hòa."""
+        if game.get("status") == "done" and game.get("paid"):
+            return
+        game.update(status="done", winner=winner, result=result,
+                    win_cells=list(win_cells or []), thinking=False)
+        self._caro_save(game_id, game)
+        bet = int(game.get("bet", 0))
+        if bet and game.get("escrow") and not game.get("paid"):
+            if result == "draw":
+                for uid in {game["x_player"], game["o_player"]} - {0}:
+                    user = self._user(uid)
+                    nk.add_gold(user, bet)
+                    self._save(user)
+            elif winner:
+                user = self._user(winner)
+                nk.add_gold(user, gl.caro_payout(bet))
+                self._save(user)
+        game["paid"] = True
+        self._caro_save(game_id, game)
+
+    def _caro_start_playing(self, game_id, game):
+        """Giữ cược (đã kiểm tra số dư) + mở lượt X. Trả lỗi hoặc None."""
+        bet = int(game.get("bet", 0))
+        players = [u for u in (game["x_player"], game["o_player"]) if u]
+        users = {uid: self._user(uid) for uid in players}
+        if bet:
+            for uid, user in users.items():
+                if nk.gold_of(user) < bet:
+                    return (f"<@{uid}> không đủ Gold: có "
+                            f"{nk.gold_of(user):,}, cần {bet:,}.")
+            for user in users.values():
+                nk.add_gold(user, -bet)
+                self._save(user)
+        game.update(status="playing", escrow=bool(bet),
+                    turn_mark="X", moves=0,
+                    deadline=time.time() + gl.CARO_TURN_SECONDS)
+        self._caro_save(game_id, game)
+        self._caro_watch(game_id)
+        if not game["x_player"]:
+            self._schedule(f"caro-bot:{game_id}",
+                           self._caro_bot_move(game_id))
+        return None
+
+    @commands.hybrid_command(
+        name="caro",
+        description="Caro 5x5 PvP/đấu bot: 4 quân liên tiếp thắng")
+    @discord.app_commands.describe(
+        doithu="@người chơi hoặc bot",
+        cuoc="Gold cược mỗi người (0 hoặc 30-250.000)")
+    async def caro(self, ctx, doithu: str = None, cuoc: str = None):
+        bet, error = _caro_parse_bet(cuoc)
+        if error:
+            return await ctx.send(error)
+        raw = (doithu or "").strip().lower()
+        if raw in ("bot", "may", "máy", "inky"):
+            opponent = 0
+        else:
+            m = re.search(r"\d{5,}", doithu or "")
+            if not m and ctx.guild:
+                # Slash gõ tên thường: tra thành viên theo tên/hiển thị.
+                member = next(
+                    (mem for mem in ctx.guild.members
+                     if raw.lstrip("@") in (mem.name.lower(),
+                                            mem.display_name.lower())),
+                    None)
+                if member is not None:
+                    m = SimpleNamespace(group=lambda: str(member.id))
+            if not m:
+                return await ctx.send(
+                    "Cú pháp: `iycaro @user [cược]` hoặc "
+                    "`iycaro bot [cược]` (cược 0 hoặc 30-250.000).")
+            opponent = int(m.group())
+            if opponent == ctx.author.id:
+                return await ctx.send("Không tự thách đấu chính mình được.")
+            if self.bot.user and opponent == self.bot.user.id:
+                opponent = 0
+            elif ctx.guild:
+                member = ctx.guild.get_member(opponent)
+                if member is not None and member.bot:
+                    return await ctx.send(
+                        "Đấu bot thì gõ `iycaro bot` nhé.")
+        if bet and nk.gold_of(self._user(ctx.author.id)) < bet:
+            return await ctx.send(
+                f"Không đủ Gold: cậu có "
+                f"{nk.gold_of(self._user(ctx.author.id)):,} Gold.")
+        game_id, game = self._caro_new_record(
+            ctx.channel.id, ctx.guild.id if ctx.guild else None,
+            ctx.author.id, opponent, bet, ctx.author.id)
+        if opponent == 0:
+            error = self._caro_start_playing(game_id, game)
+            if error:
+                self.store.delete("caro_games", game_id)
+                return await ctx.send(error)
+        msg = await ctx.send(view=CaroView(self, game_id, game))
+        game["message_id"] = msg.id
+        self._caro_save(game_id, game)
+        if opponent:
+            self._caro_watch(game_id)
+
+    async def caro_accept(self, interaction, game_id):
+        await self._ack(interaction)
+        async with self._lock(f"caro:{game_id}"):
+            game = self.store.get("caro_games", game_id)
+            if not game or game.get("status") != "challenge":
+                return await self._ephemeral(
+                    interaction, "Thách đấu này không còn hiệu lực.")
+            if interaction.user.id != game["opponent"]:
+                return await self._ephemeral(
+                    interaction,
+                    f"Chỉ <@{game['opponent']}> mới chấp nhận được.")
+            if time.time() >= game["deadline"]:
+                game.update(status="done", result="expired")
+                self._caro_save(game_id, game)
+                return await self._edit_interaction(
+                    interaction, CaroView(self, game_id, game))
+            error = self._caro_start_playing(game_id, game)
+            if error:
+                return await self._ephemeral(interaction, error)
+            await self._edit_interaction(
+                interaction, CaroView(self, game_id, game))
+
+    async def caro_decline(self, interaction, game_id):
+        await self._ack(interaction)
+        async with self._lock(f"caro:{game_id}"):
+            game = self.store.get("caro_games", game_id)
+            if not game or game.get("status") != "challenge":
+                return await self._ephemeral(
+                    interaction, "Thách đấu này không còn hiệu lực.")
+            if interaction.user.id not in (game["opponent"],
+                                           game["challenger"]):
+                return await self._ephemeral(
+                    interaction, "Đây không phải thách đấu của cậu.")
+            game.update(status="done", result="declined")
+            self._caro_save(game_id, game)
+            await self._edit_interaction(
+                interaction, CaroView(self, game_id, game))
+
+    def _caro_apply_move(self, game_id, game, cell):
+        """Đặt quân lượt hiện tại; trả True nếu ván đã kết thúc."""
+        mark = game["turn_mark"]
+        game["board"][cell] = mark
+        game["moves"] = int(game.get("moves", 0)) + 1
+        won = gl.caro_winner(game["board"])
+        if won:
+            winner = (game["x_player"] if won[0] == "X"
+                      else game["o_player"])
+            self._caro_finish(game_id, game, winner, "win", won[1])
+            return True
+        if all(game["board"]):
+            self._caro_finish(game_id, game, None, "draw")
+            return True
+        game["turn_mark"] = "O" if mark == "X" else "X"
+        game["deadline"] = time.time() + gl.CARO_TURN_SECONDS
+        game["thinking"] = False
+        self._caro_save(game_id, game)
+        self._caro_watch(game_id)
+        return False
+
+    async def caro_cell(self, interaction, game_id, cell):
+        await self._ack(interaction)
+        async with self._lock(f"caro:{game_id}"):
+            game = self.store.get("caro_games", game_id)
+            if not game or game.get("status") != "playing":
+                return await self._ephemeral(
+                    interaction, "Ván Caro này kết thúc rồi.")
+            turn_uid = (game["x_player"] if game["turn_mark"] == "X"
+                        else game["o_player"])
+            if interaction.user.id not in (game["x_player"],
+                                           game["o_player"]):
+                return await self._ephemeral(
+                    interaction, "Cậu không ở trong ván Caro này.")
+            if interaction.user.id != turn_uid:
+                return await self._ephemeral(
+                    interaction,
+                    f"Chưa tới lượt cậu, đang lượt "
+                    f"{self._caro_player_label(game, game['turn_mark'])}.")
+            if game["board"][cell]:
+                return await self._ephemeral(
+                    interaction, "Ô này có quân rồi.")
+            if time.time() >= game["deadline"]:
+                winner = (game["o_player"] if game["turn_mark"] == "X"
+                          else game["x_player"])
+                self._caro_finish(game_id, game, winner, "timeout")
+                return await self._edit_interaction(
+                    interaction, CaroView(self, game_id, game))
+            done = self._caro_apply_move(game_id, game, cell)
+            await self._edit_interaction(
+                interaction, CaroView(self, game_id, game))
+            if not done:
+                nxt = (game["x_player"] if game["turn_mark"] == "X"
+                       else game["o_player"])
+                if not nxt:
+                    self._schedule(f"caro-bot:{game_id}",
+                                   self._caro_bot_move(game_id))
+
+    async def _caro_bot_move(self, game_id):
+        game = self.store.get("caro_games", game_id)
+        if not game or game.get("status") != "playing":
+            return
+        turn_uid = (game["x_player"] if game["turn_mark"] == "X"
+                    else game["o_player"])
+        if turn_uid:
+            return
+        game["thinking"] = True
+        self._caro_save(game_id, game)
+        await self._edit_board(game, CaroView(self, game_id, game))
+        await asyncio.sleep(random.uniform(0.8, 1.5))
+        async with self._lock(f"caro:{game_id}"):
+            game = self.store.get("caro_games", game_id)
+            if not game or game.get("status") != "playing":
+                return
+            mark = game["turn_mark"]
+            turn_uid = (game["x_player"] if mark == "X"
+                        else game["o_player"])
+            if turn_uid:
+                return
+            cell = gl.caro_ai_move(
+                list(game["board"]), ai=mark,
+                human="O" if mark == "X" else "X")
+            if cell is None:
+                return
+            self._caro_apply_move(game_id, game, cell)
+            await self._edit_board(game, CaroView(self, game_id, game))
+
+    async def caro_surrender(self, interaction, game_id):
+        await self._ack(interaction)
+        async with self._lock(f"caro:{game_id}"):
+            game = self.store.get("caro_games", game_id)
+            if not game or game.get("status") != "playing":
+                return await self._ephemeral(
+                    interaction, "Ván Caro này kết thúc rồi.")
+            if interaction.user.id not in (game["x_player"],
+                                           game["o_player"]):
+                return await self._ephemeral(
+                    interaction, "Cậu không ở trong ván Caro này.")
+            winner = (game["o_player"]
+                      if interaction.user.id == game["x_player"]
+                      else game["x_player"])
+            self._caro_finish(game_id, game, winner, "surrender")
+            await self._edit_interaction(
+                interaction, CaroView(self, game_id, game))
+
+    async def caro_rematch(self, interaction, game_id, fresh=False):
+        """Chơi lại: ván mới ngay, đổi người đi trước. Mở ván mới:
+        thách đấu lại cùng cặp/cược, chờ chấp nhận (đấu bot vào luôn)."""
+        await self._ack(interaction)
+        async with self._lock(f"caro:{game_id}"):
+            game = self.store.get("caro_games", game_id)
+            if not game or game.get("status") != "done" \
+                    or game.get("result") in ("declined", "expired"):
+                return await self._ephemeral(
+                    interaction, "Ván này chưa kết thúc để chơi lại.")
+            players = {game["x_player"], game["o_player"]} - {0}
+            if interaction.user.id not in players:
+                return await self._ephemeral(
+                    interaction, "Chỉ hai người chơi mới mở lại được.")
+            flag = "new_used" if fresh else "rematch_used"
+            if game.get(flag):
+                return await self._ephemeral(
+                    interaction, "Đã mở ván mới từ bảng này rồi.")
+            game[flag] = True
+            self._caro_save(game_id, game)
+            opponent = next(iter(players - {interaction.user.id}), 0) \
+                if not game["vs_bot"] else 0
+            if fresh:
+                challenger, x_player = interaction.user.id, \
+                    interaction.user.id
+            else:
+                challenger = interaction.user.id
+                # Đổi người đi trước so với ván vừa xong.
+                x_player = game["o_player"]
+            new_id, new_game = self._caro_new_record(
+                interaction.channel.id,
+                interaction.guild.id if interaction.guild else None,
+                challenger, opponent, game["bet"], x_player)
+            if fresh and opponent:
+                self._caro_watch(new_id)
+            else:
+                error = self._caro_start_playing(new_id, new_game)
+                if error:
+                    self.store.delete("caro_games", new_id)
+                    game[flag] = False
+                    self._caro_save(game_id, game)
+                    return await self._ephemeral(interaction, error)
+            msg = await interaction.followup.send(
+                view=CaroView(self, new_id, new_game), wait=True)
+            new_game["message_id"] = msg.id
+            self._caro_save(new_id, new_game)
+
+
 
 # -- View + nút DynamicItem (một đường dispatch, sống qua restart) --------
 class CrashCashButton(
@@ -1209,4 +1684,152 @@ class XocDiaView(BoardView):
         return callback
 
 
-MINI_DYNAMIC_ITEMS = (CrashCashButton, HiloButton)
+
+
+def _caro_parse_bet(raw):
+    """Cược Caro: trống/0 = không cược, còn lại 30..250.000 (2k được)."""
+    text = str(raw or "").strip().lower().replace(",", "").replace(".", "")
+    if text in ("", "0"):
+        return 0, None
+    mult = 1
+    if text.endswith("k"):
+        mult, text = 1000, text[:-1]
+    if not text.isdigit():
+        return None, "Cược nhập số Gold nhé, vd `iycaro @user 1000`."
+    bet = int(text) * mult
+    if bet < gl.CARO_MIN_BET or bet > gl.MINI_MAX_BET:
+        return None, (f"Cược Caro 0 hoặc {gl.CARO_MIN_BET:,}-"
+                      f"{gl.MINI_MAX_BET:,} Gold thôi.")
+    return bet, None
+
+
+class CaroCellButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_caro_cell:(?P<gid>[0-9a-f]{6,}):(?P<cell>\d+)"):
+    """Ô bàn Caro: chỉ emoji quân/ô trống, dispatch một đường."""
+
+    def __init__(self, game_id, cell, emoji=None, style=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=None, emoji=_btn_emoji(emoji),
+            style=style or discord.ButtonStyle.secondary,
+            custom_id=f"inky_caro_cell:{game_id}:{cell}",
+            disabled=disabled))
+        self.game_id, self.cell = game_id, int(cell)
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["gid"], int(match["cell"]))
+
+    async def callback(self, interaction):
+        cog = _mini_cog(interaction)
+        try:
+            if cog is None:
+                raise RuntimeError("Minigames cog chưa sẵn sàng")
+            await cog.caro_cell(interaction, self.game_id, self.cell)
+        except Exception as exc:
+            await _callback_error(interaction, exc, "Caro")
+
+
+class CaroActionButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_caro:(?P<action>accept|decline|surrender|"
+                 r"rematch|new):(?P<gid>[0-9a-f]{6,})"):
+    def __init__(self, action, game_id, label, style, emoji=None):
+        super().__init__(discord.ui.Button(
+            label=label, style=style, emoji=_btn_emoji(emoji),
+            custom_id=f"inky_caro:{action}:{game_id}"))
+        self.action, self.game_id = action, game_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["action"], match["gid"], "Caro",
+                   discord.ButtonStyle.secondary)
+
+    async def callback(self, interaction):
+        cog = _mini_cog(interaction)
+        try:
+            if cog is None:
+                raise RuntimeError("Minigames cog chưa sẵn sàng")
+            if self.action == "accept":
+                await cog.caro_accept(interaction, self.game_id)
+            elif self.action == "decline":
+                await cog.caro_decline(interaction, self.game_id)
+            elif self.action == "surrender":
+                await cog.caro_surrender(interaction, self.game_id)
+            else:
+                await cog.caro_rematch(
+                    interaction, self.game_id,
+                    fresh=self.action == "new")
+        except Exception as exc:
+            await _callback_error(interaction, exc, "Caro")
+
+
+class CaroView(BoardView):
+    """Bàn Caro container: thách đấu 2 nút; đang chơi 25 ô (5 hàng)
+    + Đầu hàng/Số dư; kết thúc highlight 4 ô thắng xanh lá +
+    Chơi lại/Mở ván mới/Số dư. Nút DynamicItem sống qua restart."""
+
+    def __init__(self, cog, game_id, game, guild=None):
+        super().__init__(timeout=None)
+        status = game.get("status")
+        if status == "challenge":
+            rows = [[
+                CaroActionButton(
+                    "accept", game_id, "Chấp nhận",
+                    discord.ButtonStyle.success,
+                    emoji=cog.em("yan22_vs", guild) or "⚔️"),
+                CaroActionButton(
+                    "decline", game_id, "Từ chối",
+                    discord.ButtonStyle.danger,
+                    emoji=cog.em("yan22_flag", guild) or "🏳️"),
+            ]]
+        else:
+            win = set(game.get("win_cells") or [])
+            rows = []
+            for r in range(gl.CARO_SIZE):
+                row = []
+                for c in range(gl.CARO_SIZE):
+                    cell = r * gl.CARO_SIZE + c
+                    mark = game["board"][cell]
+                    if mark:
+                        emoji = cog._caro_mark_emoji(mark, guild)
+                        style = (discord.ButtonStyle.success
+                                 if cell in win
+                                 else discord.ButtonStyle.secondary)
+                        row.append(CaroCellButton(
+                            game_id, cell, emoji=emoji, style=style,
+                            disabled=True))
+                    else:
+                        row.append(CaroCellButton(
+                            game_id, cell,
+                            emoji=cog.em("yan22_empty", guild) or "·",
+                            disabled=status != "playing"))
+                rows.append(row)
+            bal = CasinoBalButton(emoji=cog.em("yan12_bag", guild))
+            if status == "playing":
+                rows.append([
+                    CaroActionButton(
+                        "surrender", game_id, "Đầu hàng",
+                        discord.ButtonStyle.danger,
+                        emoji=cog.em("yan22_flag", guild) or "🏳️"),
+                    bal])
+            elif game.get("result") in ("declined", "expired"):
+                rows.append([bal])
+            else:
+                rows.append([
+                    CaroActionButton(
+                        "rematch", game_id, "Chơi lại",
+                        discord.ButtonStyle.success,
+                        emoji=cog.em("yan22_vs", guild) or "⚔️"),
+                    CaroActionButton(
+                        "new", game_id, "Mở ván mới",
+                        discord.ButtonStyle.primary,
+                        emoji=cog._caro_mark_emoji("X", guild)),
+                    bal])
+        self.set_board(text=cog.caro_board_text(game, guild),
+                       accent=cog.caro_accent(game), rows=rows)
+
+
+MINI_DYNAMIC_ITEMS = (CrashCashButton, HiloButton,
+                      CaroCellButton, CaroActionButton)

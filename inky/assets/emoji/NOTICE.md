@@ -66,3 +66,11 @@ Giữ nguyên artwork gốc, chỉ resize file 1024px xuống 128 cho nhẹ; app
 - `yan21_crown.gif`: crown (293484-crown), vương miện vàng đính đá màu 118 frame 128x128 — người thắng.
 - `yan21_confetti.gif`: confettiball (568378-confettiball), pháo giấy ruy băng vàng/hồng/xanh 63 frame 140x140 — mục người thắng.
 Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động. Loại bỏ sau khi xem ảnh: cúp kèm người/tay, vương miện đen/trắng, pháo kèm mèo/cừu.
+
+## yan22_* — Caro PvP (emoji.gg, tải 2026-12-24, đã xem contact sheet + size nút 32px)
+- `yan22_x.png`: pastelredx (34194-pastelredx), chữ X hồng pastel nét dày 128x128 — quân X.
+- `yan22_o.png`: pastelblue0 (10370-pastelblue0), vòng O xanh pastel nét dày cùng bộ pastel 128x128 — quân O.
+- `yan22_empty.png`: graysmalldot (1815-graysmalldot), chấm xám nhỏ mờ 128x128 — ô trống.
+- `yan22_vs.png`: versus (1983-versus), chữ VS đen viền xanh neon 128x128 — thách đấu/chơi lại.
+- `yan22_flag.gif`: peepowhiteflag (6092-peepowhiteflag), Pepe giơ cờ trắng 5 frame 128x128 — đầu hàng/từ chối.
+Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động. Loại bỏ sau khi xem ảnh: x-mark là gạch chéo trắng trong ô đỏ (không ra chữ X), neonx nền đen, O là bóng xanh đặc/nhẫn kim cương/hành tinh/Cinnamoroll, cờ trắng ếch tí hon khó thấy ở size nút. Emoji.gg không có X/O animated đúng chủ thể + rõ ở size nhỏ nên X/O/VS/ô trống dùng bản tĩnh cùng bộ pastel, cờ trắng animated.

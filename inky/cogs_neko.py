@@ -44,7 +44,9 @@ EMOJI_FALLBACK.update({
     "yan20_basket": "🧺", "yan20_water": "💧", "yan20_fert": "🧪",
     "yan20_shop": "🛒", "yan20_ticket": "🎟️",
     "yan21_trophy": "🏆", "yan21_crown": "👑",
-    "yan21_confetti": "🎉"})
+    "yan21_confetti": "🎉",
+    "yan22_x": "❌", "yan22_o": "⭕", "yan22_empty": "·",
+    "yan22_vs": "⚔️", "yan22_flag": "🏳️"})
 ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin",
                   "yan16_bc", "yan16_bc1",
@@ -57,7 +59,8 @@ ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll
                   "yan19_pickaxe", "yan19_chest", "yan19_wheel",
                   "yan20_carot", "yan20_go_than", "yan20_sprout",
                   "yan20_ripe", "yan20_water", "yan20_shop",
-                  "yan21_trophy", "yan21_crown", "yan21_confetti"}
+                  "yan21_trophy", "yan21_crown", "yan21_confetti",
+                  "yan22_flag"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel
@@ -985,8 +988,8 @@ class Neko(commands.Cog):
                                embed=None):
         """Gửi cảnh báo/kết quả nối từ reply thẳng vào tin gây ra nó.
 
-        Cảnh báo (sai âm đầu/tự nối/từ khóa) truyền ``delete_after=10``
-        để tự xóa sau 10 giây cho đỡ rối kênh; tin thắng/lượt mới không
+        Cảnh báo (sai âm đầu/tự nối/từ khóa) truyền ``delete_after=5``
+        để tự xóa sau 5 giây cho đỡ rối kênh; tin thắng/lượt mới không
         truyền nên ở lại. Discord tự lo việc xóa, lỗi xóa (tin đã bị
         xóa tay/thiếu quyền) không ảnh hưởng ván chơi.
         """
@@ -1270,7 +1273,7 @@ class Neko(commands.Cog):
                     message,
                     f"Từ **{word}** đã dùng rồi, đợi thêm "
                     f"**{game['locked_remaining']} ván** nữa mới dùng "
-                    f"lại được!", delete_after=10)
+                    f"lại được!", delete_after=5)
                 return
             if result == "self":
                 # Tự nối từ hợp lệ: kiểu Neko, không X, nhắc đợi đối thủ.
@@ -1278,7 +1281,7 @@ class Neko(commands.Cog):
                 await self._reply_to_player(
                     message,
                     "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!",
-                    delete_after=10)
+                    delete_after=5)
                 return
             if result == "wrong_start":
                 # Sai âm đầu: kiểu Neko, X kèm nhắn rõ âm đang chờ.
@@ -1296,7 +1299,7 @@ class Neko(commands.Cog):
                     await self._reply_to_player(
                         message,
                         f"Từ này không bắt đầu với tiếng: **{waiting}**",
-                        delete_after=10)
+                        delete_after=5)
                 return
             if result == "wrong":
                 # Đúng âm đầu nhưng từ không có trong kho: chỉ X,
