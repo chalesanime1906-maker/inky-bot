@@ -626,11 +626,17 @@ class Neko(commands.Cog):
             return None
         return to_reference(fail_if_not_exists=False)
 
-    async def _reply_to_player(self, message, content):
-        """Gửi cảnh báo/kết quả nối từ reply thẳng vào tin gây ra nó."""
+    async def _reply_to_player(self, message, content, delete_after=None):
+        """Gửi cảnh báo/kết quả nối từ reply thẳng vào tin gây ra nó.
+
+        Cảnh báo (sai âm đầu/tự nối/từ khóa) truyền ``delete_after=10``
+        để tự xóa sau 10 giây cho đỡ rối kênh; tin thắng/lượt mới không
+        truyền nên ở lại. Discord tự lo việc xóa, lỗi xóa (tin đã bị
+        xóa tay/thiếu quyền) không ảnh hưởng ván chơi.
+        """
         return await message.channel.send(
             content, reference=self._message_reference(message),
-            mention_author=False)
+            mention_author=False, delete_after=delete_after)
 
     # Lịch sử khóa từ 20 ván: collection riêng theo kênh + mode, sống qua
     # stop/mở ván mới/restart. Ván cũ chưa có lịch sử thì migrate: các từ
@@ -708,10 +714,12 @@ class Neko(commands.Cog):
         user = self._user(message.author.id)
         total = nk.reward_noitu_move(user, won=True)
         self._save(user)
-        trophy = self.emoji.get("yan5_trophy", message.guild)
-        reward = (f"+{nk.MOVE_GOLD:,} từ đúng +{nk.WIN_GOLD:,} thưởng thắng "
-                  f"= +{total:,} {self._gold(message.guild)} "
-                  f"(số dư {nk.gold_of(user):,})")
+        # Tin thắng gọn kiểu Neko: không breakdown +300/+1.300, số ngăn
+        # nghìn bằng dấu chấm kiểu Việt (1.600 / 3.100).
+        def vi(n):
+            return f"{n:,}".replace(",", ".")
+        reward = (f"+{vi(total)} {self._gold(message.guild)} · "
+                  f"số dư {vi(nk.gold_of(user))}")
         # Từ thắng đã được ghi lịch sử ở ván vừa kết thúc trong on_message;
         # _begin_game tăng số ván cho ván mới.
         opening = self._begin_game(message.channel.id, mode)
@@ -719,8 +727,8 @@ class Neko(commands.Cog):
                else f"**{opening}** — nối **{opening.split()[1]}**")
         await self._reply_to_player(
             message,
-            f"{trophy} {message.author.mention} thắng ván nối từ với "
-            f"**{word}**! {reward}\nLượt mới: {nxt}")
+            f"🏆 {message.author.mention} thắng ván nối từ!\n"
+            f"**{word}** · {reward}\nLượt mới: {nxt}")
 
     # -- Vua Tiếng Việt: start! / /vua / iy vua -------------------------------
     @commands.hybrid_command(name="vua",
@@ -869,14 +877,15 @@ class Neko(commands.Cog):
                     message,
                     f"Từ **{word}** đã dùng rồi, đợi thêm "
                     f"**{game['locked_remaining']} ván** nữa mới dùng "
-                    f"lại được!")
+                    f"lại được!", delete_after=10)
                 return
             if result == "self":
                 # Tự nối từ hợp lệ: kiểu Neko, không X, nhắc đợi đối thủ.
                 # Âm chờ giữ nguyên, không cộng Gold.
                 await self._reply_to_player(
                     message,
-                    "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!")
+                    "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!",
+                    delete_after=10)
                 return
             if result == "wrong_start":
                 # Sai âm đầu: kiểu Neko, X kèm nhắn rõ âm đang chờ.
@@ -893,7 +902,8 @@ class Neko(commands.Cog):
                     self._wrong_start_until[key] = now + 5
                     await self._reply_to_player(
                         message,
-                        f"Từ này không bắt đầu với tiếng: **{waiting}**")
+                        f"Từ này không bắt đầu với tiếng: **{waiting}**",
+                        delete_after=10)
                 return
             if result == "wrong":
                 # Đúng âm đầu nhưng từ không có trong kho: chỉ X,

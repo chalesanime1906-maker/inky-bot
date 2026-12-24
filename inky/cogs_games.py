@@ -19,7 +19,7 @@ RED = discord.Color.from_rgb(231, 76, 60)
 PURPLE = discord.Color.from_rgb(155, 89, 182)
 ORANGE = discord.Color.from_rgb(230, 126, 34)
 YELLOW = discord.Color.from_rgb(241, 196, 15)
-CF_SPIN_SECONDS = 2.5  # xu quay kiểu OwO trước khi sửa tin ra kết quả
+CF_SPIN_SECONDS = 10  # xu quay kiểu OwO 10 giây trước khi sửa tin ra kết quả
 
 # Lobby party: tối thiểu/tối đa/tự đóng (giây) theo mẫu Neko/Kitsune.
 LOBBY_RULES = {

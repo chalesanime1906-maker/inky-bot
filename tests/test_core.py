@@ -366,6 +366,15 @@ def test_noi_tu_case_and_unicode_nfd():
         assert noi_tu.is_valid(word), word
     assert noi_tu.is_valid("lắc nhắc")
     assert noi_tu.is_valid("gọt bỏ")
+    # Cụm dễ Kou screenshot bị X trước đây + vài cụm phổ thông bổ sung.
+    for word in ["não đầu", "não tàn", "não chết", "đầu óc", "tàn phế",
+                 "tàn tật", "tàn dư", "mắt khô", "tay đau", "chân mỏi",
+                 "cơm phần", "áo xinh", "quần jean", "phòng ngủ",
+                 "trường học", "lớp học"]:
+        assert noi_tu.is_valid(word), word
+    dictionary = noi_tu.load_dict()
+    assert len(dictionary) == 6547
+    assert sum(len(words) for words in dictionary.values()) == 154986
     # Mô phỏng ván: chứng mực -> mực thước -> thước đo -> đo đạc -> Đạc đẽo
     game = {"waiting": "mực", "used": {"chứng mực"}, "last": 1, "chain": 0}
     assert nk.vn_move(game, "mực thước", 2) == "ok"

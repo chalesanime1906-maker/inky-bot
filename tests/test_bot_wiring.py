@@ -685,7 +685,8 @@ def test_room_summary_replies_to_room_embed():
 
 def test_noitu_warnings_and_win_reply_to_player_message():
     """Sai âm đầu/tự nối/từ khóa/thắng: bot reply thẳng vào tin của
-    người chơi (reference đúng tin đó, mention_author=False)."""
+    người chơi (reference đúng tin đó, mention_author=False); ba cảnh
+    báo tự xóa sau 10 giây, tin thắng/lượt mới không xóa."""
     from inky.store import MemoryStore
     import inky.cogs_neko as cn
     bot = _ready_bot(); neko = bot.get_cog("Neko")
@@ -709,10 +710,12 @@ def test_noitu_warnings_and_win_reply_to_player_message():
             to_reference=lambda fail_if_not_exists=True:
                 ("ref", mid, fail_if_not_exists))
 
-    def assert_reply(index, mid):
+    def assert_reply(index, mid, delete_after=10):
         kwargs = sent[index][1]
         assert kwargs["reference"] == ("ref", mid, False)
         assert kwargs["mention_author"] is False
+        # Cảnh báo tự xóa sau 10 giây; tin thắng/lượt mới ở lại.
+        assert kwargs["delete_after"] == delete_after
 
     # Sai âm đầu.
     bot.store.put("games", "920101", {
@@ -751,12 +754,14 @@ def test_noitu_warnings_and_win_reply_to_player_message():
         asyncio.run(neko.on_message(msg(920104, 920006, "loài người", 5004)))
     finally:
         cn.nk.vn_move = real_move
-    assert "thắng ván nối từ" in sent[-1][0]
-    assert "+300 từ đúng +1,300 thưởng thắng = +1,600" in sent[-1][0]
-    assert "(số dư 1,600)" in sent[-1][0]
+    assert sent[-1][0].startswith(
+        "🏆 <@920006> thắng ván nối từ!\n**loài người** · +1.600 ")
+    assert "· số dư 1.600\nLượt mới: " in sent[-1][0]
+    assert "từ đúng" not in sent[-1][0]
+    assert "thưởng thắng" not in sent[-1][0]
     assert bot.store.user(920006)["gold"] == 1600
     assert "Lượt mới:" in sent[-1][0]
-    assert_reply(-1, 5004)
+    assert_reply(-1, 5004, delete_after=None)
 
 
 def test_cf_owo_spin_message_edited_to_result():
@@ -796,6 +801,7 @@ def test_cf_owo_spin_message_edited_to_result():
             guild=SimpleNamespace(emojis=[]), send=send)
 
     real_flip, real_sleep = cg.gl.coinflip, cg.CF_SPIN_SECONDS
+    assert real_sleep == 10  # OwO: xu quay đủ 10 giây mới ra kết quả
     cg.CF_SPIN_SECONDS = 0
     try:
         # iy cf up 400 -> ra Úp (tail) thắng 800.

@@ -79,3 +79,8 @@ từ danh sách words_alpha của dwyl/english-words
   (sự/thể/loại/việc...), âm ngoại lai và cụm viết hoa giữa câu
   (tên riêng) trên 50% số lần xuất hiện. Leipzig corpora không tải được
   (máy chủ không phản hồi) nên không dùng.
+- Bổ sung 2026-12-24 đợt 4 (153.421 → 154.986 từ, +1.565 cụm,
+  vẫn 6.547 âm đầu): cụm hai tiếng phổ thông thân thể/đời thường bị
+  thiếu do ngưỡng tần suất corpus (não đầu, não tàn, não chết, đầu đau,
+  mắt khô, tay đau, chân mỏi, cơm phần, áo xinh, quần jean, phòng ngủ,
+  trường học, lớp học...), rà soát thủ công chỉ thêm cụm có nghĩa thật.
