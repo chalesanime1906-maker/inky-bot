@@ -971,7 +971,10 @@ def test_help_board_neko_style():
     events = []
 
     class Resp:
-        async def defer(self):
+        def is_done(self):
+            return "defer" in events
+
+        async def defer(self, **kw):
             events.append("defer")
 
     async def edit_original_response(**kwargs):
@@ -1134,7 +1137,10 @@ def test_rank_board_neko_style():
                for o in select.options)
 
     class Resp:
-        async def defer(self):
+        def is_done(self):
+            return "defer" in events
+
+        async def defer(self, **kw):
             events.append("defer")
 
     async def edit_original_response(**kwargs):
@@ -1511,7 +1517,7 @@ def test_persistent_views_survive_restart_simulation():
         assert any(e[0] == "followup" and e[2].get("ephemeral")
                    for e in inter.events)
         assert store.get("mine_games", "abc123def0")["opened"] == []
-        # Mở 3 ô an toàn: Cash Out/Next khớp video OwO
+        # Mở 3 ô an toàn: Rút tiền/Ô tiếp theo khớp hệ số video OwO
         for cell, cash, nxt in ((5, "141,000", "225,599"),
                                 (6, "225,599", "394,800"),
                                 (7, "394,800", "789,600")):
@@ -1519,22 +1525,22 @@ def test_persistent_views_survive_restart_simulation():
             view = [e[1]["view"] for e in inter.events
                     if e[0] == "edit"][-1]
             text = _board_text(view)
-            assert "is playing a mines game." in text
-            assert f"**Cash Out:** {cash}" in text, text
-            assert f"**Next:** {nxt}" in text, text
+            assert "đang chơi ván dò mìn." in text
+            assert f"**Rút tiền:** {cash}" in text, text
+            assert f"**Ô tiếp theo:** {nxt}" in text, text
             assert "-#" not in text
         assert store.get("mine_games", "abc123def0")["opened"] == [5, 6, 7]
-        # Cash Out nhận đúng một lần, bảng cuối lộ lưới + khóa nút
+        # Rút tiền nhận đúng một lần, bảng cuối lộ lưới + khóa nút
         inter = await click_mine(44, "inky_mine_cash:abc123def0")
         assert store.user(44)["gold"] == 394_800
         assert store.get("mine_games", "abc123def0") is None
         view = [e[1]["view"] for e in inter.events if e[0] == "edit"][-1]
         text = _board_text(view)
-        assert "cashed out!" in text and "**Winnings:** 394,800" in text
+        assert "đã rút tiền!" in text and "**Tiền thắng:** 394,800" in text
         assert "(3.95x)" in text
         assert len(view.items) == 10
         assert all(b.disabled for b in view.items)
-        assert view.items[-1].label == "Cash Out"
+        assert view.items[-1].label == "Rút tiền"
         inter = await click_mine(44, "inky_mine_cash:abc123def0")
         assert any(e[0] == "followup" and e[2].get("ephemeral")
                    for e in inter.events)
@@ -1549,11 +1555,14 @@ def test_persistent_views_survive_restart_simulation():
         assert store.get("mine_games", "def456abc0") is None
         view = [e[1]["view"] for e in inter.events if e[0] == "edit"][-1]
         text = _board_text(view)
-        assert "touched a mine!" in text
-        assert "**Winnings:** 0" in text and "(0.00x)" in text
+        assert "đạp trúng bom!" in text
+        assert "**Tiền thắng:** 0" in text and "(0.00x)" in text
         assert all(b.disabled for b in view.items)
-        emojis = [str(b.emoji) for b in view.items[:9]]
-        assert emojis.count("💣") == 3 and emojis.count("💎") == 6, emojis
+        labels = [b.label for b in view.items[:9]]
+        assert sum("💣" in lb for lb in labels) == 3, labels
+        assert sum("💎" in lb for lb in labels) == 6, labels
+        # Lộ lưới/khóa: nhãn đệm cố định, mọi ô cùng độ rộng
+        assert len({len(lb) for lb in labels}) == 1, labels
         for task in cog7._tasks.values():
             task.cancel()
 
@@ -2386,3 +2395,89 @@ def test_casino_one_room_per_channel_and_settled_not_rescheduled():
             "Tổng kết" not in str(s[0]) for s in channel.sent)
 
     _a.run(scenario())
+
+
+def test_ack_race_single_defer_and_mines_cells_fixed_width():
+    """40060 mines: hai callback dispatch song song cùng qua is_done
+    (chỉ bật sau HTTP defer) -> ack_interaction claim đồng bộ trước
+    await nên chỉ defer một lần; 40060 lọt qua cũng nuốt. Nút lưới
+    mines là DynamicItem thật (một đường dispatch) và nhãn đệm
+    fullwidth cố định độ rộng ở cả 3 trạng thái đóng/mở/bom."""
+    import asyncio as _a
+    import discord
+    from inky.common import ack_interaction
+    from inky.cogs_games import (MINE_CELL_PAD, MineCashButton,
+                                 MineCellButton, MinesView,
+                                 mine_cell_label)
+
+    class Resp:
+        def __init__(self, fail_code=None):
+            self.done = False
+            self.calls = 0
+            self.fail_code = fail_code
+
+        def is_done(self):
+            return self.done
+
+        async def defer(self, ephemeral=False):
+            self.calls += 1
+            await _a.sleep(0.01)  # HTTP defer chưa về: is_done còn False
+            if self.fail_code:
+                raise discord.HTTPException(
+                    SimpleNamespace(status=400, reason="Bad Request"),
+                    {"code": self.fail_code, "message": "ack trùng"})
+            self.done = True
+
+    async def scenario():
+        inter = SimpleNamespace(response=Resp())
+        results = await _a.gather(ack_interaction(inter),
+                                  ack_interaction(inter))
+        assert sorted(results) == [False, True], results
+        assert inter.response.calls == 1  # chỉ một defer, hết 40060
+        # Đã ack rồi: gọi nữa không defer thêm
+        assert await ack_interaction(inter) is False
+        assert inter.response.calls == 1
+        # 40060 từ Discord (ack ở nơi khác) được nuốt, lỗi khác ném
+        inter2 = SimpleNamespace(response=Resp(fail_code=40060))
+        assert await ack_interaction(inter2) is False
+        inter3 = SimpleNamespace(response=Resp(fail_code=50001))
+        try:
+            await ack_interaction(inter3)
+            raise AssertionError("lỗi HTTP khác phải ném ra")
+        except discord.HTTPException as exc:
+            assert exc.code == 50001
+
+    _a.run(scenario())
+
+    # Nhãn 3 trạng thái cùng mẫu đệm + cùng độ dài ký tự
+    labels = [mine_cell_label(sym) for sym in ("?", "💎", "💣")]
+    assert len({len(lb) for lb in labels}) == 1, labels
+    assert all(lb.startswith(MINE_CELL_PAD)
+               and lb.endswith(MINE_CELL_PAD) for lb in labels)
+    # Bảng thật 3 trạng thái: đóng / mở kim cương / lộ bom khóa nút
+    cog = SimpleNamespace(
+        mines_board_text=lambda game, guild=None: "bảng dò mìn")
+    states = [
+        {"bet": 100, "mines": [0, 1, 2], "opened": [], "done": False,
+         "owner": 44, "result": None},
+        {"bet": 100, "mines": [0, 1, 2], "opened": [5], "done": False,
+         "owner": 44, "result": None},
+        {"bet": 100, "mines": [0, 1, 2], "opened": [5], "done": True,
+         "owner": 44, "result": "boom", "boom_cell": 0, "payout": 0},
+    ]
+    for game in states:
+        view = MinesView(cog, "abc123def0", game)
+        cells = view.items[:9]
+        assert len({len(b.label) for b in cells}) == 1, \
+            [b.label for b in cells]
+        assert all(b.emoji is None for b in cells)
+        assert view.items[-1].label == "Rút tiền"
+        # Nút là DynamicItem thật: add_view không đăng ký dispatch
+        # thường trùng mẫu DynamicItem (một đường dispatch duy nhất)
+        dyn = [c for c in view.walk_children()
+               if isinstance(c, discord.ui.DynamicItem)]
+        assert len(dyn) == 10, dyn
+        assert sum(isinstance(c, MineCellButton) for c in dyn) == 9
+        assert sum(isinstance(c, MineCashButton) for c in dyn) == 1
+        assert [b.custom_id for b in cells] == [
+            f"inky_mine:abc123def0:{i}" for i in range(9)]

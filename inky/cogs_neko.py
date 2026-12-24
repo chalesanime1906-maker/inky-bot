@@ -18,7 +18,8 @@ import discord
 from discord.ext import commands
 
 from . import cards, config, neko_logic as nk, noi_tu, util
-from .common import (BoardView, board_kwargs, embed, find_channel,
+from .common import (BoardView, ack_interaction, board_kwargs, embed,
+                     find_channel,
                      send_room_summary, text_board)
 
 EMOJI_FALLBACK = {name: "" for name in (
@@ -158,7 +159,7 @@ class RankView(BoardView):
                        accent=RANK_BLUE, rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
-        await interaction.response.defer()
+        await ack_interaction(interaction)
         if interaction.guild_id is None:
             return await interaction.edit_original_response(
                 **board_kwargs(text_board(

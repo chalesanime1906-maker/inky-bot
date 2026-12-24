@@ -15,7 +15,7 @@ from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
                          SpyView, XuxiView)
 from .cogs_neko import Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
-from .common import BoardView, InkyContext, board_kwargs
+from .common import BoardView, InkyContext, ack_interaction, board_kwargs
 from .store import make_store
 
 # Bảng help copy kiểu Neko: embed viền đỏ + select 9 mục (không emoji),
@@ -52,7 +52,7 @@ HELP_CATEGORIES = [
      "**`/lixi <số>`** · `iylixi <số>` — Tung bao lì xì 1 phút, đến sớm nhận nhiều\n"
      "**`iymonopoly <cược>`** · `iymnpl` — Monopoly quay 6 số (tối thiểu 100)\n"
      "**`iyanxin @user gold/ticket <số>`** — Xin Gold/ticket, chờ người kia đồng ý\n"
-     "**`iymines <cược> [bom]`** · `/mines` — Mines 3x3 kiểu OwO, mở ô tránh bom, Cash Out bất cứ lúc nào\n"
+     "**`iymines <cược> [bom]`** · `/mines` — Dò mìn 3x3, mở ô tránh bom, rút tiền bất cứ lúc nào\n"
      "**`/meono`** · `iymeono` — Mèo Nổ 2-10 người: Favor/Nope/combo mèo\n"
      "**`/spyfall`** · `iyspyfall` — Spyfall 3 chế độ\n"
      "**`/masoi`** · `iymasoi` — Ma sói 8-35 người\n"
@@ -155,7 +155,7 @@ class HelpView(BoardView):
         self.set_board(board or help_home_embed(), rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
-        await interaction.response.defer()
+        await ack_interaction(interaction)
         value = interaction.data["values"][0]
         self.set_board(help_category_embed(value))
         await interaction.edit_original_response(**board_kwargs(self))

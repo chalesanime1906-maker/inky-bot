@@ -21,6 +21,31 @@ YAN_DARK = discord.Color.from_rgb(167, 139, 250)  # lavender cho log
 FOOTER = "✿ Động Yan của Inky ♡"
 
 
+async def ack_interaction(interaction, ephemeral=False):
+    """Defer ack đúng một lần, chống HTTP 40060 ack trùng.
+
+    ``response.is_done()`` chỉ bật sau khi HTTP defer trả về, nên hai
+    callback dispatch song song (nút thường trong view đã gửi + mẫu
+    DynamicItem cùng custom_id) cùng qua được check rồi defer trùng.
+    Đánh dấu claim đồng bộ lên interaction TRƯỚC khi await để callback
+    thứ hai thấy ngay; 40060/InteractionResponded lọt qua cũng nuốt.
+    Trả True nếu chính lần gọi này đã defer.
+    """
+    if interaction.response.is_done() \
+            or getattr(interaction, "_inky_ack_claimed", False):
+        return False
+    interaction._inky_ack_claimed = True
+    try:
+        await interaction.response.defer(ephemeral=ephemeral)
+    except discord.InteractionResponded:
+        return False
+    except discord.HTTPException as exc:
+        if exc.code == 40060:  # Interaction has already been acknowledged
+            return False
+        raise
+    return True
+
+
 class InkyContext(commands.Context):
     """Context lệnh: prefix `iy` thì tin trả lời đầu tiên reply thẳng
     vào tin lệnh của người dùng cho dễ theo dõi; slash giữ interaction

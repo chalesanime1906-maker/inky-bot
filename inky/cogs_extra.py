@@ -14,7 +14,7 @@ from discord.ext import commands
 from PIL import Image
 
 from . import neko_logic as nk, noi_tu
-from .common import embed, find_channel
+from .common import ack_interaction, embed, find_channel
 
 CONFESS_FEE = 100_000
 RMBG_FEE = 200
@@ -141,7 +141,7 @@ class Extra(commands.Cog):
                             noidung: str,
                             media: discord.Attachment | None = None,
                             kenh_id: str | None = None):
-        await interaction.response.defer(ephemeral=True)
+        await ack_interaction(interaction, ephemeral=True)
         guild = interaction.guild
         default = find_channel(guild, "confession") if guild else None
         target = default
