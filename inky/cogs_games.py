@@ -3961,15 +3961,16 @@ class FarmShopView(discord.ui.View):
         await self.cog.farm_shop_action(interaction, "refresh")
 
 
-# Đệm fullwidth quanh ký hiệu ô mines: nút Discord co giãn theo
-# nội dung, ô đóng "?" nhỏ còn ô mở emoji-only lại to. Nhãn cả ba
-# trạng thái cùng mẫu đệm + 1 ký hiệu nên độ rộng cố định đều 3x3
-# như video OwO, kể cả khi khóa/lộ lưới.
-MINE_CELL_PAD = "\u3000\u3000"
+# Ô mines rộng đều mọi trạng thái: đệm fullwidth U+3000 bị Discord
+# mobile cắt nên ô ? vẫn nhỏ. Dùng braille blank U+2800 (không bị
+# cắt/trim) làm nhãn cố định + ký hiệu qua emoji param (cùng cỡ
+# icon ❓/💎/💣): nút không co giãn khi mở/khóa/lộ lưới.
+MINE_CELL_PAD = "\u2800" * 6
+MINE_CELL_EMOJI = {"?": "❓", "💎": "💎", "💣": "💣"}
 
 
-def mine_cell_label(symbol):
-    return f"{MINE_CELL_PAD}{symbol}{MINE_CELL_PAD}"
+def mine_cell_label(symbol=None):
+    return MINE_CELL_PAD
 
 
 class MinesView(BoardView):
@@ -4280,6 +4281,21 @@ class EkTargetSelect(discord.ui.DynamicItem[discord.ui.Select],
                 target=int(interaction.data["values"][0]))
 
 
+async def _mine_callback_error(interaction, exc):
+    """Lỗi bấm ô/rút tiền mines: log + ephemeral rõ, không im lặng
+    để người chơi tưởng bot không phản hồi (ván cược đang kẹt)."""
+    print(f"[inky] Lỗi mines: {type(exc).__name__}: {exc}")
+    text = "Dò mìn lỗi rồi, bấm lại ô đó nhé."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(text, ephemeral=True)
+        else:
+            await interaction.response.send_message(text,
+                                                    ephemeral=True)
+    except Exception:
+        pass  # interaction hết hạn: đã log ở trên
+
+
 class MineCellButton(
         discord.ui.DynamicItem[discord.ui.Button],
         template=r"inky_mine:(?:(?P<gid>[0-9a-f]{6,}):)?(?P<cell>[0-9]+)"):
@@ -4288,7 +4304,8 @@ class MineCellButton(
         custom_id = (f"inky_mine:{game_id}:{cell}" if game_id
                      else f"inky_mine:{cell}")
         super().__init__(discord.ui.Button(
-            label=mine_cell_label(symbol), style=style,
+            label=mine_cell_label(symbol),
+            emoji=MINE_CELL_EMOJI.get(symbol, symbol), style=style,
             custom_id=custom_id, disabled=disabled))
         self.cell, self.game_id = cell, game_id
 
@@ -4298,9 +4315,13 @@ class MineCellButton(
 
     async def callback(self, interaction):
         cog = _games_cog(interaction)
-        if cog:
+        try:
+            if cog is None:
+                raise RuntimeError("Games cog chưa sẵn sàng")
             await cog.mine_open_cell(interaction, self.cell,
                                      self.game_id)
+        except Exception as exc:
+            await _mine_callback_error(interaction, exc)
 
 
 class MineCashButton(
@@ -4320,8 +4341,12 @@ class MineCashButton(
 
     async def callback(self, interaction):
         cog = _games_cog(interaction)
-        if cog:
+        try:
+            if cog is None:
+                raise RuntimeError("Games cog chưa sẵn sàng")
             await cog.mine_cashout(interaction, self.game_id)
+        except Exception as exc:
+            await _mine_callback_error(interaction, exc)
 
 
 DYNAMIC_ITEMS = (SpyVoteButton, WwTargetSelect, WwRolePickButton,

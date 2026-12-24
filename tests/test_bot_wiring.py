@@ -1559,10 +1559,12 @@ def test_persistent_views_survive_restart_simulation():
         assert "**Tiền thắng:** 0" in text and "(0.00x)" in text
         assert all(b.disabled for b in view.items)
         labels = [b.label for b in view.items[:9]]
-        assert sum("💣" in lb for lb in labels) == 3, labels
-        assert sum("💎" in lb for lb in labels) == 6, labels
-        # Lộ lưới/khóa: nhãn đệm cố định, mọi ô cùng độ rộng
+        emojis = [str(b.emoji) for b in view.items[:9]]
+        assert emojis.count("💣") == 3, emojis
+        assert emojis.count("💎") == 6, emojis
+        # Lộ lưới/khóa: nhãn braille blank cố định, mọi ô cùng rộng
         assert len({len(lb) for lb in labels}) == 1, labels
+        assert all(set(lb) == {"\u2800"} for lb in labels), labels
         for task in cog7._tasks.values():
             task.cancel()
 
@@ -2402,7 +2404,7 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
     (chỉ bật sau HTTP defer) -> ack_interaction claim đồng bộ trước
     await nên chỉ defer một lần; 40060 lọt qua cũng nuốt. Nút lưới
     mines là DynamicItem thật (một đường dispatch) và nhãn đệm
-    fullwidth cố định độ rộng ở cả 3 trạng thái đóng/mở/bom."""
+    braille blank cố định độ rộng ở cả 3 trạng thái đóng/mở/bom."""
     import asyncio as _a
     import discord
     from inky.common import ack_interaction
@@ -2428,8 +2430,18 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
                     {"code": self.fail_code, "message": "ack trùng"})
             self.done = True
 
+    class SlotsInter:
+        # Interaction thật dùng __slots__ không __dict__: gán claim
+        # thuộc tính lên nó từng ném AttributeError trước defer,
+        # bấm ô mines không phản hồi. Claim phải ở ngoài object.
+        __slots__ = ("response",)
+
+        def __init__(self, response):
+            self.response = response
+
     async def scenario():
-        inter = SimpleNamespace(response=Resp())
+        inter = SlotsInter(Resp())
+        assert not hasattr(inter, "__dict__")
         results = await _a.gather(ack_interaction(inter),
                                   ack_interaction(inter))
         assert sorted(results) == [False, True], results
@@ -2438,9 +2450,9 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
         assert await ack_interaction(inter) is False
         assert inter.response.calls == 1
         # 40060 từ Discord (ack ở nơi khác) được nuốt, lỗi khác ném
-        inter2 = SimpleNamespace(response=Resp(fail_code=40060))
+        inter2 = SlotsInter(Resp(fail_code=40060))
         assert await ack_interaction(inter2) is False
-        inter3 = SimpleNamespace(response=Resp(fail_code=50001))
+        inter3 = SlotsInter(Resp(fail_code=50001))
         try:
             await ack_interaction(inter3)
             raise AssertionError("lỗi HTTP khác phải ném ra")
@@ -2449,11 +2461,11 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
 
     _a.run(scenario())
 
-    # Nhãn 3 trạng thái cùng mẫu đệm + cùng độ dài ký tự
+    # Nhãn 3 trạng thái cùng braille blank U+2800 (fullwidth U+3000
+    # bị mobile cắt), ký hiệu đi qua emoji param cùng cỡ icon
     labels = [mine_cell_label(sym) for sym in ("?", "💎", "💣")]
-    assert len({len(lb) for lb in labels}) == 1, labels
-    assert all(lb.startswith(MINE_CELL_PAD)
-               and lb.endswith(MINE_CELL_PAD) for lb in labels)
+    assert labels == [MINE_CELL_PAD] * 3, labels
+    assert set(MINE_CELL_PAD) == {"\u2800"} and len(MINE_CELL_PAD) >= 6
     # Bảng thật 3 trạng thái: đóng / mở kim cương / lộ bom khóa nút
     cog = SimpleNamespace(
         mines_board_text=lambda game, guild=None: "bảng dò mìn")
@@ -2470,7 +2482,8 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
         cells = view.items[:9]
         assert len({len(b.label) for b in cells}) == 1, \
             [b.label for b in cells]
-        assert all(b.emoji is None for b in cells)
+        assert all(b.label == MINE_CELL_PAD for b in cells)
+        assert {str(b.emoji) for b in cells} <= {"❓", "💎", "💣"}
         assert view.items[-1].label == "Rút tiền"
         # Nút là DynamicItem thật: add_view không đăng ký dispatch
         # thường trùng mẫu DynamicItem (một đường dispatch duy nhất)

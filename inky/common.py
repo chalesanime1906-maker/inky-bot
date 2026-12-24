@@ -19,6 +19,12 @@ MINT = discord.Color.from_rgb(110, 231, 183)
 HONEY = discord.Color.from_rgb(252, 211, 77)
 YAN_DARK = discord.Color.from_rgb(167, 139, 250)  # lavender cho log
 FOOTER = "✿ Động Yan của Inky ♡"
+# Claim ack đang bay theo id(interaction): Interaction thật dùng
+# __slots__ (không __dict__) nên gán thuộc tính claim lên nó ném
+# AttributeError trước cả defer -> bấm nút không phản hồi. Set id
+# chỉ giữ trong lúc await defer (object còn được caller giữ nên id
+# không bị tái dùng); defer xong is_done() đã bật, bỏ claim.
+_ACK_CLAIMS = set()
 
 
 async def ack_interaction(interaction, ephemeral=False):
@@ -27,14 +33,15 @@ async def ack_interaction(interaction, ephemeral=False):
     ``response.is_done()`` chỉ bật sau khi HTTP defer trả về, nên hai
     callback dispatch song song (nút thường trong view đã gửi + mẫu
     DynamicItem cùng custom_id) cùng qua được check rồi defer trùng.
-    Đánh dấu claim đồng bộ lên interaction TRƯỚC khi await để callback
-    thứ hai thấy ngay; 40060/InteractionResponded lọt qua cũng nuốt.
+    Claim đồng bộ theo id(interaction) TRƯỚC khi await để callback
+    thứ hai thấy ngay (không gán thuộc tính: Interaction __slots__
+    không có __dict__); 40060/InteractionResponded lọt qua cũng nuốt.
     Trả True nếu chính lần gọi này đã defer.
     """
-    if interaction.response.is_done() \
-            or getattr(interaction, "_inky_ack_claimed", False):
+    key = id(interaction)
+    if interaction.response.is_done() or key in _ACK_CLAIMS:
         return False
-    interaction._inky_ack_claimed = True
+    _ACK_CLAIMS.add(key)
     try:
         await interaction.response.defer(ephemeral=ephemeral)
     except discord.InteractionResponded:
@@ -43,6 +50,8 @@ async def ack_interaction(interaction, ephemeral=False):
         if exc.code == 40060:  # Interaction has already been acknowledged
             return False
         raise
+    finally:
+        _ACK_CLAIMS.discard(key)
     return True
 
 
