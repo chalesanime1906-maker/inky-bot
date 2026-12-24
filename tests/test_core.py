@@ -148,6 +148,18 @@ def test_neko_taixiu_settle_and_history():
     assert nk.payout_for("tai", 100, [6, 6, 5]) == 200
     assert nk.payout_for("so17", 100, [6, 6, 5]) == 1100
     assert nk.payout_for("xiu", 100, [6, 6, 5]) == 0
+    # Đúng mẫu Neko, không trả theo bậc: Tài/Xỉu/Chẵn/Lẻ lời 1:1
+    # (nhận x2 tổng), mọi số cụ thể 3-18 lời 1:10 (nhận x11 tổng),
+    # kể cả tổng 3/18 hiếm nhất cũng không x150.
+    for choice, dice in (("tai", [6, 6, 5]), ("xiu", [1, 2, 3]),
+                         ("chan", [2, 2, 2]), ("le", [6, 6, 5])):
+        assert nk.payout_for(choice, 100, dice) == 200, choice
+    for total in range(3, 19):
+        dice = [min(6, total - 2), 1, 1]
+        dice[1] = min(6, total - dice[0] - 1)
+        dice[2] = total - dice[0] - dice[1]
+        assert sum(dice) == total and all(1 <= d <= 6 for d in dice)
+        assert nk.payout_for(f"so{total}", 100, dice) == 1100, total
     assert len(nk.TAIXIU_CHOICES) == 20
     assert nk.TAIXIU_CHOICES[:4] == ("xiu", "tai", "chan", "le")
     assert nk.TAIXIU_CHOICES[4:] == tuple(f"so{n}" for n in range(3, 19))

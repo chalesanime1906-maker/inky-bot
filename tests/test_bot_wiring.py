@@ -158,6 +158,10 @@ def test_neko_layout_embeds_and_buttons():
     # bảng chỉ có cách cược/trả thưởng, không field đếm ngược.
     assert [f.name for f in e.fields] == [
         "🏆 Tỉ lệ trả thưởng", "⚠️ Lưu ý"]
+    # Chữ bảng khớp logic trả tiền mẫu Neko: 1:1 và 1:10, không bậc x6-x150.
+    assert e.fields[0].value == ("• **Tài/Xỉu/Chẵn/Lẻ:** 1:1\n"
+                                 "• **Số cụ thể (3-18):** 1:10")
+    assert "x150" not in e.fields[0].value
     assert "250,000" in e.description
     assert not e.footer.text  # không dòng footer mờ cuối bảng
     locked = neko.taixiu_embed(room, locked=True)
