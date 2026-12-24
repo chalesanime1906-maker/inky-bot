@@ -6,6 +6,7 @@ from discord.ext import commands
 
 from . import config
 from .cogs_banker import BANKER_DYNAMIC_ITEMS, Banker
+from .cogs_bingo import BINGO_DYNAMIC_ITEMS, Bingo
 from .cogs_earn import EARN_DYNAMIC_ITEMS, Earn
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
@@ -64,6 +65,7 @@ HELP_CATEGORIES = [
      "**`iyroulette <cược> <đỏ/đen/xanh/số>`** · `/roulette` — Đỏ/đen x2, xanh x14, số x36\n"
      "**`iyduathu <cược> <1-6>`** · `/duathu` — Đua 6 thú 🐎🐇🐢🦊🐼🐸, thắng x5.4\n"
      "**`iyxocdia`** · `/xocdia` — Phòng xóc đĩa 30 giây: Chẵn/Lẻ 1:1, 3-1 x3, 4-0 x15\n"
+     "**`iybingo [vé]`** · `/bingo` — Bingo 75 số, vé mặc định 1.000, thắng nhận 90% quỹ\n"
      "**`iycaro @user [cược]`** · `/caro` · `iycaro bot [cược]` — Caro 5x5, 4 quân liên tiếp thắng, cược 0 hoặc 30-250.000, thắng nhận x1.9, hòa hoàn cược\n"
      "**`/meono`** · `iymeono` — Mèo Nổ 2-10 người: Favor/Nope/combo mèo\n"
      "**`/spyfall`** · `iyspyfall` — Spyfall 3 chế độ\n"
@@ -232,6 +234,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(mini)
         await self.add_cog(Earn(self))
         await self.add_cog(Banker(self))
+        await self.add_cog(Bingo(self))
         await self.add_cog(Stats(self))
         await self.add_cog(Extra(self))
         # View persistent để nút/select sống qua restart.
@@ -269,7 +272,8 @@ class InkyBot(commands.Bot):
                                *MINI_DYNAMIC_ITEMS,
                                *EARN_DYNAMIC_ITEMS,
                                *CASINO_DYNAMIC_ITEMS,
-                               *BANKER_DYNAMIC_ITEMS)
+                               *BANKER_DYNAMIC_ITEMS,
+                               *BINGO_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:

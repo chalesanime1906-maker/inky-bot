@@ -48,7 +48,9 @@ EMOJI_FALLBACK.update({
     "yan22_x": "❌", "yan22_o": "⭕", "yan22_empty": "·",
     "yan22_vs": "⚔️", "yan22_flag": "🏳️",
     "yan23_dealer": "🎩", "yan23_table": "🎲",
-    "yan23_chip": "🪙", "yan23_chipstack": "🪙"})
+    "yan23_chip": "🪙", "yan23_chipstack": "🪙",
+    "yan24_cage": "🎱", "yan24_ticket": "🎟️",
+    "yan24_box": "🗳️"})
 ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin",
                   "yan16_bc", "yan16_bc1",
@@ -62,7 +64,8 @@ ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll
                   "yan20_carot", "yan20_go_than", "yan20_sprout",
                   "yan20_ripe", "yan20_water", "yan20_shop",
                   "yan21_trophy", "yan21_crown", "yan21_confetti",
-                  "yan22_flag"}
+                  "yan22_flag", "yan24_cage", "yan24_ticket",
+                  "yan24_box"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel

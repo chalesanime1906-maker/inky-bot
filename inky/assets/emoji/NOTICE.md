@@ -81,3 +81,9 @@ Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn 
 - `yan23_chip.png`: roulette (318763-roulette), chip poker đen/đỏ hình bích rõ ở size nhỏ, resize 128 — quỹ/bảo chứng.
 - `yan23_chipstack.png`: royalcasinocrimsoncoin (966648-royalcasinocrimsoncoin), chồng chip đỏ 128x128 — nút đóng sòng/rút quỹ.
 Giữ nguyên artwork gốc, chỉ resize file lớn xuống 128; application emoji tự gắn lúc bot khởi động. Loại bỏ sau khi xem ảnh: casino là ảnh chụp người thật quanh bàn, jackpot là người thật, gamba là mặt người, cashstack là ví đỏ khó hiểu, dice đỏ trùng vai yan13.
+
+## yan24_* — Bingo (emoji.gg, tải 2026-12-24, đã xem contact sheet + size nhỏ)
+- `yan24_cage.gif`: squarecapsulegumballmachine (63182-squarecapsulegumballmachine), máy quay bóng đỏ đầy bóng màu 26 frame 128x128 — lồng quay Bingo/tiêu đề/nút BINGO.
+- `yan24_ticket.gif`: admissiontickets (251031-admissiontickets), vé đỏ rõ nét 42 frame 128x128 — mua vé/thẻ Bingo.
+- `yan24_box.gif`: ballotbox (508077-ballotbox), hộp xanh bỏ phiếu 42 frame 140x140 — nút xem thẻ.
+Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động. Emoji.gg không có bingo ball/card đúng chủ thể (tìm bingo/lottery/lotto/gachapon đều ra rác), nên dùng máy quay bóng + vé + hộp. Loại bỏ: steelball là hành tinh xanh, ticket trắng mờ, MAKE A TICKET chữ to.
