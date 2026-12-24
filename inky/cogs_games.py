@@ -62,9 +62,9 @@ class Games(commands.Cog):
         return self.em("yan8_gold", guild)
 
     def _baucua_shake(self, guild=None, offset=0):
-        """3 con bầu cua gốc Neko xoay vòng lúc đếm ngược (không loading)."""
-        trio = [gl.BAUCUA[(offset + i) % len(gl.BAUCUA)] for i in range(3)]
-        return " ".join(self.em("yan12_" + c, guild) for c in trio)
+        """3 GIF chạy qua 6 con bầu cua gốc Neko lúc đếm ngược."""
+        roll = self.em("yan14_baucua_roll", guild)
+        return f"{roll} {roll} {roll}"
 
     def _user(self, uid):
         return self.store.user(uid)
@@ -196,11 +196,7 @@ class Games(commands.Cog):
                         left = max(0, int(room["deadline"] - time.time()))
                         msg = await channel.fetch_message(room["countdown_id"])
                         await msg.edit(content=f"Đếm ngược: {left} giây")
-                        if room.get("dice_id"):
-                            shake_msg = await channel.fetch_message(
-                                room["dice_id"])
-                            await shake_msg.edit(content=self._baucua_shake(
-                                channel.guild, left // 5))
+                        # GIF bầu cua tự chạy, không edit tin xúc xắc nữa.
                     except discord.HTTPException:
                         pass
 
@@ -236,14 +232,15 @@ class Games(commands.Cog):
         if loading is None:
             loading = await channel.send(
                 self._baucua_shake(channel.guild))
-        await asyncio.sleep(2)
+        await asyncio.sleep(1)
         dice = [random.choice(gl.BAUCUA) for _ in range(3)]
-        faces = " ".join(self.em("yan12_" + d, channel.guild) for d in dice)
+        faces = [self.em("yan12_" + d, channel.guild) for d in dice]
         result = self.baucua_result(room, dice, channel.guild)
-        try:
-            await loading.edit(content=faces)
+        roll = self.em("yan14_baucua_roll", channel.guild)
+        frames = util.reveal_frames(faces, roll)
+        if await util.reveal_steps(loading, frames):
             await channel.send("\n".join(result.split("\n")[1:]))
-        except discord.HTTPException:
+        else:
             try:
                 await loading.delete()
             except discord.HTTPException:

@@ -1,4 +1,5 @@
 """Hàm thuần dùng chung: sinh nhật, lịch, giveaway, trigger, thời lượng."""
+import asyncio
 import random
 import re
 from datetime import date, datetime, timedelta
@@ -94,3 +95,27 @@ YAN_TAG_REPLIES = (
     "Chỉ được nhìn Inky thôi, nghe chưa?",
     "Muốn gì thì nói đi, Inky đang nhìn cậu này.",
 )
+
+
+def reveal_frames(results, rolling, suffix=""):
+    """Khung mở kết quả từng ô: [1,chạy,chạy] -> [1,2,chạy] -> [1,2,3]."""
+    frames = []
+    for shown in range(1, len(results) + 1):
+        cells = list(results[:shown]) + [rolling] * (len(results) - shown)
+        frame = " ".join(cells)
+        if shown == len(results) and suffix:
+            frame += suffix
+        frames.append(frame)
+    return frames
+
+
+async def reveal_steps(message, frames, delay=0.9):
+    """Edit tin mở từng ô cách nhau ~0,9s; lỗi edit trả False để fallback."""
+    for i, frame in enumerate(frames):
+        if i:
+            await asyncio.sleep(delay)
+        try:
+            await message.edit(content=frame)
+        except Exception:
+            return False
+    return True

@@ -534,3 +534,39 @@ def test_party_lobby_xuxi_farm_views_layout():
     assert [b.row for b in shop_btns] == [0, 0, 0, 0, 1]
     assert "10,000" in shop_btns[4].label
     assert gl.FARM_REFRESH_COST == 10_000
+
+
+def test_reveal_frames_one_by_one_and_roll_gif():
+    """Bầu cua/tài xỉu mở từng ô 1-2-3, ô chưa mở vẫn chạy."""
+    import asyncio as _a
+    from pathlib import Path as _P
+    from PIL import Image
+    from inky import util
+    from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
+    assert util.reveal_frames(["A", "B", "C"], "R") == [
+        "A R R", "A B R", "A B C"]
+    assert util.reveal_frames(["1", "2", "3"], "R", " = **6**") == [
+        "1 R R", "1 2 R", "1 2 3 = **6**"]
+    edits = []
+
+    class Msg:
+        async def edit(self, content):
+            edits.append(content)
+    assert _a.run(util.reveal_steps(Msg(), ["a", "b"], delay=0))
+    assert edits == ["a", "b"]
+
+    class Bad:
+        async def edit(self, content):
+            raise RuntimeError("rate limit")
+    assert not _a.run(util.reveal_steps(Bad(), ["a"], delay=0))
+    assert "yan14_baucua_roll" in ANIMATED_EMOJI
+    assert "yan14_baucua_roll" in EMOJI_FALLBACK
+    gif = _P("inky/assets/emoji/yan14_baucua_roll.gif")
+    im = Image.open(gif)
+    assert im.size == (128, 128) and im.n_frames == 12
+    assert gif.stat().st_size < 256_000
+    games_src = _P("inky/cogs_games.py").read_text()
+    neko_src = _P("inky/cogs_neko.py").read_text()
+    assert games_src.count("reveal_steps") == 1
+    assert neko_src.count("reveal_steps") == 1
+    assert "yan14_baucua_roll" in games_src

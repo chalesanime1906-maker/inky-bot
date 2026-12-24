@@ -21,9 +21,9 @@ from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel
 
 EMOJI_FALLBACK = {name: "" for name in (
-    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
+    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
 EMOJI_FALLBACK.update({f"yan12_dice{i}": "" for i in range(1, 7)})
-ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan12_cua", "yan12_ga",
+ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
@@ -472,14 +472,14 @@ class Neko(commands.Cog):
                 loading = None
         if loading is None:
             loading = await channel.send(f"{roll} {roll} {roll}")
-        await asyncio.sleep(2.5)
+        await asyncio.sleep(1)
         dice = [random.randint(1, 6) for _ in range(3)]
-        faces = " ".join(self.emoji.get(f"yan12_dice{d}", channel.guild) for d in dice)
+        faces = [self.emoji.get(f"yan12_dice{d}", channel.guild) for d in dice]
         result = self.taixiu_result_text(room, dice, channel.guild)
-        try:
-            await loading.edit(content=f"{faces} = **{sum(dice)}**")
+        frames = util.reveal_frames(faces, roll, f" = **{sum(dice)}**")
+        if await util.reveal_steps(loading, frames):
             await channel.send("\n".join(result.split("\n")[1:]))
-        except discord.HTTPException:
+        else:
             try:
                 await loading.delete()
             except discord.HTTPException:
