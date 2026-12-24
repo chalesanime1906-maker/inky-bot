@@ -411,6 +411,57 @@ class Neko(commands.Cog):
                  f"**{nk.gold_of(receiver):,}** {gold}", True),
             ]))
 
+    async def _addmoney_notify(self, ctx, content=None, view=None):
+        """Báo riêng cho chủ bot qua DM; DM đóng/lỗi mới hiện tạm
+        trong kênh rồi tự xóa sau 5 giây, không để lộ lệnh."""
+        try:
+            await ctx.author.send(content, view=view)
+        except Exception:
+            await ctx.send(content, view=view, delete_after=5)
+
+    # Lệnh ẩn của chủ bot: chỉ prefix iyaddmoney / iy addmoney,
+    # KHÔNG hybrid nên không có slash, không ghi help, hidden=True.
+    # *args để thiếu/thừa tham số cũng vào đây báo DM, không rơi
+    # xuống on_command_error hiện công khai trong kênh.
+    @commands.command(name="addmoney", hidden=True)
+    async def addmoney(self, ctx, *args):
+        # Khóa cứng ID chủ bot; người khác gõ thì im lặng hoàn toàn
+        # để không lộ là có lệnh này, không cộng đồng nào.
+        if ctx.author.id != nk.BOT_OWNER_ID:
+            return
+        # Đúng chủ bot: xóa ngay tin lệnh khỏi kênh (không có quyền
+        # xóa, vd trong DM, thì bỏ qua), mọi xác nhận/lỗi qua DM.
+        try:
+            await ctx.message.delete()
+        except Exception:
+            pass
+        cross = self.emoji.get("yan10_cross", ctx.guild)
+        usage = (f"{cross} Cách dùng: `iyaddmoney @user <số>` hoặc "
+                 "`iyaddmoney <id> <số>` (vd `1000`, `1.000`, `1k`, "
+                 "`1m`; tối đa 100.000.000/lần).")
+        if len(args) != 2:
+            return await self._addmoney_notify(ctx, usage)
+        nguoidung, sotien = args
+        target_id = nk.parse_user_id(nguoidung)
+        value = nk.parse_add_money_amount(sotien)
+        if target_id is None or value is None:
+            return await self._addmoney_notify(ctx, usage)
+        # Đọc-cộng-ghi không await ở giữa: một tiến trình bot nên
+        # không lệnh nào chen vào giữa làm lệch số dư. Người chưa
+        # có record thì store.user tạo record trống rồi lưu luôn.
+        receiver = self._user(target_id)
+        balance, error = nk.admin_add_gold(receiver, value)
+        if error:
+            return await self._addmoney_notify(ctx, f"{cross} {error}")
+        self._save(receiver)
+        gold = self._gold(ctx.guild)
+        bag = self.emoji.get("yan12_bag", ctx.guild)
+        await self._addmoney_notify(ctx, view=text_board(
+            f"# {bag} Thêm Gold\n"
+            f"Đã thêm **{value:,}** {gold} cho <@{target_id}>\n"
+            f"Số dư mới: **{balance:,}** {gold}",
+            accent=discord.Color.gold()))
+
     @commands.hybrid_command(name="rank",
                              description="Bảng xếp hạng nối từ / Vua Tiếng Việt")
     async def rank(self, ctx):

@@ -165,6 +165,61 @@ def parse_give_amount(text) -> int | None:
     return int(raw) * mult
 
 
+BOT_OWNER_ID = 1377196723998556271  # ID duy nhất dùng được iyaddmoney
+ADD_MONEY_MAX = 100_000_000  # trần Gold cộng một lần bằng iyaddmoney
+
+
+def parse_add_money_amount(text) -> int | None:
+    """Số Gold cho iyaddmoney: 1000, 1.000, 1,000, 1k, 1.5k, 1m.
+
+    Số âm/0 vẫn parse ra để cog báo lỗi rõ; sai định dạng -> None.
+    Dấu chấm/phẩy không hậu tố là dấu phân cách nghìn (1.000), có
+    hậu tố k/m thì một dấu thập phân được phép (1.5k = 1500).
+    """
+    raw = str(text or "").strip().lower().replace(" ", "")
+    sign = -1 if raw.startswith("-") else 1
+    raw = raw.lstrip("+-")
+    mult = 1
+    if raw.endswith("k"):
+        mult, raw = 1_000, raw[:-1]
+    elif raw.endswith("m"):
+        mult, raw = 1_000_000, raw[:-1]
+    if mult > 1 and raw.count(".") + raw.count(",") == 1:
+        whole, _, frac = raw.replace(",", ".").partition(".")
+        if not whole.isdigit() or not frac.isdigit():
+            return None
+        value = int(whole) * mult + int(frac) * mult // 10 ** len(frac)
+        if int(frac) * mult % 10 ** len(frac):
+            return None  # lẻ dưới 1 Gold, không làm tròn tiền
+        return sign * value
+    raw = raw.replace(",", "").replace(".", "")
+    if not raw.isdigit():
+        return None
+    return sign * int(raw) * mult
+
+
+def parse_user_id(text) -> int | None:
+    """Mention <@id>/<@!id> hoặc ID số trần -> int; sai -> None."""
+    raw = str(text or "").strip()
+    if raw.startswith("<@") and raw.endswith(">"):
+        raw = raw[2:-1].lstrip("!")
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+def admin_add_gold(user: dict, amount: int):
+    """Chủ bot cộng Gold: (số dư mới, None) hoặc (None, lỗi).
+
+    Không tính trần give/ngày, không tính tổng Gold nối từ; số
+    <= 0 hoặc quá trần/lần bị chặn, không sửa record khi lỗi.
+    """
+    amount = int(amount)
+    if amount <= 0:
+        return None, "Số Gold thêm phải lớn hơn 0 nhé."
+    if amount > ADD_MONEY_MAX:
+        return None, f"Thêm tối đa {ADD_MONEY_MAX:,} Gold một lần thôi."
+    return add_gold(user, amount), None
+
+
 GIVE_RECEIVE_CAP = 100_000  # trần Gold một người nhận được mỗi ngày
 
 
