@@ -20,6 +20,31 @@
 - `wordPairs.json` và `customWords.json` từ
   https://github.com/minhqnd/Noi-Tu-Discord, giấy phép MIT,
   Copyright (c) 2023 Quang Minh.
+- Bổ sung 2026-12-24 (+5.072 từ, 67.406 → 72.478) bằng đối chiếu chéo
+  nhiều nguồn, chỉ nhận từ có ít nhất 2 nguồn xác nhận hoặc nằm trong
+  list game/Wiktionary đã tuyển chọn, sau khi loại blacklist, mảnh câu
+  chứa hư từ và tên riêng/địa danh rõ ràng:
+  - `tudien.txt` từ https://github.com/luongvantam/Vietnamese-Word-Chain-Dict,
+    giấy phép MIT.
+  - `du_lieu/tu_dien.json` (mục `hop_le_chuan`) và `du_lieu/von_tu_may.txt`
+    từ https://github.com/banhmi-collab/noi-tu-tieng-viet, trích từ
+    Wiktionary tiếng Việt, CC BY-SA 4.0.
+  - `words/words.txt` (trừ `words/blacklist.txt`) từ
+    https://github.com/anhxuanpham/botnoitu — repo không ghi giấy phép,
+    chỉ lấy danh sách từ ghép tiếng Việt làm dữ kiện từ vựng.
+  - `data/official-words.txt` / `accepted-words.txt` của bot Phở Bò
+    (https://github.com/vokhoi220808/discord-noi-tu và
+    https://github.com/lvdat/phobo-contribute-words) — repo không ghi
+    giấy phép, chỉ lấy danh sách từ đóng góp của cộng đồng.
+  - `autocorrect-phrases.txt` từ https://github.com/tuanlongsav/vkey,
+    dữ liệu CC BY-SA 4.0 (hợp nhất undertheseanlp/dictionary GPL-3.0,
+    Wiktionary CC BY-SA 4.0 và collocation trích Wikipedia tiếng Việt
+    CC BY-SA 4.0) — chỉ dùng làm nguồn đối chiếu chéo.
+  - `data/dictionary.json` của VNTK (https://github.com/vntk/dictionary),
+    giấy phép MIT.
+  Nguồn đã kiểm tra nhưng không thêm từ mới vì kho hiện tại đã bao phủ:
+  undertheseanlp/dictionary (Hồ Ngọc Đức + tudientv + Wiktionary, GPL-3.0),
+  phuc16/wordchain-bot `words_vi.txt`.
 
 Chỉ giữ cụm đúng 2 âm tiết tiếng Việt viết thường, bỏ tên riêng, từ chứa
 ký tự lạ/nước ngoài và mục hỏng; âm tiết được đối chiếu với danh sách âm
