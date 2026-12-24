@@ -221,11 +221,14 @@ def vn_continuations(waiting: str, used: set[str], dictionary=None,
 
 def vn_move(game: dict, word: str, author_id: int,
             dictionary=None, history=None) -> str:
-    """'ignore'|'wrong'|'locked'|'self'|'ok'|'win'. game sửa khi ok/win.
+    """'ignore'|'wrong_start'|'wrong'|'locked'|'self'|'ok'|'win'.
 
-    Sai âm chờ hay từ không có trong kho: 'wrong' (bot thả X). Từ hợp lệ
-    đúng âm chờ nhưng đã dùng trong 20 ván gần nhất (kể cả lặp ngay trong
-    ván này): 'locked', game['locked_remaining'] = số ván còn phải đợi —
+    game sửa khi ok/win. Sai âm đầu so với âm chờ: 'wrong_start' (bot
+    thả X + nhắn 'Từ này không bắt đầu với tiếng: **<âm chờ>**' kiểu
+    Neko). Đúng âm đầu nhưng từ không có trong kho: 'wrong' (chỉ X).
+    Từ hợp lệ đúng âm chờ nhưng đã dùng trong 20 ván gần nhất (kể cả
+    lặp ngay trong ván này): 'locked', game['locked_remaining'] = số
+    ván còn phải đợi —
     kiểu Neko: không X, bot nhắn còn bao nhiêu ván nữa. Cùng người vừa
     nối: 'self', nhắc đợi đối thủ. Cả ba giữ nguyên chain/waiting/last,
     không cộng Gold. Chỉ chat khác 2 âm tiết mới 'ignore'.
@@ -242,8 +245,9 @@ def vn_move(game: dict, word: str, author_id: int,
     else:
         history = {noi_tu.normalize(w): int(g) for w, g in history.items()}
     game["history"] = history
-    if not noi_tu.follows(word, game["waiting"]) \
-            or not noi_tu.is_valid(word, dictionary):
+    if not noi_tu.follows(word, game["waiting"]):
+        return "wrong_start"
+    if not noi_tu.is_valid(word, dictionary):
         return "wrong"
     remaining = cooldown_remaining(history, word, game_no)
     if word in used:

@@ -130,6 +130,8 @@ class Neko(commands.Cog):
         self._rooms: dict[str, asyncio.Task] = {}
         self._game_locks: dict[int, asyncio.Lock] = {}
         self._stop_until: dict[int, float] = {}  # chống spam stop! đổi ván
+        # Chống spam nhắc sai âm đầu: (kênh, người, âm chờ) -> mốc hết chờ
+        self._wrong_start_until: dict[tuple, float] = {}
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
@@ -814,8 +816,25 @@ class Neko(commands.Cog):
                 await message.channel.send(
                     "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!")
                 return
+            if result == "wrong_start":
+                # Sai âm đầu: kiểu Neko, X kèm nhắn rõ âm đang chờ.
+                # Âm chờ giữ nguyên, không cộng Gold. Nhắc trùng cùng
+                # người + cùng âm trong 5 giây thì chỉ X, không nhắn lại.
+                await self._react_mark(message, ok=False)
+                waiting = noi_tu.normalize(game["waiting"])
+                key = (message.channel.id, message.author.id, waiting)
+                now = time.monotonic()
+                if now >= self._wrong_start_until.get(key, 0):
+                    self._wrong_start_until = {
+                        k: v for k, v in self._wrong_start_until.items()
+                        if v > now}
+                    self._wrong_start_until[key] = now + 5
+                    await message.channel.send(
+                        f"Từ này không bắt đầu với tiếng: **{waiting}**")
+                return
             if result == "wrong":
-                # Sai âm/từ lạ: X rõ, chain giữ nguyên.
+                # Đúng âm đầu nhưng từ không có trong kho: chỉ X,
+                # chain giữ nguyên.
                 await self._react_mark(message, ok=False)
                 return
             # Từ đúng (ok/win): ghi lịch sử khóa 20 ván trước mọi thứ khác.

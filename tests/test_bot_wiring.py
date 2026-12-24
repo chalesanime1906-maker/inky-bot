@@ -288,6 +288,44 @@ def test_noitu_locked_word_message_no_cross_no_gold():
     assert marks == [True]
 
 
+def test_noitu_wrong_start_cross_and_neko_reminder():
+    """Sai âm đầu: X + nhắn 'Từ này không bắt đầu với tiếng: **ngùng**'
+    kiểu Neko, âm chờ giữ nguyên, không Gold; nhắc trùng cùng người/
+    cùng âm trong vài giây bị chặn, người khác vẫn được nhắc. Đúng âm
+    đầu nhưng từ không có trong kho: chỉ X, không nhắn."""
+    from inky.store import MemoryStore
+    bot = _ready_bot(); neko = bot.get_cog("Neko")
+    bot.store = neko.store = MemoryStore()
+    marks, sent = [], []
+
+    async def fake_mark(message, ok):
+        marks.append(ok)
+    neko._react_mark = fake_mark
+
+    def msg(author_id, content):
+        async def send(text, **kwargs):
+            sent.append(text)
+        return SimpleNamespace(
+            author=SimpleNamespace(id=author_id, bot=False,
+                                   mention=f"<@{author_id}>"),
+            guild=SimpleNamespace(emojis=[]),
+            channel=SimpleNamespace(id=910401, send=send),
+            content=content)
+
+    bot.store.put("games", "910401", {
+        "mode": "vn", "game_no": 3, "waiting": "ngùng",
+        "used": ["ngại ngùng"], "last": 910031, "chain": 1})
+    asyncio.run(neko.on_message(msg(910032, "Ám ảnh")))    # sai âm đầu
+    asyncio.run(neko.on_message(msg(910032, "Ám ảnh")))    # nhắc trùng: chặn
+    asyncio.run(neko.on_message(msg(910033, "ám ảnh")))    # người khác: nhắc
+    asyncio.run(neko.on_message(msg(910032, "ngùng zzz")))  # từ lạ: chỉ X
+    assert marks == [False] * 4
+    assert sent == ["Từ này không bắt đầu với tiếng: **ngùng**"] * 2
+    assert bot.store.get("games", "910401")["waiting"] == "ngùng"
+    assert bot.store.user(910032).get("gold", 0) == 0
+    assert bot.store.user(910033).get("gold", 0) == 0
+
+
 def test_stop_bang_opens_new_noitu_game_and_stops_vua():
     """stop!: kênh nối từ -> ván mới ngay (số ván +1, tránh từ khóa,
     chống spam); kênh Vua đang chạy -> dừng Vua, không đụng nối từ."""

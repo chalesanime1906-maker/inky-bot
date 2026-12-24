@@ -318,9 +318,11 @@ def test_noitu_repeat_self_and_wrong_syllable_rejected():
                   "nhà": ["nhà hát"], "hát": ["hát hay"], "hay": []}
     game = {"waiting": "loài", "used": {"chủng loài"}, "last": None,
             "chain": 0}
-    # Từ lạ/sai âm chờ: wrong (X), chain không đổi.
+    # Đúng âm đầu nhưng từ không có trong kho: wrong (chỉ X).
     assert nk.vn_move(game, "loài cá", 1, dictionary) == "wrong"
-    assert nk.vn_move(game, "loại cá", 1, dictionary) == "wrong"
+    # Sai âm đầu: wrong_start (X + nhắn âm đang chờ kiểu Neko).
+    assert nk.vn_move(game, "loại cá", 1, dictionary) == "wrong_start"
+    assert nk.vn_move(game, "Ám ảnh", 1, dictionary) == "wrong_start"
     assert game["waiting"] == "loài" and game["chain"] == 0
     assert nk.vn_move(game, "Loài Người", 1, dictionary) == "ok"
     # Cùng người nối tiếp từ hợp lệ: self (nhắc đợi đối thủ, không X).
