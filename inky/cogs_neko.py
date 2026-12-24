@@ -307,7 +307,7 @@ class Neko(commands.Cog):
         guild = self.bot.get_guild(config.GUILD_ID)
         channel = find_channel(guild, "noitu") if guild else None
         if channel and not self.store.get("games", str(channel.id)):
-            await self._open_vn(channel)
+            await self._open_vn(channel, announce_blocked=False)
         # Phòng tài xỉu dở dang: open đếm tiếp, locked (restart giữa
         # reveal/trả tiền) chốt tiếp ngay, không để kẹt ở đếm ngược 0.
         for room in self.store.list_all("taixiu_rooms"):
@@ -877,7 +877,13 @@ class Neko(commands.Cog):
 
     @noitu.command(name="english", description="Bắt đầu ván nối từ tiếng Anh")
     async def noitu_english(self, ctx):
-        opening = self._begin_game(ctx.channel.id, "en")
+        opening = await self._try_begin_game(ctx.channel.id, "en")
+        if opening is None:
+            doc = self.store.get("games", str(ctx.channel.id)) or {}
+            await ctx.send(
+                f"Ván đang chạy rồi, nối **{doc.get('waiting', '?')}** "
+                f"đi. Đợi vài giây nữa mới đổi ván được.")
+            return
         await ctx.send(f"**{opening}** — **{opening[-1]}**")
 
     @noitu.command(name="stop", description="Đổi sang ván nối từ mới")
@@ -924,15 +930,30 @@ class Neko(commands.Cog):
     # stop/mở ván mới/restart. Ván cũ chưa có lịch sử thì migrate: các từ
     # đã dùng trong ván hiện tại coi như dùng ở ván đó.
     def _load_history(self, channel_id, mode, doc=None):
+        def norm(word):
+            return (str(word).strip().lower() if mode == "en"
+                    else noi_tu.normalize(str(word)))
+
         hist = self.store.get("noitu_history", f"{channel_id}:{mode}")
         if hist:
+            last_used = {}
+            for word, game_no in (hist.get("last_used") or {}).items():
+                word = norm(word)
+                last_used[word] = max(last_used.get(word, 0), int(game_no))
+            # History thiếu entry (dữ liệu cũ/ghi dở) vẫn phải khóa exact
+            # các từ đang nằm trong used set của ván hiện tại.
+            if doc and doc.get("mode", mode) == mode:
+                doc_game_no = int(doc.get("game_no", hist.get("game_no", 1)))
+                for word in doc.get("used", []):
+                    word = norm(word)
+                    last_used[word] = max(last_used.get(word, 0),
+                                          doc_game_no)
             return {"game_no": int(hist.get("game_no", 1)),
-                    "last_used": {str(w): int(g) for w, g in
-                                  (hist.get("last_used") or {}).items()},
+                    "last_used": last_used,
                     "active": bool(hist.get("active", True))}
         game_no = int((doc or {}).get("game_no", 1))
         return {"game_no": game_no,
-                "last_used": {str(w): game_no
+                "last_used": {norm(w): game_no
                               for w in (doc or {}).get("used", [])},
                 "active": bool(doc)}
 
@@ -961,8 +982,32 @@ class Neko(commands.Cog):
             "used": [opening], "last": None, "chain": 0})
         return opening
 
-    async def _open_vn(self, channel, reference=None):
-        opening = self._begin_game(channel.id, "vn")
+    async def _try_begin_game(self, channel_id, mode):
+        """Mở/đổi ván qua lệnh start/english dưới cùng khóa kênh với
+        nước nối và stop!. Thay ván đang chạy cũng chịu chống spam
+        10 giây chung, tránh spam start nhảy số ván để mở khóa exact
+        trước đủ 20 ván. Trả None nếu đang trong thời gian chống spam."""
+        lock = self._game_locks.setdefault(channel_id, asyncio.Lock())
+        async with lock:
+            doc = self.store.get("games", str(channel_id))
+            now = time.monotonic()
+            if doc and now < self._stop_until.get(channel_id, 0):
+                return None
+            if doc:
+                self._stop_until[channel_id] = now + 10
+            return self._begin_game(channel_id, mode)
+
+    async def _open_vn(self, channel, reference=None,
+                       announce_blocked=True):
+        opening = await self._try_begin_game(channel.id, "vn")
+        if opening is None:
+            if announce_blocked:
+                doc = self.store.get("games", str(channel.id)) or {}
+                await channel.send(
+                    f"Ván đang chạy rồi, nối **{doc.get('waiting', '?')}** "
+                    f"đi. Đợi vài giây nữa mới đổi ván được.",
+                    reference=reference, mention_author=False)
+            return None
         await channel.send(f"**{opening}**\nNối **{opening.split()[1]}**",
                            reference=reference, mention_author=False)
         return opening
@@ -1003,6 +1048,7 @@ class Neko(commands.Cog):
         # Từ thắng đã được ghi lịch sử ở ván vừa kết thúc trong on_message;
         # _begin_game tăng số ván cho ván mới.
         opening = self._begin_game(message.channel.id, mode)
+        self._stop_until[message.channel.id] = time.monotonic() + 10
         await self._reply_to_player(
             message,
             f"Không còn từ để nối tiếp. **{message.author.name}** thắng "

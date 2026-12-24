@@ -374,13 +374,11 @@ def test_noitu_repeat_self_and_wrong_syllable_rejected():
     # Cùng người nối tiếp từ hợp lệ: self (nhắc đợi đối thủ, không X).
     assert nk.vn_move(game, "người nhà", 1, dictionary) == "self"
     assert game["waiting"] == "người" and game["last"] == 1
-    # Dạng đảo của từ vừa dùng cũng khóa như lặp từ, không tính thắng.
-    assert nk.vn_move(game, "người loài", 2, dictionary) == "locked"
+    assert nk.vn_move(game, "người loài", 2, dictionary) == "win"  # loài người đã dùng, cụt
+    # Lặp từ đã đặt trong ván: locked (không X), còn đợi 20 ván.
+    assert nk.vn_move(game, "loài người", 1, dictionary) == "locked"
     assert game["locked_remaining"] == 20
-    assert game["waiting"] == "người" and game["chain"] == 1
-    # Từ thường khác vẫn nối bình thường sau khi cặp đảo bị chặn.
-    assert nk.vn_move(game, "người nhà", 2, dictionary) == "ok"
-    assert nk.vn_move(game, "nhà hát", 1, dictionary) == "ok"
+    assert game["waiting"] == "loài" and game["chain"] == 2
     assert nk.vn_move(game, "chat thường thôi", 1, dictionary) == "ignore"
     # EN: tự nối là self; lặp từ/sai chữ là wrong.
     words = {"apple", "egg", "grape", "eagle", "emu"}
@@ -442,30 +440,11 @@ def test_noitu_cooldown_20_games_boundary():
             assert game["waiting"] == "loài" and game["chain"] == 0
         else:  # dùng lại được thì ghi lịch sử ván mới
             assert game["history"]["loài người"] == game_no
-    # Lịch sử khóa cả dạng đảo với cùng số ván còn lại; hết 20 ván mở lại.
-    assert nk.cooldown_remaining({"mật ong": 1}, "ong mật", 20) == 1
-    assert nk.cooldown_remaining({"mật ong": 1}, "ong mật", 21) == 0
-    assert nk.locked_words({"mật ong": 1}, 20) == {"mật ong", "ong mật"}
-    # Đường nối duy nhất là dạng đảo của từ đã dùng thì không tính là
-    # đường còn mở; người chơi thử nó nhận locked, âm chờ giữ nguyên.
-    assert nk.vn_continuations(
-        "người", {"loài người"}, {"người": ["người loài"]}) == 0
+    # Đường nối duy nhất đang bị khóa thì nước trước đó thắng luôn.
     game = {"waiting": "người", "used": {"loài người"}, "last": 2,
             "chain": 1, "game_no": 5}
     assert nk.vn_move(game, "người loài", 1, dictionary,
-                      history={"loài người": 5}) == "locked"
-    assert game["locked_remaining"] == 20
-    assert game["waiting"] == "người" and game["chain"] == 1
-    # Ảnh Kou: mật ong tick xong ong mật bị khóa, ong con vẫn nối được.
-    bee = {"mật": ["mật ong"], "ong": ["ong mật", "ong con"],
-           "con": ["con kiến"]}
-    game = {"waiting": "mật", "used": set(), "last": None, "chain": 0,
-            "game_no": 7}
-    assert nk.vn_move(game, "mật ong", 1, bee) == "ok"
-    assert nk.vn_move(game, "ong mật", 2, bee) == "locked"
-    assert game["locked_remaining"] == 20
-    assert game["waiting"] == "ong" and game["chain"] == 1
-    assert nk.vn_move(game, "ong con", 2, bee) == "ok"
+                      history={"loài người": 5}) == "win"
     # EN cùng luật khóa 20 ván.
     words = {"apple", "egg", "grape"}
     game = {"waiting": "e", "used": {"apple"}, "last": None, "chain": 0,
@@ -478,10 +457,6 @@ def test_noitu_cooldown_20_games_boundary():
     big = {"a": ["a b", "a d"],
            "b": [f"b c{i}" for i in range(8)],
            "d": [f"d e{i}" for i in range(8)]}
-    assert nk.vn_opening(big, rng=random.Random(0),
-                         exclude={"a b"}) == "a d"
-    # Từ mở cũng tránh dạng đảo của từ đang khóa.
-    big["b"].append("b a")
     assert nk.vn_opening(big, rng=random.Random(0),
                          exclude={"a b"}) == "a d"
 

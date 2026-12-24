@@ -347,23 +347,73 @@ def test_noitu_locked_word_message_no_cross_no_gold():
     assert sent[-1] == ("Từ **loài người** đã dùng rồi, đợi thêm "
                         "**20 ván** nữa mới dùng lại được!")
     assert marks == [True]
-    # Cặp đảo trong cùng ván: mật ong đã dùng -> ong mật báo khóa 20
-    # ván, không tick/X, không Gold, âm chờ ong giữ nguyên.
-    bot.store.put("games", "910203", {
-        "mode": "vn", "game_no": 3, "waiting": "ong",
-        "used": ["mật ong"], "last": 910014, "chain": 1})
-    bot.store.put("noitu_history", "910203:vn", {
-        "game_no": 3, "active": True, "last_used": {"mật ong": 3}})
-    asyncio.run(neko.on_message(msg(910203, 910015, "ong mật")))
-    assert sent[-1] == ("Từ **ong mật** đã dùng rồi, đợi thêm "
-                        "**20 ván** nữa mới dùng lại được!")
+
+
+def test_noitu_exact_lock_history_merge_and_start_spam():
+    """Exact mật ong: history thiếu entry vẫn lấy từ used để khóa qua
+    ván mới; spam start đồng thời không nhảy số ván mở khóa sớm.
+    Cặp đảo ong mật là từ khác, vẫn nối được trong cùng ván."""
+    from inky.store import MemoryStore
+    bot = _ready_bot(); neko = bot.get_cog("Neko")
+    bot.store = neko.store = MemoryStore()
+    marks, sent = [], []
+
+    async def fake_mark(message, ok):
+        marks.append(ok)
+    neko._react_mark = fake_mark
+
+    def msg(channel_id, author_id, content):
+        async def send(text, **kwargs):
+            sent.append(text)
+        return SimpleNamespace(
+            author=SimpleNamespace(id=author_id, bot=False,
+                                   mention=f"<@{author_id}>"),
+            guild=SimpleNamespace(emojis=[]),
+            channel=SimpleNamespace(id=channel_id, send=send),
+            content=content)
+
+    # Ong mật không bị chặn chỉ vì mật ong đã dùng trong cùng ván.
+    bot.store.put("games", "910211", {
+        "mode": "vn", "game_no": 5, "waiting": "ong",
+        "used": ["mật ong"], "last": 910031, "chain": 1})
+    bot.store.put("noitu_history", "910211:vn", {
+        "game_no": 5, "active": True, "last_used": {"mật ong": 5}})
+    asyncio.run(neko.on_message(msg(910211, 910032, "ong mật")))
     assert marks == [True]
-    assert bot.store.user(910015).get("gold", 0) == 0
-    assert bot.store.get("games", "910203")["waiting"] == "ong"
-    # Từ thường họ ong mới bổ sung vẫn tick +300 như cũ.
-    asyncio.run(neko.on_message(msg(910203, 910015, "ong con")))
-    assert marks == [True, True]
-    assert bot.store.user(910015)["gold"] == 300
+    assert bot.store.user(910032)["gold"] == 300
+
+    # History ghi thiếu mật ong nhưng used còn: mở ván mới vẫn khóa
+    # exact còn 19 ván, không tick/Gold, âm chờ giữ nguyên.
+    bot.store.put("games", "910212", {
+        "mode": "vn", "game_no": 5, "waiting": "ong",
+        "used": ["mật ong"], "last": 910031, "chain": 1})
+    bot.store.put("noitu_history", "910212:vn", {
+        "game_no": 5, "active": True, "last_used": {}})
+    neko._begin_game(910212, "vn")
+    hist = bot.store.get("noitu_history", "910212:vn")
+    assert hist["game_no"] == 6
+    assert hist["last_used"]["mật ong"] == 5
+    doc = bot.store.get("games", "910212")
+    doc["waiting"] = "mật"; doc["last"] = 910031
+    bot.store.put("games", "910212", doc)
+    asyncio.run(neko.on_message(msg(910212, 910033, "mật ong")))
+    assert sent[-1] == ("Từ **mật ong** đã dùng rồi, đợi thêm "
+                        "**19 ván** nữa mới dùng lại được!")
+    assert marks == [True]
+    assert bot.store.user(910033).get("gold", 0) == 0
+    assert bot.store.get("games", "910212")["waiting"] == "mật"
+
+    # Spam start/english đồng thời: chỉ một lần đổi ván trong 10 giây,
+    # không thể nhảy từ ván 5 qua mốc mở khóa exact.
+    async def spam_start():
+        return await asyncio.gather(*[
+            neko._try_begin_game(910212, "vn" if i % 2 == 0 else "en")
+            for i in range(25)])
+    results = asyncio.run(spam_start())
+    assert sum(result is not None for result in results) == 1
+    assert bot.store.get("games", "910212")["game_no"] == 7
+    hist = bot.store.get("noitu_history", "910212:vn")
+    assert hist["last_used"]["mật ong"] == 5
 
 
 def test_noitu_wrong_start_cross_and_neko_reminder():

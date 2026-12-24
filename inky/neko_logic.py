@@ -295,34 +295,16 @@ def settle_taixiu(user: dict, bet: int, choice: str,
 # Từ dùng ở ván G bị khóa ở các ván G..G+19 (còn G+20-hiện tại ván nữa),
 # từ ván G+20 dùng lại bình thường.
 
-def reversed_word(word: str) -> str:
-    """Dạng đảo hai âm tiết ('mật ong' -> 'ong mật'); từ một âm
-    (tiếng Anh) giữ nguyên nên luật khóa đảo không ảnh hưởng EN."""
-    parts = str(word).split()
-    return f"{parts[1]} {parts[0]}" if len(parts) == 2 else word
-
-
-def with_reversed(words) -> set[str]:
-    words = set(words or ())
-    return words | {reversed_word(w) for w in words}
-
-
 def cooldown_remaining(history: dict, word: str, game_no: int) -> int:
-    # Cặp đảo ngược tính là cùng một từ đã dùng: 'mật ong' đang khóa
-    # thì 'ong mật' cũng khóa đúng số ván còn lại như vậy.
-    remaining = 0
-    for form in {word, reversed_word(word)}:
-        last = (history or {}).get(form)
-        if last is not None:
-            remaining = max(
-                remaining, int(last) + COOLDOWN_GAMES - int(game_no))
-    return max(0, remaining)
+    last = (history or {}).get(word)
+    if last is None:
+        return 0
+    return max(0, int(last) + COOLDOWN_GAMES - int(game_no))
 
 
 def locked_words(history: dict, game_no: int) -> set[str]:
-    return with_reversed(
-        w for w in (history or {})
-        if cooldown_remaining(history, w, game_no) > 0)
+    return {w for w in (history or {})
+            if cooldown_remaining(history, w, game_no) > 0}
 
 
 def record_word(history: dict, word: str, game_no: int) -> dict:
@@ -341,7 +323,7 @@ def vn_opening(dictionary=None, rng=None, exclude=None) -> str:
     Không mở bằng từ đang khóa 20 ván, đường nối cũng không tính từ khóa."""
     dictionary = dictionary or noi_tu.load_dict()
     rng = rng or random
-    exclude = with_reversed(exclude)
+    exclude = exclude or set()
     counts = {s: sum(1 for w in words if w not in exclude)
               for s, words in dictionary.items()}
     pool = [w for words in dictionary.values() for w in words
@@ -352,7 +334,7 @@ def vn_opening(dictionary=None, rng=None, exclude=None) -> str:
 def vn_continuations(waiting: str, used: set[str], dictionary=None,
                      locked=None) -> int:
     dictionary = dictionary or noi_tu.load_dict()
-    blocked = with_reversed(set(used) | set(locked or ()))
+    blocked = set(used) | set(locked or ())
     return sum(1 for w in dictionary.get(waiting, []) if w not in blocked)
 
 
@@ -364,8 +346,7 @@ def vn_move(game: dict, word: str, author_id: int,
     thả X + nhắn 'Từ này không bắt đầu với tiếng: **<âm chờ>**' kiểu
     Neko). Đúng âm đầu nhưng từ không có trong kho: 'wrong' (chỉ X).
     Từ hợp lệ đúng âm chờ nhưng đã dùng trong 20 ván gần nhất (kể cả
-    lặp ngay trong ván này hoặc dạng đảo hai âm tiết của từ đã dùng):
-    'locked', game['locked_remaining'] = số
+    lặp ngay trong ván này): 'locked', game['locked_remaining'] = số
     ván còn phải đợi —
     kiểu Neko: không X, bot nhắn còn bao nhiêu ván nữa. Cùng người vừa
     nối: 'self', nhắc đợi đối thủ. Cả ba giữ nguyên chain/waiting/last,
@@ -388,7 +369,7 @@ def vn_move(game: dict, word: str, author_id: int,
     if not noi_tu.is_valid(word, dictionary):
         return "wrong"
     remaining = cooldown_remaining(history, word, game_no)
-    if word in used or reversed_word(word) in used:
+    if word in used:
         remaining = max(remaining, COOLDOWN_GAMES)
     if remaining > 0:
         game["locked_remaining"] = remaining
