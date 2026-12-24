@@ -2661,6 +2661,40 @@ def test_minigames_hilo_flip_animation_and_cashout():
     assert "đã rút tiền" in edits[-1]
 
 
+def test_minigames_hilo_locked_buttons_grey_and_cash_needs_streak():
+    import discord
+    from inky.cogs_minigames import HiloView
+    bot, cog, edits, sent, interaction, seed, put_game, _time = \
+        _mini_harness()
+    seed(42)
+
+    def buttons(game):
+        return {b.custom_id.split(":")[1]: b
+                for b in HiloView(cog, "b11002", game).items}
+
+    base = {"owner": 42, "bet": 100, "suit": "♣", "prev_rank": None,
+            "prev_suit": None, "mult": 1.0, "streak": 0, "done": False,
+            "result": None, "payout": 0}
+    # Lá 2 chuỗi 0: Thấp hơn + Rút tiền khóa xám, Cao hơn sáng
+    btns = buttons({**base, "rank": 2})
+    assert not btns["cao"].disabled
+    assert btns["thap"].disabled and btns["cash"].disabled
+    assert btns["thap"].style is discord.ButtonStyle.secondary
+    assert btns["cash"].style is discord.ButtonStyle.secondary
+    # Lá A chuỗi 1: Cao hơn khóa xám, Thấp hơn + Rút tiền sáng
+    btns = buttons({**base, "rank": 14, "streak": 1, "mult": 1.5})
+    assert btns["cao"].disabled
+    assert btns["cao"].style is discord.ButtonStyle.secondary
+    assert not btns["thap"].disabled and not btns["cash"].disabled
+    # Bấm Rút tiền bảng cũ chuỗi 0: ephemeral, ván còn nguyên, không trả
+    put_game("b11002", "hilo", rank=2, suit="♣", prev_rank=None,
+             prev_suit=None, mult=1.0, streak=0)
+    click = interaction(42)
+    asyncio.run(cog.hilo_cashout(click, "b11002"))
+    assert click._state["ephemeral"]
+    assert bot.store.get("mini_games", "b11002") is not None
+
+
 def test_minigames_plinko_roulette_race_animation_sequences():
     from inky import neko_logic as nk
     bot, cog, edits, sent, interaction, seed, put_game, _time = \
@@ -2670,7 +2704,15 @@ def test_minigames_plinko_roulette_race_animation_sequences():
     put_game("p11101", "plinko", path=[1] * 8, step=0)
     asyncio.run(cog._plinko_run("p11101"))
     assert len(edits) == 8
-    assert "🔴" in edits[0] and "【5.6x】" in edits[-1]
+    # Lưới trong code block chỉ ký tự unicode ●/◆/· (emoji custom trong
+    # code block hiện raw '<a:yan18_ball:...>'), emoji bóng ở tiêu đề
+    # ngoài code block, hàng hệ số một dòng gọn không rớt dòng.
+    assert "●" in edits[0] and "◆" in edits[1]
+    assert "5.6│2.1│1.1│0.6│0.4│0.6│1.1│2.1│5.6" in edits[0]
+    assert "**【5.6】**" in edits[-1]
+    for frame in edits:
+        block = frame.split("```")[1]
+        assert "<a:" not in block and "<:" not in block
     assert nk.gold_of(bot.store.user(42)) == 100_000 + 5600
     assert bot.store.get("mini_games", "p11101") is None
     # Roulette: quay nhiều nhịp chậm dần, dừng đúng số/màu, đỏ x2

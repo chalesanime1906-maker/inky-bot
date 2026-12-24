@@ -400,6 +400,10 @@ class Minigames(commands.Cog):
             game = self.store.get("mini_games", game_id)
             if not await self._guard(interaction, game, "hi-lo"):
                 return
+            if not game.get("streak"):
+                return await self._ephemeral(
+                    interaction,
+                    "Đoán đúng ít nhất một lượt rồi mới rút được.")
             self._settle(game_id, game, gl.hilo_payout(game), "cashed")
             await self._edit_interaction(
                 interaction, HiloView(self, game_id, game))
@@ -423,24 +427,30 @@ class Minigames(commands.Cog):
     def plinko_board(self, game, step):
         path = game["path"]
         slot = sum(path)
-        trail = {sum(path[:r]): r for r in range(min(step, 8))}
+        trail = {(r, sum(path[:r])) for r in range(min(step, 8))}
+        # Trong code block Discord KHÔNG render emoji custom (hiện nguyên
+        # '<a:yan18_ball:...>') nên lưới chỉ dùng ký tự unicode một ô:
+        # ● bóng, ◆ vệt đường đã qua, · đinh. Emoji animated để ở tiêu
+        # đề ngoài code block.
         rows = []
         for r in range(gl.PLINKO_ROWS):
             cells = []
             for c in range(r + 1):
                 if step == r and c == sum(path[:r]):
-                    cells.append(self.em("yan18_ball") or "🔴")
-                elif trail.get(c) == r and r < step:
-                    cells.append("🔸")
+                    cells.append("●")
+                elif (r, c) in trail and r < step:
+                    cells.append("◆")
                 else:
                     cells.append("·")
-            rows.append(" " * (gl.PLINKO_ROWS - r) + "  ".join(cells))
+            rows.append("  " * (gl.PLINKO_ROWS - 1 - r)
+                        + "   ".join(cells))
         bins = []
         for i, m in enumerate(gl.PLINKO_MULTS):
-            label = f"{m:g}x"
-            bins.append(f"【{label}】" if step >= 8 and i == slot
+            label = f"{m:g}"
+            bins.append(f"**【{label}】**" if step >= 8 and i == slot
                         else label)
         mention = f"<@{game['owner']}>"
+        ball = self.em("yan18_ball") or "🔴"
         if step >= 8:
             head = (f"🎯 **{mention}** bóng rơi ô **{slot + 1}** "
                     f"({gl.PLINKO_MULTS[slot]:g}x) — nhận "
@@ -448,11 +458,11 @@ class Minigames(commands.Cog):
             accent = GREEN if game.get("payout", 0) >= game["bet"] \
                 else ORANGE
         else:
-            head = (f"**{mention} thả bóng Plinko!**\n"
+            head = (f"{ball} **{mention} thả bóng Plinko!**\n"
                     f"Cược: `{game['bet']:,}`  Hàng: `{step}/8`")
             accent = PURPLE
         text = (head + "\n```\n" + "\n".join(rows) + "\n```\n"
-                + " │ ".join(bins))
+                + "│".join(bins))
         return BoardView().set_board(text=text, accent=accent)
 
     async def _plinko_run(self, game_id):
@@ -1047,15 +1057,24 @@ class HiloView(BoardView):
         super().__init__(timeout=None)
         done = bool(game.get("done")) or disabled
         rank = game["rank"]
+        # Lá 2 không có cửa thấp, lá A không có cửa cao; chưa đoán đúng
+        # lượt nào (chuỗi 0) thì chưa rút được. Nút khóa tô xám hẳn
+        # (secondary) vì nút màu disabled trên mobile vẫn sáng như bấm
+        # được.
+        lock_cao = done or rank >= 14
+        lock_thap = done or rank <= 2
+        lock_cash = done or not game.get("streak")
+        grey = discord.ButtonStyle.secondary
         rows = [[
             HiloButton("cao", game_id, "🔼 Cao hơn",
-                       discord.ButtonStyle.success,
-                       disabled=done or rank >= 14),
+                       grey if lock_cao else discord.ButtonStyle.success,
+                       disabled=lock_cao),
             HiloButton("thap", game_id, "🔽 Thấp hơn",
-                       discord.ButtonStyle.danger,
-                       disabled=done or rank <= 2),
+                       grey if lock_thap else discord.ButtonStyle.danger,
+                       disabled=lock_thap),
             HiloButton("cash", game_id, "💰 Rút tiền",
-                       discord.ButtonStyle.primary, disabled=done),
+                       grey if lock_cash else discord.ButtonStyle.primary,
+                       disabled=lock_cash),
         ]]
         accent = RED if game.get("result") == "lose" else \
             GREEN if game.get("done") else BLUE
