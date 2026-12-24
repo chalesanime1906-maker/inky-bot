@@ -44,6 +44,28 @@ class InkyContext(commands.Context):
         return await super().send(content, **kwargs)
 
 
+async def send_room_summary(channel, room_message_id, content: str):
+    """Gửi tổng kết ván reply thẳng vào tin embed phòng cho dễ theo dõi.
+
+    ``fail_if_not_exists=True``: tin phòng bị xóa thì Discord báo lỗi,
+    lúc đó gửi thường để tổng kết không bị mất. Không ping tác giả tin
+    phòng (chính bot).
+    """
+    if room_message_id:
+        guild = getattr(channel, "guild", None)
+        reference = discord.MessageReference(
+            message_id=int(room_message_id),
+            channel_id=channel.id,
+            guild_id=getattr(guild, "id", None),
+            fail_if_not_exists=True)
+        try:
+            return await channel.send(content, reference=reference,
+                                      mention_author=False)
+        except discord.HTTPException:
+            pass
+    return await channel.send(content)
+
+
 def embed(title: str, description: str = "", *, fields=None,
           footer: str | None = None, thumbnail: str | None = None,
           image: str | None = None, dark: bool = False) -> discord.Embed:

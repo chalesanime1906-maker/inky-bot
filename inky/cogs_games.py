@@ -11,7 +11,7 @@ import discord
 from discord.ext import commands
 
 from . import games_logic as gl, neko_logic as nk, util
-from .common import embed
+from .common import embed, send_room_summary
 
 BLUE = discord.Color.from_rgb(125, 211, 252)
 GREEN = discord.Color.from_rgb(46, 204, 113)
@@ -179,26 +179,40 @@ class Games(commands.Cog):
             f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
 
     async def _baucua_countdown(self, room_id):
-        while True:
-            room = self.store.get("baucua_rooms", room_id)
-            if not room or room.get("status") != "open":
-                return
-            left = room["deadline"] - time.time()
-            if left <= 0:
-                return await self._baucua_roll(room_id)
-            await asyncio.sleep(min(5, left))
-            room = self.store.get("baucua_rooms", room_id)
-            if room and room.get("status") == "open" \
-                    and time.time() < room["deadline"]:
-                channel = self.bot.get_channel(room["channel_id"])
-                if channel and room.get("countdown_id"):
-                    try:
-                        left = max(0, int(room["deadline"] - time.time()))
-                        msg = await channel.fetch_message(room["countdown_id"])
-                        await msg.edit(content=f"Đếm ngược: {left} giây")
-                        # GIF bầu cua tự chạy, không edit tin xúc xắc nữa.
-                    except discord.HTTPException:
-                        pass
+        room = self.store.get("baucua_rooms", room_id)
+        if not room or room.get("status") != "open":
+            return
+        countdown_msg = None
+
+        async def tick(mark):
+            # Chỉ sửa tin đếm ngược; tin 3 GIF bầu cua chạy giữ nguyên.
+            nonlocal countdown_msg
+            current = self.store.get("baucua_rooms", room_id)
+            if not current or current.get("status") != "open":
+                return False
+            channel = self.bot.get_channel(current["channel_id"])
+            if not channel or not current.get("countdown_id"):
+                return True
+            try:
+                if countdown_msg is None:
+                    countdown_msg = await channel.fetch_message(
+                        current["countdown_id"])
+                await countdown_msg.edit(
+                    content=f"Đếm ngược: {mark} giây")
+            except discord.HTTPException:
+                countdown_msg = None  # bỏ nhịp này, mốc sau thử lại
+            return True
+
+        # 5 giây/mốc tới 15, rồi 10, 9, ..., 1 từng giây.
+        await util.countdown_ticks(room["deadline"], gl.BAUCUA_SECONDS,
+                                   tick)
+        room = self.store.get("baucua_rooms", room_id)
+        if not room or room.get("status") != "open":
+            return
+        wait = room["deadline"] - time.time()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        await self._baucua_roll(room_id)
 
     async def _baucua_roll(self, room_id):
         room = self.store.get("baucua_rooms", room_id)
@@ -239,13 +253,17 @@ class Games(commands.Cog):
         roll = self.em("yan14_baucua_roll", channel.guild)
         frames = util.reveal_frames(faces, roll)
         if await util.reveal_steps(loading, frames):
-            await channel.send("\n".join(result.split("\n")[1:]))
+            # Tổng kết reply vào tin embed phòng bầu cua ở trên.
+            await send_room_summary(
+                channel, room.get("message_id"),
+                "\n".join(result.split("\n")[1:]))
         else:
             try:
                 await loading.delete()
             except discord.HTTPException:
                 pass
-            await channel.send(result)
+            await send_room_summary(channel, room.get("message_id"),
+                                    result)
         self.store.delete("baucua_rooms", room_id)
 
     def baucua_result(self, room, dice, guild=None):

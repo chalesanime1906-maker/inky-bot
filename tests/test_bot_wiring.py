@@ -570,3 +570,114 @@ def test_reveal_frames_one_by_one_and_roll_gif():
     assert games_src.count("reveal_steps") == 1
     assert neko_src.count("reveal_steps") == 1
     assert "yan14_baucua_roll" in games_src
+
+
+def test_countdown_last_10_seconds_every_second():
+    """Tài xỉu 45s/bầu cua 30s: 5s/mốc, 10 giây cuối đếm từng số."""
+    import asyncio as _a
+    from pathlib import Path as _P
+    from inky import util
+    assert util.countdown_marks(45) == [
+        40, 35, 30, 25, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+    assert util.countdown_marks(30) == [
+        25, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+
+    # Đồng hồ giả: nhịp ngủ 5s tới mốc 15, rồi đúng 1s cho 10..1.
+    clock = {"t": 0.0}
+    sleeps, ticks = [], []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        clock["t"] += seconds
+
+    async def tick(mark):
+        if mark == 9:
+            raise RuntimeError("rate limit")  # lỗi một nhịp không sập
+        ticks.append(mark)
+        return True
+
+    assert _a.run(util.countdown_ticks(
+        45, 45, tick, now=lambda: clock["t"], sleep=fake_sleep))
+    assert ticks == [40, 35, 30, 25, 20, 15, 10,
+                     8, 7, 6, 5, 4, 3, 2, 1]  # thiếu 9 do lỗi edit
+    # 40..10 cách nhau 5s (7 nhịp), 9..1 cách nhau 1s (9 nhịp).
+    assert sleeps == [5] * 7 + [1] * 9
+    assert clock["t"] == 44
+
+    # Restart giữa ván (còn 12s): mốc cũ bị bỏ, không sửa dồn;
+    # vẫn đếm đủ 10..1.
+    clock["t"] = 33.0
+    sleeps.clear()
+    ticks.clear()
+    assert _a.run(util.countdown_ticks(
+        45, 45, tick, now=lambda: clock["t"], sleep=fake_sleep))
+    assert ticks == [10, 8, 7, 6, 5, 4, 3, 2, 1]
+    assert sleeps == [2] + [1] * 9
+
+    # Cả hai cog dùng chung mốc đếm, reveal 1-2-3 giữ nguyên.
+    games_src = _P("inky/cogs_games.py").read_text()
+    neko_src = _P("inky/cogs_neko.py").read_text()
+    assert "countdown_ticks(room[\"deadline\"], gl.BAUCUA_SECONDS" \
+        in games_src
+    assert "countdown_ticks(room[\"deadline\"], nk.TAIXIU_SECONDS" \
+        in neko_src
+    assert games_src.count("reveal_steps") == 1
+    assert neko_src.count("reveal_steps") == 1
+
+
+def test_room_summary_replies_to_room_embed():
+    """Tổng kết bầu cua/tài xỉu reply vào tin embed phòng, không ping bot;
+    tin phòng bị xóa (fail_if_not_exists) thì fallback gửi thường."""
+    import asyncio as _a
+    from pathlib import Path as _P
+    from types import SimpleNamespace as _NS
+    import discord
+    from inky.common import send_room_summary
+
+    sent = []
+
+    class Channel:
+        id = 111
+        guild = _NS(id=222)
+
+        async def send(self, content, **kwargs):
+            sent.append((content, kwargs))
+            return _NS(content=content)
+
+    _a.run(send_room_summary(Channel(), 333, "**Tổng kết:**"))
+    content, kwargs = sent[0]
+    assert content == "**Tổng kết:**"
+    assert kwargs["mention_author"] is False
+    ref = kwargs["reference"]
+    assert (ref.message_id, ref.channel_id, ref.guild_id) == (333, 111, 222)
+    assert ref.fail_if_not_exists is True
+
+    # Tin phòng đã bị xóa: lần gửi reply lỗi HTTP, gửi lại thường.
+    sent.clear()
+
+    class DeletedRoomChannel(Channel):
+        async def send(self, content, **kwargs):
+            sent.append((content, kwargs))
+            if "reference" in kwargs:
+                raise discord.HTTPException(
+                    _NS(status=400, reason="Bad Request"), "unknown message")
+            return _NS(content=content)
+
+    _a.run(send_room_summary(DeletedRoomChannel(), 333, "**Tổng kết:**"))
+    assert len(sent) == 2
+    assert "reference" in sent[0][1]
+    assert sent[1] == ("**Tổng kết:**", {})
+
+    # Không có ID tin phòng thì gửi thường ngay.
+    sent.clear()
+    _a.run(send_room_summary(Channel(), None, "**Tổng kết:**"))
+    assert sent == [("**Tổng kết:**", {})]
+
+    # Cả bầu cua lẫn tài xỉu đều gửi tổng kết qua helper này
+    # (đường reveal thành công + đường fallback), reveal giữ nguyên.
+    games_src = _P("inky/cogs_games.py").read_text()
+    neko_src = _P("inky/cogs_neko.py").read_text()
+    assert games_src.count("await send_room_summary(") == 2
+    assert neko_src.count("await send_room_summary(") == 2
+    assert games_src.count("reveal_steps") == 1
+    assert neko_src.count("reveal_steps") == 1

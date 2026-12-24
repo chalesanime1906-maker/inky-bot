@@ -18,7 +18,7 @@ import discord
 from discord.ext import commands
 
 from . import cards, config, neko_logic as nk, noi_tu, util
-from .common import embed, find_channel
+from .common import embed, find_channel, send_room_summary
 
 EMOJI_FALLBACK = {name: "" for name in (
     "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
@@ -413,19 +413,40 @@ class Neko(commands.Cog):
                 self._room_countdown(room_id))
 
     async def _room_countdown(self, room_id: str):
-        while True:
-            room = self.store.get("taixiu_rooms", room_id)
-            if not room or room.get("status") != "open":
-                return
-            left = room["deadline"] - time.time()
-            if left <= 0:
-                return await self._lock_and_roll(room_id)
-            await asyncio.sleep(min(5, left))
-            room = self.store.get("taixiu_rooms", room_id)
-            if not room or room.get("status") != "open":
-                return
-            if time.time() < room["deadline"]:
-                await self._edit_room(room)
+        room = self.store.get("taixiu_rooms", room_id)
+        if not room or room.get("status") != "open":
+            return
+        countdown_msg = None
+
+        async def tick(mark):
+            # Chỉ sửa tin đếm ngược; tin 3 xúc xắc lăn giữ nguyên.
+            nonlocal countdown_msg
+            current = self.store.get("taixiu_rooms", room_id)
+            if not current or current.get("status") != "open":
+                return False
+            channel = self.bot.get_channel(current["channel_id"])
+            if not channel or not current.get("countdown_id"):
+                return True
+            try:
+                if countdown_msg is None:
+                    countdown_msg = await channel.fetch_message(
+                        current["countdown_id"])
+                await countdown_msg.edit(
+                    content=f"Đếm ngược: {mark} giây")
+            except discord.HTTPException:
+                countdown_msg = None  # bỏ nhịp này, mốc sau thử lại
+            return True
+
+        # 5 giây/mốc tới 15, rồi 10, 9, ..., 1 từng giây.
+        await util.countdown_ticks(room["deadline"], nk.TAIXIU_SECONDS,
+                                   tick)
+        room = self.store.get("taixiu_rooms", room_id)
+        if not room or room.get("status") != "open":
+            return
+        wait = room["deadline"] - time.time()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        await self._lock_and_roll(room_id)
 
     async def _edit_room(self, room: dict, locked: bool = False):
         channel = self.bot.get_channel(room["channel_id"])
@@ -478,13 +499,17 @@ class Neko(commands.Cog):
         result = self.taixiu_result_text(room, dice, channel.guild)
         frames = util.reveal_frames(faces, roll, f" = **{sum(dice)}**")
         if await util.reveal_steps(loading, frames):
-            await channel.send("\n".join(result.split("\n")[1:]))
+            # Tổng kết reply vào tin embed phòng tài xỉu ở trên.
+            await send_room_summary(
+                channel, room.get("message_id"),
+                "\n".join(result.split("\n")[1:]))
         else:
             try:
                 await loading.delete()
             except discord.HTTPException:
                 pass
-            await channel.send(result)
+            await send_room_summary(channel, room.get("message_id"),
+                                    result)
         self.store.delete("taixiu_rooms", room_id)
         self._rooms.pop(room_id, None)
 
