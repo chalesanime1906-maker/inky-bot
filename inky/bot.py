@@ -25,7 +25,7 @@ HELP_FIELDS = [
     ("Thông báo & lịch",
      "`/announce` • `/schedule` • `/schedules` • `/unschedule`", False),
     ("Casino", "`/baucua` • `/taixiu` • `/xu-xi cuoc:<số>` xù xì "
-     "30-250k thắng x2 • `iy slot <cược>` • `iy cf up <cược>` • "
+     "30-250k thắng x2 • `iy slot <cược>` • `iy cf <số/all> [ngua/up]` • "
      "`iy txx <số> <cược>` • `iy mine <cược> <mìn>`", False),
     ("Farm & cá", "`iy farm` nút trồng/thu/nhổ • `iy farm shop` 4 món "
      "đổi mỗi giờ, refresh 10k • `iy farm buy <1-4> <số>` • đất 1 "

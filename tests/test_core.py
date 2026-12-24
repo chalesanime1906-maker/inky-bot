@@ -227,6 +227,15 @@ def test_baucua_slot_cf_txx():
         reels, mult = gl.slot_spin(rng)
         assert len(reels) == 3 and mult >= 0
     assert gl.coinflip("up", random.Random(1))[0] in ("up", "ngua")
+    # CF cú pháp hai chiều + all + không quá số dư, mặc định ngửa.
+    assert gl.parse_cf_args(("1000", "ngua"), 5000) == (1000, "ngua", None)
+    assert gl.parse_cf_args(("up", "1000"), 5000) == (1000, "up", None)
+    assert gl.parse_cf_args(("all", "tails"), 5000) == (5000, "up", None)
+    assert gl.parse_cf_args(("250,000", "heads"), 300000)[0] == 250000
+    assert gl.parse_cf_args(("1000",), 5000) == (1000, "ngua", None)
+    assert gl.parse_cf_args(("6000", "ngua"), 5000)[2] is not None
+    assert gl.parse_cf_args(("all",), 0)[2] is not None
+    assert gl.parse_cf_args(("abc",), 5000)[2] is not None
     dice, won = gl.txx_roll(11, random.Random(2))
     assert won == (sum(dice) == 11)
 

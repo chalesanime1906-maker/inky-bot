@@ -21,9 +21,9 @@ from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel, send_room_summary
 
 EMOJI_FALLBACK = {name: "" for name in (
-    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
+    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_head", "yan15_coin_tail", "yan15_coin_spin", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
 EMOJI_FALLBACK.update({f"yan12_dice{i}": "" for i in range(1, 7)})
-ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan12_cua", "yan12_ga",
+ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
@@ -613,6 +613,24 @@ class Neko(commands.Cog):
         await ctx.send(f"Âm **{syllable}**: **{word}**" if word
                        else f"Âm **{syllable}** cụt đường rồi.")
 
+    @staticmethod
+    def _message_reference(message):
+        """Reference reply vào đúng tin của người chơi, không ping họ.
+
+        ``fail_if_not_exists=False`` để tin gốc bị xóa ngay sau đó cũng
+        không làm mất cảnh báo/kết quả.
+        """
+        to_reference = getattr(message, "to_reference", None)
+        if to_reference is None:
+            return None
+        return to_reference(fail_if_not_exists=False)
+
+    async def _reply_to_player(self, message, content):
+        """Gửi cảnh báo/kết quả nối từ reply thẳng vào tin gây ra nó."""
+        return await message.channel.send(
+            content, reference=self._message_reference(message),
+            mention_author=False)
+
     # Lịch sử khóa từ 20 ván: collection riêng theo kênh + mode, sống qua
     # stop/mở ván mới/restart. Ván cũ chưa có lịch sử thì migrate: các từ
     # đã dùng trong ván hiện tại coi như dùng ở ván đó.
@@ -698,7 +716,8 @@ class Neko(commands.Cog):
         opening = self._begin_game(message.channel.id, mode)
         nxt = (f"**{opening}** — **{opening[-1]}**" if mode == "en"
                else f"**{opening}** — nối **{opening.split()[1]}**")
-        await message.channel.send(
+        await self._reply_to_player(
+            message,
             f"{trophy} {message.author.mention} thắng ván nối từ với "
             f"**{word}**! {reward}\nLượt mới: {nxt}")
 
@@ -789,7 +808,9 @@ class Neko(commands.Cog):
                 self._vua.pop(message.channel.id, None)
                 return await message.channel.send(
                     "Đã dừng Vua Tiếng Việt.")
-            await self._restart_noitu(message.channel)
+            await self._restart_noitu(
+                message.channel,
+                reference=self._message_reference(message))
             return
         # Vua Tiếng Việt: đúng +500, sai im lặng.
         vua = self._vua.get(message.channel.id)
@@ -843,7 +864,8 @@ class Neko(commands.Cog):
                 # Từ đã dùng trong 20 ván gần nhất: kiểu Neko, không X,
                 # nhắn rõ còn bao nhiêu ván nữa. Âm chờ giữ nguyên,
                 # không cộng Gold.
-                await message.channel.send(
+                await self._reply_to_player(
+                    message,
                     f"Từ **{word}** đã dùng rồi, đợi thêm "
                     f"**{game['locked_remaining']} ván** nữa mới dùng "
                     f"lại được!")
@@ -851,7 +873,8 @@ class Neko(commands.Cog):
             if result == "self":
                 # Tự nối từ hợp lệ: kiểu Neko, không X, nhắc đợi đối thủ.
                 # Âm chờ giữ nguyên, không cộng Gold.
-                await message.channel.send(
+                await self._reply_to_player(
+                    message,
                     "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!")
                 return
             if result == "wrong_start":
@@ -867,7 +890,8 @@ class Neko(commands.Cog):
                         k: v for k, v in self._wrong_start_until.items()
                         if v > now}
                     self._wrong_start_until[key] = now + 5
-                    await message.channel.send(
+                    await self._reply_to_player(
+                        message,
                         f"Từ này không bắt đầu với tiếng: **{waiting}**")
                 return
             if result == "wrong":

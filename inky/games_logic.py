@@ -43,10 +43,45 @@ def slot_spin(rng=None) -> tuple[list[str], int]:
 
 
 def coinflip(choice: str, rng=None) -> tuple[str, bool]:
-    """choice 'up' (sấp) / 'ngua' (ngửa)."""
+    """choice 'up' (úp/sấp) / 'ngua' (ngửa)."""
     rng = rng or random
     result = rng.choice(("up", "ngua"))
     return result, result == choice
+
+
+CF_CHOICES = {
+    "ngua": "ngua", "ngửa": "ngua", "heads": "ngua", "head": "ngua",
+    "h": "ngua", "n": "ngua",
+    "up": "up", "úp": "up", "sap": "up", "sấp": "up",
+    "tails": "up", "tail": "up", "t": "up", "u": "up",
+}
+
+
+def parse_cf_args(args, balance: int):
+    """Parse CF hai chiều: ``<số/all> [mặt]`` hoặc ``<mặt> <số/all>``.
+
+    Không chọn mặt thì mặc định ngửa. Trả ``(amount, choice, error)``;
+    amount luôn dương và không vượt số dư (``all`` = toàn bộ số dư).
+    """
+    tokens = [str(a).strip().lower() for a in args if str(a).strip()]
+    choice, amount = "ngua", None
+    for token in tokens:
+        if token in CF_CHOICES:
+            choice = CF_CHOICES[token]
+        elif token == "all":
+            amount = int(balance)
+        else:
+            text = token.replace(",", "").replace(".", "")
+            if not text.isdigit():
+                return None, None, "Cú pháp: `iy cf 1000 ngua` hoặc `iy cf up 1000`."
+            amount = int(text)
+    if amount is None:
+        return None, None, "Cú pháp: `iy cf 1000 ngua` hoặc `iy cf up 1000`."
+    if amount <= 0:
+        return None, None, "Nhập số Gold nguyên lớn hơn 0 nhé."
+    if amount > balance:
+        return None, None, f"Không đủ Gold: cậu có {balance:,} Gold."
+    return amount, choice, None
 
 
 def txx_roll(guess: int, rng=None) -> tuple[list[int], bool]:

@@ -19,6 +19,7 @@ RED = discord.Color.from_rgb(231, 76, 60)
 PURPLE = discord.Color.from_rgb(155, 89, 182)
 ORANGE = discord.Color.from_rgb(230, 126, 34)
 YELLOW = discord.Color.from_rgb(241, 196, 15)
+CF_SPIN_SECONDS = 2.5  # xu quay kiểu OwO trước khi sửa tin ra kết quả
 
 # Lobby party: tối thiểu/tối đa/tự đóng (giây) theo mẫu Neko/Kitsune.
 LOBBY_RULES = {
@@ -333,28 +334,44 @@ class Games(commands.Cog):
             f"{self.gold(ctx.guild)}\n{result}\nSố dư: "
             f"**{nk.gold_of(user):,}** Gold"))
 
-    @commands.hybrid_command(name="cf", description="Tung xu sấp/ngửa")
-    async def cf(self, ctx, chon: str, cuoc: int):
-        choice = {"up": "up", "sap": "up", "sấp": "up", "ngua": "ngua",
-                  "ngửa": "ngua", "u": "up", "n": "ngua"}.get(chon.lower())
-        if not choice:
-            return await ctx.send("Chọn `up` (sấp) hoặc `ngua` (ngửa): "
-                                  "`iy cf up 1000`")
-        user, amount = await self._take_bet(ctx, cuoc)
-        if user is None:
-            return
+    @commands.hybrid_command(name="cf", description="Lật xu Ngửa/Úp kiểu OwO")
+    @discord.app_commands.describe(
+        cuoc="Số Gold cược hoặc all",
+        chon="ngua/heads hoặc up/tails (mặc định ngửa)")
+    async def cf(self, ctx, cuoc: str = "", chon: str = ""):
+        # Nhận cả hai chiều cho prefix: iy cf 1000 ngua / iy cf up 1000;
+        # slash là /cf cuoc:<số/all> chon:<mặt>. Mặc định ngửa.
+        user = self._user(ctx.author.id)
+        amount, choice, error = gl.parse_cf_args(
+            (cuoc, chon), nk.gold_of(user))
+        if error:
+            return await ctx.send(error)
+        nk.add_gold(user, -amount)
+        self._save(user)  # trừ ngay trước khi quay, tránh cược chồng số dư
+        label = {"up": "Úp", "ngua": "Ngửa"}
+        head = (f"{ctx.author.mention} đã cược **{amount:,}** "
+                f"{self.gold(ctx.guild)} và chọn **{label[choice]}**")
+        # Tin đầu reply vào tin lệnh (InkyContext); xu quay GIF lật dọc
+        # head/tail gốc OwO, rồi sửa chính tin này ra mặt kết quả.
+        message = await ctx.send(
+            f"{head}\nXu đang quay... "
+            f"{self.em('yan15_coin_spin', ctx.guild)}")
+        await asyncio.sleep(CF_SPIN_SECONDS)
         result, won = gl.coinflip(choice)
         if won:
+            # Đọc lại user: số dư có thể đổi trong lúc xu quay.
+            user = self._user(ctx.author.id)
             nk.add_gold(user, amount * 2)
-        self._save(user)
-        label = {"up": "Sấp", "ngua": "Ngửa"}
-        await ctx.send(
-            f"{self.em('yan8_gold', ctx.guild)} Xu ra **{label[result]}**! "
-            f"{ctx.author.mention} "
-            + (f"thắng **+{amount:,}** {self.gold(ctx.guild)}"
-               if won else
-               f"toạch **{amount:,}** {self.gold(ctx.guild)}")
-            + f" • Số dư **{nk.gold_of(user):,}** Gold")
+            self._save(user)
+        face = self.em("yan15_coin_head" if result == "ngua"
+                       else "yan15_coin_tail", ctx.guild)
+        final = (f"{head}\n{face} và thắng **{amount * 2:,}** "
+                 f"{self.gold(ctx.guild)}!" if won else
+                 f"{head}\n{face} và mất hết... :c")
+        try:
+            await message.edit(content=final)
+        except discord.HTTPException:
+            await ctx.send(final)
 
     @commands.hybrid_command(name="txx", description="Đoán tổng 3 xúc xắc")
     async def txx(self, ctx, so: int, cuoc: int):

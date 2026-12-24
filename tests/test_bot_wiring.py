@@ -681,3 +681,137 @@ def test_room_summary_replies_to_room_embed():
     assert neko_src.count("await send_room_summary(") == 2
     assert games_src.count("reveal_steps") == 1
     assert neko_src.count("reveal_steps") == 1
+
+
+def test_noitu_warnings_and_win_reply_to_player_message():
+    """Sai âm đầu/tự nối/từ khóa/thắng: bot reply thẳng vào tin của
+    người chơi (reference đúng tin đó, mention_author=False)."""
+    from inky.store import MemoryStore
+    import inky.cogs_neko as cn
+    bot = _ready_bot(); neko = bot.get_cog("Neko")
+    bot.store = neko.store = MemoryStore()
+    sent = []
+
+    async def fake_mark(message, ok):
+        pass
+    neko._react_mark = fake_mark
+
+    def msg(channel_id, author_id, content, mid):
+        async def send(text, **kwargs):
+            sent.append((text, kwargs))
+        return SimpleNamespace(
+            id=mid,
+            author=SimpleNamespace(id=author_id, bot=False,
+                                   mention=f"<@{author_id}>"),
+            guild=SimpleNamespace(emojis=[]),
+            channel=SimpleNamespace(id=channel_id, send=send),
+            content=content,
+            to_reference=lambda fail_if_not_exists=True:
+                ("ref", mid, fail_if_not_exists))
+
+    def assert_reply(index, mid):
+        kwargs = sent[index][1]
+        assert kwargs["reference"] == ("ref", mid, False)
+        assert kwargs["mention_author"] is False
+
+    # Sai âm đầu.
+    bot.store.put("games", "920101", {
+        "mode": "vn", "game_no": 3, "waiting": "mịt",
+        "used": ["mờ mịt"], "last": 920001, "chain": 1})
+    asyncio.run(neko.on_message(msg(920101, 920002, "mờ mịt", 5001)))
+    assert sent[-1][0] == "Từ này không bắt đầu với tiếng: **mịt**"
+    assert_reply(-1, 5001)
+    # Tự nối từ hợp lệ.
+    bot.store.put("games", "920102", {
+        "mode": "vn", "game_no": 3, "waiting": "người",
+        "used": ["loài người"], "last": 920003, "chain": 1})
+    asyncio.run(neko.on_message(msg(920102, 920003, "người nhà", 5002)))
+    assert sent[-1][0] == "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!"
+    assert_reply(-1, 5002)
+    # Từ khóa 20 ván.
+    bot.store.put("games", "920103", {
+        "mode": "vn", "game_no": 20, "waiting": "loài",
+        "used": ["chủng loài"], "last": None, "chain": 0})
+    bot.store.put("noitu_history", "920103:vn", {
+        "game_no": 20, "active": True, "last_used": {"loài người": 1}})
+    asyncio.run(neko.on_message(msg(920103, 920004, "loài người", 5003)))
+    assert "đã dùng rồi" in sent[-1][0]
+    assert_reply(-1, 5003)
+    # Thắng: tin thắng + lượt mới reply vào từ thắng.
+    bot.store.put("games", "920104", {
+        "mode": "vn", "game_no": 3, "waiting": "loài",
+        "used": ["chủng loài"], "last": 920005, "chain": 1})
+    real_move = cn.nk.vn_move
+
+    def fake_win(game, content, author_id, history=None):
+        game["history"] = dict(history or {}, **{"loài người": 3})
+        return "win"
+    cn.nk.vn_move = fake_win
+    try:
+        asyncio.run(neko.on_message(msg(920104, 920006, "loài người", 5004)))
+    finally:
+        cn.nk.vn_move = real_move
+    assert "thắng ván nối từ" in sent[-1][0]
+    assert "Lượt mới:" in sent[-1][0]
+    assert_reply(-1, 5004)
+
+
+def test_cf_owo_spin_message_edited_to_result():
+    """CF kiểu OwO: tin xu quay (GIF lật head/tail) sửa tại chỗ thành
+    mặt kết quả + thắng 2X/mất hết; all = toàn bộ số dư, không cược
+    quá số dư; cú pháp hai chiều."""
+    from pathlib import Path as _P
+    from PIL import Image as _Im
+    from inky.store import MemoryStore
+    import inky.cogs_games as cg
+    # Asset: head/tail 128, GIF quay nhiều frame <256KB.
+    for name in ("yan15_coin_head", "yan15_coin_tail"):
+        assert _Im.open(_P(f"inky/assets/emoji/{name}.png")).size == (128, 128)
+    spin = _Im.open(_P("inky/assets/emoji/yan15_coin_spin.gif"))
+    assert spin.size == (128, 128) and spin.n_frames > 8
+    assert _P("inky/assets/emoji/yan15_coin_spin.gif").stat().st_size < 256 * 1024
+
+    bot = _ready_bot(); games = bot.get_cog("Games"); neko = bot.get_cog("Neko")
+    bot.store = games.store = neko.store = MemoryStore()
+    neko.emoji.app.update({
+        "yan8_gold": "<a:yan8_gold:1>", "yan15_coin_spin": "<a:spin:2>",
+        "yan15_coin_head": "<:head:3>", "yan15_coin_tail": "<:tail:4>"})
+    user = bot.store.user(930001); user["gold"] = 1000
+    bot.store.save_user(user)
+    sent, edits = [], []
+
+    class FakeMessage:
+        async def edit(self, content=None, **kwargs):
+            edits.append(content)
+
+    def ctx():
+        async def send(text, **kwargs):
+            sent.append(text)
+            return FakeMessage()
+        return SimpleNamespace(
+            author=SimpleNamespace(id=930001, mention="<@930001>"),
+            guild=SimpleNamespace(emojis=[]), send=send)
+
+    real_flip, real_sleep = cg.gl.coinflip, cg.CF_SPIN_SECONDS
+    cg.CF_SPIN_SECONDS = 0
+    try:
+        # iy cf up 400 -> ra Úp (tail) thắng 800.
+        cg.gl.coinflip = lambda choice: ("up", choice == "up")
+        asyncio.run(games.cf.callback(games, ctx(), "up", "400"))
+        assert sent[-1] == ("<@930001> đã cược **400** <a:yan8_gold:1> "
+                            "và chọn **Úp**\nXu đang quay... <a:spin:2>")
+        assert edits[-1] == ("<@930001> đã cược **400** <a:yan8_gold:1> "
+                             "và chọn **Úp**\n<:tail:4> và thắng **800** "
+                             "<a:yan8_gold:1>!")
+        assert bot.store.user(930001)["gold"] == 1400
+        # iy cf all (mặc định ngửa) -> ra Úp, mất hết.
+        asyncio.run(games.cf.callback(games, ctx(), "all", ""))
+        assert "chọn **Ngửa**" in sent[-1] and "Xu đang quay..." in sent[-1]
+        assert edits[-1].endswith("<:tail:4> và mất hết... :c")
+        assert bot.store.user(930001)["gold"] == 0
+        # Cược quá số dư: báo lỗi, không gửi tin quay, không trừ.
+        asyncio.run(games.cf.callback(games, ctx(), "100", "heads"))
+        assert "Không đủ Gold" in sent[-1]
+        assert bot.store.user(930001)["gold"] == 0
+    finally:
+        cg.gl.coinflip, cg.CF_SPIN_SECONDS = real_flip, real_sleep
