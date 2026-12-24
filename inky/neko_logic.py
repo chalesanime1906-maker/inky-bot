@@ -54,6 +54,35 @@ def reward_noitu_move(user: dict, won: bool = False) -> int:
     return reward
 
 
+def parse_give_amount(text) -> int | None:
+    """Số Gold cho /give: 2000, 2.000, 2,000 hoặc 2k; sai định dạng -> None."""
+    raw = str(text or "").strip().lower().replace(",", "").replace(".", "")
+    mult = 1000 if raw.endswith("k") else 1
+    if mult > 1:
+        raw = raw[:-1]
+    if not raw.isdigit():
+        return None
+    return int(raw) * mult
+
+
+def transfer_gold(sender: dict, receiver: dict,
+                  amount: int) -> str | None:
+    """Chuyển Gold người gửi -> người nhận; trả lỗi hoặc None nếu xong.
+
+    Chặn số <= 0 và không đủ số dư, không sửa gì khi lỗi. Tự give / bot
+    nhận do cog chặn theo ID trước khi gọi.
+    """
+    amount = int(amount)
+    if amount <= 0:
+        return "Số Gold tặng phải lớn hơn 0 nhé."
+    if gold_of(sender) < amount:
+        return (f"Không đủ Gold: cậu có {gold_of(sender):,}, "
+                f"không tặng được {amount:,}.")
+    add_gold(sender, -amount)
+    add_gold(receiver, amount)
+    return None
+
+
 def claim_daily(user: dict, today: date) -> tuple[int, int] | None:
     """Điểm danh: (gold nhận, chuỗi ngày) hoặc None nếu hôm nay đã nhận."""
     last = user.get("daily_last")

@@ -212,6 +212,43 @@ class Neko(commands.Cog):
                        f"{member.mention} có **{nk.gold_of(user):,}** "
                        f"{self._gold(ctx.guild)}{suffix}.")
 
+    @commands.hybrid_command(name="give", description="Tặng Gold cho người khác")
+    @discord.app_commands.describe(member="Người nhận Gold",
+                                   amount="Số Gold tặng (vd 2000 hoặc 2k)")
+    async def give(self, ctx, member: discord.Member, amount: str):
+        cross = self.emoji.get("yan6_cross", ctx.guild)
+        if member.id == ctx.author.id:
+            return await ctx.send(
+                f"{cross} Tự tặng mình thì Gold vẫn vậy thôi... "
+                "chọn người khác nhé.", ephemeral=True)
+        if member.bot:
+            return await ctx.send(
+                f"{cross} Bot không tiêu Gold được đâu, tặng người thật nhé.",
+                ephemeral=True)
+        value = nk.parse_give_amount(amount)
+        if value is None:
+            return await ctx.send(
+                f"{cross} Nhập số Gold nguyên nhé, vd `iy give @user 2000`.",
+                ephemeral=True)
+        sender, receiver = self._user(ctx.author.id), self._user(member.id)
+        error = nk.transfer_gold(sender, receiver, value)
+        if error:
+            return await ctx.send(f"{cross} {error}", ephemeral=True)
+        self._save(sender)
+        self._save(receiver)
+        gold = self._gold(ctx.guild)
+        await ctx.send(embed=embed(
+            f"{self.emoji.get('yan5_bag', ctx.guild)} Chuyển Gold",
+            f"{ctx.author.mention} tặng {member.mention} "
+            f"**{value:,}** {gold} "
+            f"{self.emoji.get('yan5_heart', ctx.guild)}",
+            fields=[
+                (f"{ctx.author.display_name} còn",
+                 f"**{nk.gold_of(sender):,}** {gold}", True),
+                (f"{member.display_name} có",
+                 f"**{nk.gold_of(receiver):,}** {gold}", True),
+            ]))
+
     @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
     async def goldtop(self, ctx):
         rows = sorted((u for u in self.store.list_all("users")

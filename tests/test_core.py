@@ -120,6 +120,22 @@ def test_neko_daily_streak_and_gold():
     assert nk.gold_of(user) == 3100
 
 
+def test_give_gold_transfer_and_blocks():
+    from inky import neko_logic as nk
+    sender, receiver = {"gold": 5000}, {"gold": 100}
+    assert nk.parse_give_amount("2000") == 2000
+    assert nk.parse_give_amount("2.000") == 2000
+    assert nk.parse_give_amount("2k") == 2000
+    assert nk.parse_give_amount("abc") is None
+    assert nk.transfer_gold(sender, receiver, 2000) is None
+    assert (nk.gold_of(sender), nk.gold_of(receiver)) == (3000, 2100)
+    # Số <= 0 và không đủ số dư: lỗi, số dư giữ nguyên
+    assert nk.transfer_gold(sender, receiver, 0)
+    assert nk.transfer_gold(sender, receiver, -500)
+    assert nk.transfer_gold(sender, receiver, 3001)
+    assert (nk.gold_of(sender), nk.gold_of(receiver)) == (3000, 2100)
+
+
 def test_neko_taixiu_settle_and_history():
     from inky import neko_logic as nk
     assert nk.taixiu_side([6, 6, 5]) == "tai"

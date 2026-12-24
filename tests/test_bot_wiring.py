@@ -14,7 +14,7 @@ EXPECTED_COMMANDS = {
     "ticketpanel", "close", "giveaway", "reroll", "announce", "schedule",
     "schedules", "unschedule", "pickroles", "trigger", "tag", "snipe",
     "mute", "unmute", "clear", "lock", "unlock",
-    "daily", "bal", "goldtop", "taixiu", "taixiustats", "vua", "me",
+    "daily", "bal", "give", "goldtop", "taixiu", "taixiustats", "vua", "me",
     "baucua", "slot", "cf", "txx", "farm", "fish", "craft", "army",
     "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mine",
 }

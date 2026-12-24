@@ -17,7 +17,7 @@ HELP_FIELDS = [
     ("Nối từ & Vua Tiếng Việt",
      "`/noitu start` • `/noitu english` • `start!` Vua Tiếng Việt", True),
     ("Gold & tài xỉu",
-     "`/daily` • `/bal` • `/me` • `/taixiu` • `/goldtop`\nDự phòng: `iy daily` • `iy bal` • `iy taixiu`", True),
+     "`/daily` • `/bal` • `/give @user <số>` • `/me` • `/taixiu` • `/goldtop`\nDự phòng: `iy daily` • `iy bal` • `iy give @user <số>` • `iy taixiu`", True),
     ("Khác", "`/snipe` • `/tag` • `/ping`", True),
     ("Ban kỷ luật",
      "`/mute` `/unmute` `/clear` `/lock` `/unlock` • `/trigger add`", False),
