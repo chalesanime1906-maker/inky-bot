@@ -754,14 +754,39 @@ def test_noitu_warnings_and_win_reply_to_player_message():
         asyncio.run(neko.on_message(msg(920104, 920006, "loài người", 5004)))
     finally:
         cn.nk.vn_move = real_move
-    assert sent[-1][0].startswith(
-        "🏆 <@920006> thắng ván nối từ!\n**loài người** · +1.600 ")
-    assert "· số dư 1.600\nLượt mới: " in sent[-1][0]
-    assert "từ đúng" not in sent[-1][0]
-    assert "thưởng thắng" not in sent[-1][0]
+    # Tin thắng là embed gọn: không số dư, không breakdown +300/+1.300.
+    assert sent[-1][0] is None
+    win_embed = sent[-1][1]["embed"]
+    assert win_embed.title == "🏆 Thắng nối từ"
+    assert win_embed.description.startswith(
+        "<@920006> thắng ván với **loài người**!\nThưởng **+1.600** ")
+    assert "số dư" not in win_embed.description
+    assert "+300" not in win_embed.description
+    assert "+1.300" not in win_embed.description
     assert bot.store.user(920006)["gold"] == 1600
-    assert "Lượt mới:" in sent[-1][0]
+    assert "\nLượt mới: **" in win_embed.description
     assert_reply(-1, 5004, delete_after=None)
+    # Thắng EN cũng embed cùng mẫu.
+    bot.store.put("games", "920105", {
+        "mode": "en", "game_no": 3, "waiting": "e",
+        "used": ["apple"], "last": 920007, "chain": 1})
+    real_en_move = cn.nk.en_move
+
+    def fake_en_win(game, content, author_id, history=None):
+        game["history"] = dict(history or {}, **{"echo": 3})
+        return "win"
+    cn.nk.en_move = fake_en_win
+    try:
+        asyncio.run(neko.on_message(msg(920105, 920008, "echo", 5005)))
+    finally:
+        cn.nk.en_move = real_en_move
+    en_embed = sent[-1][1]["embed"]
+    assert en_embed.title == "🏆 Thắng nối từ"
+    assert en_embed.description.startswith(
+        "<@920008> thắng ván với **echo**!\nThưởng **+1.600** ")
+    assert "số dư" not in en_embed.description
+    assert "\nLượt mới: **" in en_embed.description
+    assert_reply(-1, 5005, delete_after=None)
 
 
 def test_cf_owo_spin_message_edited_to_result():

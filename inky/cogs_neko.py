@@ -626,7 +626,8 @@ class Neko(commands.Cog):
             return None
         return to_reference(fail_if_not_exists=False)
 
-    async def _reply_to_player(self, message, content, delete_after=None):
+    async def _reply_to_player(self, message, content=None, delete_after=None,
+                               embed=None):
         """Gửi cảnh báo/kết quả nối từ reply thẳng vào tin gây ra nó.
 
         Cảnh báo (sai âm đầu/tự nối/từ khóa) truyền ``delete_after=10``
@@ -635,7 +636,8 @@ class Neko(commands.Cog):
         xóa tay/thiếu quyền) không ảnh hưởng ván chơi.
         """
         return await message.channel.send(
-            content, reference=self._message_reference(message),
+            content, embed=embed,
+            reference=self._message_reference(message),
             mention_author=False, delete_after=delete_after)
 
     # Lịch sử khóa từ 20 ván: collection riêng theo kênh + mode, sống qua
@@ -714,21 +716,24 @@ class Neko(commands.Cog):
         user = self._user(message.author.id)
         total = nk.reward_noitu_move(user, won=True)
         self._save(user)
-        # Tin thắng gọn kiểu Neko: không breakdown +300/+1.300, số ngăn
-        # nghìn bằng dấu chấm kiểu Việt (1.600 / 3.100).
+        # Tin thắng là embed gọn: không số dư, không breakdown
+        # +300/+1.300, số ngăn nghìn bằng dấu chấm kiểu Việt (1.600).
         def vi(n):
             return f"{n:,}".replace(",", ".")
-        reward = (f"+{vi(total)} {self._gold(message.guild)} · "
-                  f"số dư {vi(nk.gold_of(user))}")
         # Từ thắng đã được ghi lịch sử ở ván vừa kết thúc trong on_message;
         # _begin_game tăng số ván cho ván mới.
         opening = self._begin_game(message.channel.id, mode)
         nxt = (f"**{opening}** — **{opening[-1]}**" if mode == "en"
                else f"**{opening}** — nối **{opening.split()[1]}**")
-        await self._reply_to_player(
-            message,
-            f"🏆 {message.author.mention} thắng ván nối từ!\n"
-            f"**{word}** · {reward}\nLượt mới: {nxt}")
+        e = discord.Embed(
+            title="🏆 Thắng nối từ",
+            description=(f"{message.author.mention} thắng ván với "
+                         f"**{word}**!\n"
+                         f"Thưởng **+{vi(total)}** "
+                         f"{self._gold(message.guild)}\n"
+                         f"Lượt mới: {nxt}"),
+            color=discord.Color.from_rgb(251, 191, 36))  # vàng cúp
+        await self._reply_to_player(message, embed=e)
 
     # -- Vua Tiếng Việt: start! / /vua / iy vua -------------------------------
     @commands.hybrid_command(name="vua",
