@@ -1,4 +1,6 @@
 """Bot hỗ trợ quản lý Động Yan của Inky — slash `/`, prefix `iy` dự phòng."""
+import re
+
 import discord
 from discord.ext import commands
 
@@ -8,38 +10,129 @@ from .cogs_moderation import Moderation
 from .cogs_games import BauCuaView, Games, LobbyView
 from .cogs_neko import Neko, TaiXiuView
 from .cogs_stats import Stats
-from .common import InkyContext, embed
+from .common import InkyContext
 from .store import make_store
 
-HELP_FIELDS = [
-    ("Thống kê", "`/stats` • `/yt`", True),
-    ("Cộng đồng", "`/confess` • `/birthday` • `/birthdays`", True),
-    ("Nối từ & Vua Tiếng Việt",
-     "`/noitu start` • `/noitu english` • `stop!` đổi ván nối từ mới\n"
-     "Từ đúng +300 Gold • từ thắng tổng +1.600 Gold\n"
-     "`start!` Vua Tiếng Việt • `stop!` dừng Vua", True),
-    ("Gold & tài xỉu",
-     "`/daily` • `/bal` • `/give @user <số>` • `/me` • `/taixiu` • `/goldtop`\nDự phòng: `iy daily` • `iy bal` • `iy give @user <số>` • `iy taixiu`", True),
-    ("Khác", "`/snipe` • `/tag` • `/ping`", True),
-    ("Ban kỷ luật",
-     "`/mute` `/unmute` `/clear` `/lock` `/unlock` • `/trigger add`", False),
-    ("Thông báo & lịch",
-     "`/announce` • `/schedule` • `/schedules` • `/unschedule`", False),
-    ("Casino", "`/baucua` • `/taixiu` • `/xu-xi cuoc:<số>` xù xì "
-     "30-250k thắng x2 • `/bj cuoc:<số>` Blackjack Hit/Stand thắng x2, "
-     "blackjack x2.5 • `iy slot <cược>` • `iy cf <số/all> [ngua/up]` • "
-     "`iy txx <số> <cược>` • `iy mine <cược> <mìn>`", False),
-    ("Farm & cá", "`iy farm` nút trồng/thu/nhổ • `iy farm shop` 4 món "
-     "đổi mỗi giờ, refresh 10k • `iy farm buy <1-4> <số>` • đất 1 "
-     "ticket • `iy fish` • `iy craft` • `iy army` • `iy boss fight` • "
-     "`iy pvp @user` • `/pvptop`", False),
-    ("Party", "`/masoi` ma sói 8-35 • `/spyfall` Cổ Điển hỏi 5p+vote/"
-     "CSBĐ1 từ khóa gần giống/CSBĐ2 nhiều gián điệp 7-8 vòng • "
-     "`/meono` Mèo Nổ 2-10: Favor/Nope/combo mèo, lượt 60s, "
-     "`nmn stop` dừng khẩn", False),
-    ("Giveaway & ticket",
-     "`/giveaway` • `/reroll` • `/ticketpanel` • `/pickroles`", False),
+# Bảng help copy kiểu Neko: embed viền đỏ + select 9 mục (không emoji),
+# chọn mục sửa embed tại chỗ. Lệnh ghi cả slash `/`, `iy <lệnh>` và
+# viết liền `iy<lệnh>` (vd `iydaily`, `iytaixiu`).
+INVITE_URL = ("https://discord.com/oauth2/authorize"
+              "?client_id=1585208511174938647"
+              "&scope=bot+applications.commands&permissions=379968")
+HELP_RED = discord.Color.red()
+
+# (value, nhãn select, mô tả select, nội dung embed mục)
+HELP_CATEGORIES = [
+    ("minigame", "Minigame & Casino", "Tài xỉu, blackjack, slot, lật xu...",
+     "**`/taixiu`** · `iytaixiu` — Tài xỉu 45 giây, cược tối đa 250.000 Gold\n"
+     "**`/bj cuoc:<số>`** · `iybj <cược>` — Blackjack Hit/Stand, thắng x2, blackjack x2.5\n"
+     "**`/xu-xi cuoc:<số>`** · `iyxuxi <cược>` — Xù xì kéo búa bao với bot, thắng x2\n"
+     "**`iycf <số/all> [ngua/up]`** · `/cf` — Lật xu kiểu OwO, xu quay 10 giây\n"
+     "**`iyslot <cược>`** · `/slot` — Quay slot\n"
+     "**`iytxx <số> <cược>`** · `/txx` — Đoán tổng 3 xúc xắc\n"
+     "**`iymine <cược> <mìn>`** · `/mine` — Dò mìn, rút tiền bất cứ lúc nào\n"
+     "**`/meono`** · `iymeono` — Mèo Nổ 2-10 người: Favor/Nope/combo mèo\n"
+     "**`/spyfall`** · `iyspyfall` — Spyfall 3 chế độ\n"
+     "**`/masoi`** · `iymasoi` — Ma sói 8-35 người\n"
+     "**`iyfarm`** — Nông trại: shop hạt đổi mỗi giờ, trồng/thu/nhổ, đất 1 ticket\n"
+     "**`iyfish`** · `iycraft` — Câu cá, chế cần câu\n"
+     "**`iyarmy`** · `iyboss fight` · `iypvp @user` — Đội cá, boss tuần, đấu PvP"),
+    ("noitu", "Chơi nối từ", "Nối từ tiếng Việt kiếm Gold",
+     "Vào kênh nối từ rồi gõ từ 2 tiếng nối tiếp tiếng cuối của từ trước.\n"
+     "**Từ đúng +300 Gold** · **từ thắng** (không ai nối lại được) **tổng +1.600 Gold**\n"
+     "Từ đã dùng bị khóa 20 ván, không tự nối 2 lượt liên tiếp.\n"
+     "**`/noitu start`** · `iynoitu start` — Mở ván nối từ tiếng Việt\n"
+     "**`stop!`** — Đổi sang ván mới ngay\n"
+     "**`/goiy <âm>`** · `iygoiy <âm>` — Gợi ý từ nối\n"
+     "**`/rank`** · `iyrank` — Bảng xếp hạng nối từ / Word Chain / Vua Tiếng Việt"),
+    ("vua", "Vua Tiếng Việt", "Sắp xếp chữ cái thành từ đúng",
+     "**`start!`** — Bắt đầu Vua Tiếng Việt, nhìn hình sắp xếp chữ thành từ có nghĩa\n"
+     "Đoán đúng mỗi vòng **+500 Gold**, 60 giây/vòng\n"
+     "**`stop!`** — Dừng ván Vua\n"
+     "Dự phòng: **`/vua`** · `iyvua` · **`/rank`** · `iyrank` xem xếp hạng"),
+    ("wordchain", "Nối từ tiếng anh", "Word Chain nối theo chữ cái cuối",
+     "**`/noitu english`** · `iynoitu english` — Mở ván Word Chain\n"
+     "Gõ từ tiếng Anh bắt đầu bằng chữ cái cuối của từ trước.\n"
+     "**Từ đúng +300 Gold** · **từ thắng tổng +1.600 Gold**\n"
+     "**`stop!`** — Đổi sang ván mới ngay"),
+    ("gold", "Kiếm Gold", "Daily, số dư, tặng Gold, hồ sơ",
+     "**`/daily`** · `iydaily` — Điểm danh nhận Gold mỗi ngày, giữ chuỗi ngày\n"
+     "**`/bal`** · `iybal` — Xem số dư Gold và vé\n"
+     "**`/me`** · `iyme` — Hồ sơ: Gold, vé, thắng nối từ/Vua, chuỗi daily\n"
+     "**`/give @user <số>`** · `iygive @user <số>` — Tặng Gold (vd `2k`, `2.000`)\n"
+     "**`/goldtop`** · `iygoldtop` — Bảng xếp hạng Gold\n"
+     "Kiếm thêm: nối từ +300/từ đúng, Vua Tiếng Việt +500/vòng, farm/câu cá bán lấy Gold."),
+    ("baucua", "Game Bầu Cua", "Cược Nai Bầu Gà Cá Cua Tôm",
+     "**`/baucua`** · `iybaucua` — Mở phòng Bầu Cua 30 giây\n"
+     "Bấm con muốn cược rồi nhập số Gold, tối đa 250.000/người.\n"
+     "10 giây cuối đếm từng số, icon chạy rồi mở từng con 1-2-3.\n"
+     "Trúng 1/2/3 con nhận lại tiền cược + 1/2/3 lần tiền cược."),
+    ("xuxi", "Game Xù xi", "Kéo búa bao cược Gold với bot",
+     "**`/xu-xi cuoc:<số>`** · `iyxuxi <cược>` — Xù xì 1vs1 với bot\n"
+     "Cược 30-250.000 Gold, chọn Búa/Kéo/Bao trong 30 giây.\n"
+     "Thắng nhận **x2**, hòa hoàn tiền, thua mất cược.\n"
+     "Không nhập cược thì đấu với người khác cho vui."),
+    ("khac", "Tính năng khác", "Quản lý, cộng đồng, thông báo",
+     "**Quản lý** (Ban kỷ luật): `/mute` `/unmute` `/clear` `/lock` `/unlock` · `/trigger add`\n"
+     "**Cộng đồng**: `/confess` ẩn danh · `/birthday` `/birthdays` · `/pickroles` chọn role\n"
+     "**Ticket & giveaway**: `/ticketpanel` · `/close` · `/giveaway` · `/reroll`\n"
+     "**Thông báo**: `/announce` · `/schedule` hẹn giờ · `/schedules` · `/unschedule`\n"
+     "**Khác**: `/snipe` tin vừa xóa · `/tag` · `/stats` thống kê kênh · `/yt` kênh YouTube · `/ping`"),
+    ("bot", "Thông tin BOT", "Giới thiệu Inky và cách dùng lệnh",
+     "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm game kiểu Neko.\n"
+     "Mọi lệnh dùng được 3 cách: slash **`/lệnh`**, prefix **`iy lệnh`** và viết liền **`iylệnh`** (vd `iydaily`, `iybal`, `iytaixiu`).\n"
+     "Lệnh prefix bot reply thẳng vào tin lệnh cho dễ theo dõi."),
 ]
+
+
+def help_home_embed() -> discord.Embed:
+    """Embed trang đầu bảng help: viền đỏ, heading + 3 field inline."""
+    e = discord.Embed(
+        description="# 🔮 Hướng dẫn sử dụng BOT\n"
+                    "Chọn một mục trợ giúp bên dưới để xem lệnh của Inky.",
+        color=HELP_RED)
+    e.add_field(name="Invite", value=f"[Mời Inky vào server]({INVITE_URL})",
+                inline=True)
+    e.add_field(name="Hỗ trợ", value="Động Yan của Inky", inline=True)
+    e.add_field(name="Donate", value="Chưa mở donate", inline=True)
+    e.set_footer(text="✿ Động Yan của Inky ♡")
+    return e
+
+
+def help_category_embed(value: str) -> discord.Embed:
+    """Embed một mục help, vẫn viền đỏ + heading như trang đầu."""
+    for key, label, _desc, body in HELP_CATEGORIES:
+        if key == value:
+            e = discord.Embed(
+                description=f"# 🔮 Hướng dẫn sử dụng BOT\n## {label}\n{body}",
+                color=HELP_RED)
+            e.set_footer(text="✿ Động Yan của Inky ♡")
+            return e
+    return help_home_embed()
+
+
+class HelpView(discord.ui.View):
+    """Select 9 mục help kiểu Neko, sửa embed tại chỗ, timeout 5 phút."""
+
+    def __init__(self, author_id: int):
+        super().__init__(timeout=300)
+        self.author_id = author_id
+        select = discord.ui.Select(
+            placeholder="Chọn mục trợ giúp",
+            options=[discord.SelectOption(label=label, description=desc,
+                                          value=key)
+                     for key, label, desc, _body in HELP_CATEGORIES])
+        select.callback = self._on_select
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction):
+        if interaction.user.id != self.author_id:
+            return await interaction.response.send_message(
+                "Bảng help này của người khác, cậu gõ `/help` mở bảng riêng nhé.",
+                ephemeral=True)
+        value = interaction.data["values"][0]
+        await interaction.response.edit_message(
+            embed=help_category_embed(value), view=self)
 
 
 class InkyBot(commands.Bot):
@@ -54,7 +147,33 @@ class InkyBot(commands.Bot):
         self.store = make_store()
         self.tree.on_error = self.on_app_command_error
 
+    def _joined_command(self, token: str):
+        """`iy<token>` viết liền -> lệnh đã đăng ký, None nếu không khớp.
+
+        Chỉ nhận khi token khớp đúng tên/alias lệnh (vd `daily`, `bal`),
+        hoặc lệnh nhóm + lệnh con viết dính (vd `farmshop`, `noitustart`).
+        Từ nối từ kiểu `iyên` không khớp lệnh nào nên không bị nuốt.
+        """
+        token = token.lower()
+        if token in self.all_commands:
+            return token
+        for name, cmd in self.all_commands.items():
+            if token.startswith(name) and hasattr(cmd, "all_commands"):
+                sub = token[len(name):]
+                if sub in cmd.all_commands:
+                    return f"{name} {sub}"
+        return None
+
     async def get_context(self, origin, *, cls=InkyContext):
+        # Lệnh viết liền: iydaily / iytaixiu chạy như iy daily / iy taixiu.
+        content = getattr(origin, "content", "") or ""
+        m = re.match(r"(?i)iy([a-z][a-z0-9-]*)(?=\s|$)", content)
+        if m and (joined := self._joined_command(m.group(1))):
+            origin.content = f"iy {joined}" + content[m.end():]
+            try:
+                return await super().get_context(origin, cls=cls)
+            finally:
+                origin.content = content
         return await super().get_context(origin, cls=cls)
 
     async def setup_hook(self):
@@ -119,9 +238,7 @@ def build_bot() -> InkyBot:
 
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
-        await ctx.send(embed=embed("Lệnh của Inky",
-                                   "Bot hỗ trợ quản lý Động Yan của Inky. Lệnh slash `/`, dự phòng prefix `iy` (vd `iy daily`, `iy bal`).",
-                                   fields=HELP_FIELDS))
+        await ctx.send(embed=help_home_embed(), view=HelpView(ctx.author.id))
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):

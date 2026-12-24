@@ -38,7 +38,7 @@ def add_gold(user: dict, amount: int) -> int:
     return user["gold"]
 
 
-def reward_noitu_move(user: dict, won: bool = False) -> int:
+def reward_noitu_move(user: dict, won: bool = False, mode: str = "vn") -> int:
     """Cộng xu cho một nước nối đã được chấm đúng; trả tổng xu nhận.
 
     Chỉ gọi sau khi vn_move/en_move trả ok/win: nước sai, lặp từ và tự nối
@@ -52,7 +52,39 @@ def reward_noitu_move(user: dict, won: bool = False) -> int:
         int(user.get("noitu_gold_earned", 0)) + reward
     if won:
         user["noitu_wins"] = int(user.get("noitu_wins", 0)) + 1
+    # Stats riêng VN/EN cho bảng rank; tổng cũ noitu_* giữ để /me không đổi.
+    prefix = "wc" if mode == "en" else "noitu_vn"
+    user[f"{prefix}_moves"] = int(user.get(f"{prefix}_moves", 0)) + 1
+    if won:
+        user[f"{prefix}_wins"] = int(user.get(f"{prefix}_wins", 0)) + 1
     return reward
+
+
+def ranking_rows(users, game: str, limit: int = 20):
+    """Top người chơi một game: [(user_id, wins, total|None)] xếp theo Wins.
+
+    game: "vn" nối từ Việt, "en" Word Chain, "vua" Vua Tiếng Việt
+    (chỉ Wins, total None). Dữ liệu cũ chưa tách VN/EN tính vào VN.
+    Chỉ lấy người có Wins hoặc Total > 0.
+    """
+    rows = []
+    for u in users:
+        uid = str(u.get("_id", ""))
+        if not uid.isdigit():
+            continue
+        if game == "vua":
+            wins = int(u.get("vua_round_wins", 0) or u.get("vua_wins", 0))
+            total = None
+        elif game == "en":
+            wins = int(u.get("wc_wins", 0))
+            total = int(u.get("wc_moves", 0))
+        else:
+            wins = int(u.get("noitu_vn_wins", u.get("noitu_wins", 0)))
+            total = int(u.get("noitu_vn_moves", u.get("noitu_moves", 0)))
+        if wins > 0 or (total or 0) > 0:
+            rows.append((uid, wins, total))
+    rows.sort(key=lambda r: (-r[1], -(r[2] or 0)))
+    return rows[:limit]
 
 
 def parse_give_amount(text) -> int | None:

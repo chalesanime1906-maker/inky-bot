@@ -2,7 +2,7 @@
 
 Bot độc quyền cho server **Động Yan của Inky**, kiểu bot nhà riêng của Nhà trẻ:
 một con hỗ trợ quản lý lo ticket, giveaway, thông báo, kiểm duyệt…
-thay vì chục bot rời, cộng game nối từ/Gold/tài xỉu. Lệnh **slash `/`** (gõ `/help`), prefix `iy` dự phòng cho mọi lệnh,
+thay vì chục bot rời, cộng game nối từ/Gold/tài xỉu. Lệnh **slash `/`** (gõ `/help`), prefix `iy` dự phòng cho mọi lệnh (gõ `iy daily` hay viết liền `iydaily` đều được), `/help` bảng đỏ select 9 mục kiểu Neko, `/rank`/`iyrank` xếp hạng nối từ/Word Chain/Vua,
 tiếng Việt tông Yan, embed thẻ gọn viền đỏ thẫm đồng bộ. Không cấp độ/XP. Dữ liệu lưu MongoDB,
 token qua biến môi trường — không hard-code secret.
 

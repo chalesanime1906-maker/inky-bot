@@ -11,7 +11,7 @@ import os
 import random
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import discord
@@ -68,6 +68,59 @@ class Emoji:
             if e:
                 return str(e)
         return EMOJI_FALLBACK[name]
+
+
+RANK_BLUE = discord.Color.from_rgb(0, 168, 255)  # xanh dương sáng kiểu Neko
+RANK_GAMES = [
+    ("vn", "Nối Từ tiếng Việt", "Hiển thị bảng xếp hạng Nối Từ tiếng Việt"),
+    ("en", "Word Chain (tiếng Anh)",
+     "Hiển thị bảng xếp hạng Word Chain (tiếng Anh)"),
+    ("vua", "Vua Tiếng Việt", "Hiển thị bảng xếp hạng Vua Tiếng Việt"),
+]
+
+
+def rank_embed(users, game: str = "vn") -> discord.Embed:
+    """Bảng rank kiểu nrank Neko: top 20, dòng '1. <@id> - Wins: X, Total: Y'.
+
+    Không huy chương/bold/phân trang; Vua chỉ Wins không Total;
+    chưa có dữ liệu thì danh sách trống gọn. Footer là timestamp.
+    """
+    label = next(lbl for key, lbl, _d in RANK_GAMES if key == game)
+    lines = []
+    for i, (uid, wins, total) in enumerate(nk.ranking_rows(users, game), 1):
+        line = f"{i}. <@{uid}> - Wins: {wins}"
+        if total is not None:
+            line += f", Total: {total}"
+        lines.append(line)
+    return discord.Embed(
+        title=f"Ranking {label}",
+        description="\n".join(lines) or "Chưa có dữ liệu xếp hạng.",
+        color=RANK_BLUE, timestamp=datetime.now(timezone.utc))
+
+
+class RankView(discord.ui.View):
+    """Select 3 game ranking kiểu Neko, chọn sửa embed tại chỗ."""
+
+    def __init__(self, cog, author_id: int):
+        super().__init__(timeout=300)
+        self.cog, self.author_id = cog, author_id
+        select = discord.ui.Select(
+            placeholder="Chọn game ranking để hiển thị",
+            options=[discord.SelectOption(label=label, description=desc,
+                                          value=key)
+                     for key, label, desc in RANK_GAMES])
+        select.callback = self._on_select
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction):
+        if interaction.user.id != self.author_id:
+            return await interaction.response.send_message(
+                "Bảng rank này của người khác, cậu gõ `iyrank` mở bảng riêng nhé.",
+                ephemeral=True)
+        game = interaction.data["values"][0]
+        await interaction.response.edit_message(
+            embed=rank_embed(self.cog.store.list_all("users"), game),
+            view=self)
 
 
 class BetModal(discord.ui.Modal):
@@ -256,6 +309,13 @@ class Neko(commands.Cog):
                 (f"{member.display_name} có",
                  f"**{nk.gold_of(receiver):,}** {gold}", True),
             ]))
+
+    @commands.hybrid_command(name="rank",
+                             description="Bảng xếp hạng nối từ / Vua Tiếng Việt")
+    async def rank(self, ctx):
+        await ctx.send(
+            embed=rank_embed(self.store.list_all("users"), "vn"),
+            view=RankView(self, ctx.author.id))
 
     @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
     async def goldtop(self, ctx):
@@ -714,7 +774,7 @@ class Neko(commands.Cog):
 
     async def _win(self, message, word, mode):
         user = self._user(message.author.id)
-        total = nk.reward_noitu_move(user, won=True)
+        total = nk.reward_noitu_move(user, won=True, mode=mode)
         self._save(user)
         # Tin thắng thường đúng mẫu Neko: username plain không mention,
         # không số dư/breakdown, ngăn nghìn dấu phẩy (1,600).
@@ -922,6 +982,6 @@ class Neko(commands.Cog):
                 "used": sorted(game["used"]), "last": game["last"],
                 "chain": game["chain"]})
             user = self._user(message.author.id)
-            nk.reward_noitu_move(user)
+            nk.reward_noitu_move(user, mode=doc["mode"])
             self._save(user)
             await self._react_mark(message, ok=True)

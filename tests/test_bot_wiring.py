@@ -17,9 +17,9 @@ EXPECTED_COMMANDS = {
     "daily", "bal", "give", "goldtop", "taixiu", "taixiustats", "vua", "me",
     "baucua", "slot", "cf", "txx", "farm", "fish", "craft", "army",
     "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mine",
-    "xu-xi", "meono", "bj",
+    "xu-xi", "meono", "bj", "rank",
 }
-REMOVED_COMMANDS = {"rank", "top", "quest", "topweek", "level"}
+REMOVED_COMMANDS = {"top", "quest", "topweek", "level"}
 
 
 def _ready_bot():
@@ -906,3 +906,117 @@ def test_meono_board_blackjack_spy_views():
     assert not any("Đoán địa điểm" in label for label in spy_labels)
     spy_labels = [b.label for b in SpyView(games, 1, [1, 2, 3]).children]
     assert any("Đoán địa điểm" in label for label in spy_labels)
+
+
+def test_help_board_neko_style():
+    import discord
+    from inky.bot import (HELP_CATEGORIES, HelpView, help_category_embed,
+                          help_home_embed)
+    home = help_home_embed()
+    assert home.color == discord.Color.red()
+    assert home.description.startswith("# 🔮 Hướng dẫn sử dụng BOT")
+    assert [(f.name, f.inline) for f in home.fields] == [
+        ("Invite", True), ("Hỗ trợ", True), ("Donate", True)]
+    assert "client_id=1585208511174938647" in home.fields[0].value
+    assert "scope=bot+applications.commands" in home.fields[0].value
+    view = HelpView(123)
+    assert view.timeout == 300
+    select = view.children[0]
+    assert select.placeholder == "Chọn mục trợ giúp"
+    assert [o.label for o in select.options] == [
+        "Minigame & Casino", "Chơi nối từ", "Vua Tiếng Việt",
+        "Nối từ tiếng anh", "Kiếm Gold", "Game Bầu Cua", "Game Xù xi",
+        "Tính năng khác", "Thông tin BOT"]
+    assert all(o.emoji is None and o.description for o in select.options)
+    bodies = {k: help_category_embed(k).description
+              for k, _l, _d, _b in HELP_CATEGORIES}
+    assert all(b.startswith("# 🔮 Hướng dẫn sử dụng BOT") for b in bodies.values())
+    assert "+300 Gold" in bodies["noitu"] and "1.600" in bodies["noitu"]
+    assert "+500 Gold" in bodies["vua"]
+    for cmd in ("iydaily", "iybal", "iygive", "iyme"):
+        assert cmd in bodies["gold"]
+    for cmd in ("iytaixiu", "iybj", "iycf", "iyslot", "iymine",
+                "iymeono", "iyspyfall", "iymasoi", "iyfarm", "iyfish",
+                "iyarmy", "iyboss", "iypvp"):
+        assert cmd in bodies["minigame"], cmd
+    assert "iybaucua" in bodies["baucua"] and "iyxuxi" in bodies["xuxi"]
+    assert "/mute" in bodies["khac"] and "/confess" in bodies["khac"]
+    joined = "\n".join(bodies.values()).lower()
+    for fake in ("rmbg", "lixi", "monopoly"):
+        assert fake not in joined
+
+
+def test_joined_iy_prefix_parse():
+    bot = _ready_bot()
+    bot._connection.user = SimpleNamespace(id=1)
+
+    def parse(content):
+        msg = SimpleNamespace(content=content, _state=bot._connection,
+                              author=SimpleNamespace(id=42, bot=False))
+        ctx = asyncio.run(bot.get_context(msg))
+        assert msg.content == content  # nội dung gốc không bị sửa vĩnh viễn
+        return ctx
+
+    for content, name in [
+            ("iydaily", "daily"), ("iybal", "bal"), ("iyhelp", "help"),
+            ("iytaixiu", "taixiu"), ("iybaucua", "baucua"),
+            ("iyxuxi 100", "xu-xi"), ("iymeono", "meono"),
+            ("iyspyfall", "spyfall"), ("iymasoi", "masoi"),
+            ("iyfarm", "farm"), ("iyfish", "fish"), ("iybj 100", "bj"),
+            ("iycf 100 ngua", "cf"), ("iyrank", "rank"), ("iy rank", "rank"), ("iygive @u 2k", "give"),
+            ("iynoitu start", "noitu"), ("IyDaily", "daily"),
+            ("iy daily", "daily"), ("iyfarmshop", "farm"),
+            ("iynoitustart", "noitu")]:
+        ctx = parse(content)
+        assert ctx.command is not None and ctx.command.name == name, content
+    # Không phá nối từ/chat thường: không khớp lệnh thì không nhận
+    for content in ("iyên ương", "iyxyz", "iy", "mèo nổ", "daily"):
+        assert parse(content).command is None, content
+
+
+def test_rank_board_neko_style():
+    from inky.cogs_neko import RANK_BLUE, RankView, rank_embed
+    users = [
+        {"_id": "111", "noitu_vn_wins": 3, "noitu_vn_moves": 40,
+         "wc_wins": 1, "wc_moves": 9, "vua_round_wins": 7},
+        {"_id": "222", "noitu_wins": 5, "noitu_moves": 60,
+         "vua_wins": 2},  # dữ liệu cũ chưa tách -> tính VN
+        {"_id": "333", "gold": 100},  # chưa chơi -> không lên bảng
+    ]
+    e = rank_embed(users, "vn")
+    assert e.title == "Ranking Nối Từ tiếng Việt"
+    assert e.color == RANK_BLUE and e.timestamp is not None
+    assert e.description.splitlines() == [
+        "1. <@222> - Wins: 5, Total: 60",
+        "2. <@111> - Wins: 3, Total: 40"]
+    en = rank_embed(users, "en")
+    assert en.title == "Ranking Word Chain (tiếng Anh)"
+    assert en.description == "1. <@111> - Wins: 1, Total: 9"
+    vua = rank_embed(users, "vua")
+    assert vua.title == "Ranking Vua Tiếng Việt"
+    assert vua.description.splitlines() == [
+        "1. <@111> - Wins: 7", "2. <@222> - Wins: 2"]
+    assert "Total" not in vua.description
+    assert rank_embed([], "vn").description == "Chưa có dữ liệu xếp hạng."
+    # Top 20, không huy chương/bold
+    many = [{"_id": str(1000 + i), "noitu_vn_wins": i,
+             "noitu_vn_moves": i} for i in range(1, 26)]
+    lines = rank_embed(many, "vn").description.splitlines()
+    assert len(lines) == 20 and lines[0].startswith("1. <@1025>")
+    assert "**" not in "\n".join(lines)
+    view = RankView(SimpleNamespace(store=None), 123)
+    select = view.children[0]
+    assert select.placeholder == "Chọn game ranking để hiển thị"
+    assert [(o.label, o.value) for o in select.options] == [
+        ("Nối Từ tiếng Việt", "vn"), ("Word Chain (tiếng Anh)", "en"),
+        ("Vua Tiếng Việt", "vua")]
+    assert all(o.description.startswith("Hiển thị bảng xếp hạng")
+               for o in select.options)
+    # reward tách stats VN/EN cho rank
+    from inky import neko_logic as nk
+    u = {}
+    nk.reward_noitu_move(u, won=True, mode="en")
+    nk.reward_noitu_move(u, mode="vn")
+    assert (u["wc_wins"], u["wc_moves"]) == (1, 1)
+    assert (u.get("noitu_vn_wins", 0), u["noitu_vn_moves"]) == (0, 1)
+    assert u["noitu_wins"] == 1 and u["noitu_moves"] == 2
