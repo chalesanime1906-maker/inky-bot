@@ -1112,6 +1112,7 @@ def test_help_board_neko_style():
     headings = {k: b.splitlines()[0] for k, b in bodies.items()}
     assert headings == {
         "minigame": "# 🎮 Các Game Minigame & Casino",
+        "gacha": "# 🎰 Gacha Động Vật",
         "noitu": "# 🔮 Hướng dẫn chơi nối từ",
         "vua": "# 🔮 Vua Tiếng Việt",
         "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
