@@ -755,3 +755,64 @@ def test_lixi_monopoly_give_cap_learned_rmbg():
     data["locked"] = ["ca_chep"]
     assert gl.sell_fish(user) == gl.FISH["ca_ro"]["sell"]
     assert data["bag"] == {"ca_chep": 2}
+
+
+def test_minigames_logic_crash_hilo_plinko_roulette_race_xocdia():
+    import random as _r
+    from inky import games_logic as gl
+    # Crash: ~4% nổ ngay 1.00x, hệ số tăng 1.06 mỗi 0,5s
+    pts = [gl.crash_point(_r.Random(i)) for i in range(4000)]
+    assert 0.02 < sum(p == 1.0 for p in pts) / len(pts) < 0.07
+    assert all(1.0 <= p <= 100.0 for p in pts)
+    assert abs(gl.crash_mult(0) - 1.0) < 1e-9
+    assert abs(gl.crash_mult(0.5) - 1.06) < 1e-9
+    assert gl.crash_payout(1000, 2.5) == 2500
+    # Hi-Lo: xác suất + hệ số bước 0.94/prob, A không cao hơn được
+    assert gl.hilo_prob(14, "cao") == 0 and gl.hilo_prob(2, "thap") == 0
+    assert abs(gl.hilo_prob(7, "cao") - 7 / 13) < 1e-9
+    assert abs(gl.hilo_step_mult(7, "cao") - 0.94 * 13 / 7) < 1e-9
+    game = {"bet": 1000, "rank": 2, "suit": "♠", "mult": 1.0,
+            "streak": 0, "done": False}
+    class _R:
+        def choice(self, seq):
+            return seq[-1] if seq[0] == 2 else "♥"
+    assert gl.hilo_guess(game, "cao", _R()) is True
+    assert game["rank"] == 14 and game["streak"] == 1
+    assert gl.hilo_payout(game) == int(1000 * 0.94 * 13 / 12)
+    # Plinko: bảng hệ số spec, ô giữa 0.4x, rìa 5.6x
+    assert gl.PLINKO_MULTS == (5.6, 2.1, 1.1, 0.6, 0.4, 0.6, 1.1, 2.1, 5.6)
+    assert gl.plinko_payout(1000, 0) == 5600
+    assert gl.plinko_payout(1000, 4) == 400
+    assert len(gl.plinko_path(_r.Random(1))) == 8
+    # Roulette châu Âu: 18 đỏ, 0 xanh; parse + trả x2/x14/x36
+    assert len(gl.ROULETTE_RED) == 18
+    assert gl.roulette_color(0) == "xanh"
+    assert gl.roulette_parse("đỏ") == ("do", None)
+    assert gl.roulette_parse("đen") == ("den", None)
+    assert gl.roulette_parse("xanh") == ("xanh", None)
+    assert gl.roulette_parse("0") == ("so", 0)
+    assert gl.roulette_parse("37") is None
+    assert gl.roulette_payout(100, "do", None, 1) == 200
+    assert gl.roulette_payout(100, "den", None, 1) == 0
+    assert gl.roulette_payout(100, "xanh", None, 0) == 1400
+    assert gl.roulette_payout(100, "so", 0, 0) == 3600
+    assert gl.roulette_payout(100, "so", 7, 7) == 3600
+    # Đua thú x5.4, tick tới đích có winner
+    assert gl.race_payout(1000, 2, 2) == 5400
+    assert gl.race_payout(1000, 2, 3) == 0
+    pos = [11, 0, 0, 0, 0, 0]
+    class _R2:
+        def randrange(self, n):
+            return 2
+        def choice(self, seq):
+            return seq[0]
+    assert gl.race_tick(pos, _R2()) == 0
+    # Xóc đĩa: Chẵn/Lẻ x2, 3-1 x3, 4-0 x15
+    assert gl.xocdia_payout("chan", 100, 2) == 200
+    assert gl.xocdia_payout("chan", 100, 3) == 0
+    assert gl.xocdia_payout("le", 100, 1) == 200
+    assert gl.xocdia_payout("do3", 100, 3) == 300
+    assert gl.xocdia_payout("trang3", 100, 1) == 300
+    assert gl.xocdia_payout("do4", 100, 4) == 1500
+    assert gl.xocdia_payout("trang4", 100, 0) == 1500
+    assert gl.xocdia_payout("do4", 100, 3) == 0

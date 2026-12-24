@@ -459,7 +459,8 @@ class Neko(commands.Cog):
         settled + summary_sent thì dọn luôn, không chặn phòng mới.
         """
         for coll, label in (("taixiu_rooms", "tài xỉu"),
-                            ("baucua_rooms", "bầu cua")):
+                            ("baucua_rooms", "bầu cua"),
+                            ("xocdia_rooms", "xóc đĩa")):
             for room in self.store.list_all(coll):
                 if room.get("channel_id") != channel_id:
                     continue

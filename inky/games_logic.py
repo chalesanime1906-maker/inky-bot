@@ -1120,3 +1120,184 @@ def bj_payout(bet: int, outcome: str) -> int:
     if outcome == "push":
         return bet
     return 0
+
+
+# -- Minigame mới: crash / hi-lo / plinko / roulette / đua thú / xóc đĩa --
+MINI_MAX_BET = 250_000
+MINI_HOUSE_EDGE = 0.94
+
+# Crash: hệ số nhân 1.06 mỗi nhịp 0,5s (x2 sau ~6s). Điểm nổ phân
+# phối P(nổ >= m) = 0.96/m -> ~4% nổ ngay ở 1.00x, rút ở m kỳ vọng
+# nhận 0.96 lần cược (nhà ăn 4%).
+CRASH_TICK_SECONDS = 0.5
+CRASH_GROWTH = 1.06
+CRASH_MAX_MULT = 100.0
+
+
+def crash_point(rng=None) -> float:
+    rng = rng or random
+    r = rng.random()
+    if r < 0.04:
+        return 1.0
+    point = 0.96 / (1.0 - r)
+    return min(CRASH_MAX_MULT, max(1.01, int(point * 100) / 100))
+
+
+def crash_mult(elapsed: float) -> float:
+    """Hệ số hiện tại sau ``elapsed`` giây kể từ lúc bắt đầu."""
+    ticks = max(0.0, elapsed) / CRASH_TICK_SECONDS
+    return CRASH_GROWTH ** ticks
+
+
+def crash_payout(bet: int, mult: float) -> int:
+    return int(bet * mult)
+
+
+# Hi-Lo: bài 2..14 (J/Q/K/A), rút lá mới đều 13 hạng, bằng hạng là
+# thua. Đoán đúng hệ số nhân 0.94 / xác suất thắng của cửa đó.
+HILO_RANKS = tuple(range(2, 15))
+HILO_SUITS = ("♠", "♥", "♦", "♣")
+HILO_RANK_LABELS = {11: "J", 12: "Q", 13: "K", 14: "A"}
+
+
+def hilo_label(rank: int, suit: str) -> str:
+    return f"{HILO_RANK_LABELS.get(rank, rank)}{suit}"
+
+
+def hilo_prob(rank: int, choice: str) -> float:
+    """Xác suất lá sau cao/thấp hơn hẳn ``rank`` (bằng là thua)."""
+    if choice == "cao":
+        return (14 - rank) / 13
+    return (rank - 2) / 13
+
+
+def hilo_step_mult(rank: int, choice: str) -> float:
+    prob = hilo_prob(rank, choice)
+    return MINI_HOUSE_EDGE / prob if prob > 0 else 0.0
+
+
+def hilo_draw(rng=None) -> tuple[int, str]:
+    rng = rng or random
+    return rng.choice(HILO_RANKS), rng.choice(HILO_SUITS)
+
+
+def hilo_guess(game: dict, choice: str, rng=None) -> bool:
+    """Đoán một lượt, sửa game tại chỗ. Đúng: hệ số nhân dồn, lá mới
+    thành lá hiện tại. Sai/bằng: done, payout 0."""
+    rank, suit = hilo_draw(rng)
+    old = game["rank"]
+    won = rank > old if choice == "cao" else rank < old
+    game["prev_rank"], game["prev_suit"] = old, game["suit"]
+    game["rank"], game["suit"] = rank, suit
+    if not won:
+        game["done"] = True
+        game["result"] = "lose"
+        game["payout"] = 0
+        return False
+    game["mult"] = min(500.0, game["mult"] * hilo_step_mult(old, choice))
+    game["streak"] += 1
+    return True
+
+
+def hilo_payout(game: dict) -> int:
+    return int(game["bet"] * game["mult"])
+
+
+# Plinko: 8 hàng đinh, bóng rẽ trái/phải đều, ô cuối 0..8 hệ số
+# kiểu Stake theo spec Kou (kỳ vọng ~0.79).
+PLINKO_ROWS = 8
+PLINKO_MULTS = (5.6, 2.1, 1.1, 0.6, 0.4, 0.6, 1.1, 2.1, 5.6)
+
+
+def plinko_path(rng=None) -> list[int]:
+    """8 bước 0=trái/1=phải; ô cuối = tổng bước phải."""
+    rng = rng or random
+    return [rng.randrange(2) for _ in range(PLINKO_ROWS)]
+
+
+def plinko_payout(bet: int, slot: int) -> int:
+    return int(bet * PLINKO_MULTS[slot])
+
+
+# Roulette châu Âu: 0 xanh, 18 đỏ, 18 đen.
+ROULETTE_RED = frozenset(
+    (1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36))
+
+
+def roulette_color(number: int) -> str:
+    if number == 0:
+        return "xanh"
+    return "do" if number in ROULETTE_RED else "den"
+
+
+def roulette_parse(raw) -> tuple[str, int | None] | None:
+    """'đỏ/do/red' -> ('do',None); 'đen' -> ('den',None);
+    'xanh/green' -> ('xanh',None) ăn x14; số 0-36 -> ('so', n)
+    ăn x36 (kể cả số 0 cược đích danh). Sai -> None."""
+    text = str(raw or "").strip().lower()
+    if text in ("đỏ", "do", "red", "đo"):
+        return "do", None
+    if text in ("đen", "den", "black"):
+        return "den", None
+    if text in ("xanh", "green", "xanh lá"):
+        return "xanh", None
+    if text.isdigit() and 0 <= int(text) <= 36:
+        return "so", int(text)
+    return None
+
+
+def roulette_payout(bet: int, choice: str, pick, number: int) -> int:
+    """Nhận về gồm vốn: đỏ/đen x2, xanh (0) x14, số đích danh x36."""
+    if choice == "so":
+        return bet * 36 if number == pick else 0
+    if roulette_color(number) != choice:
+        return 0
+    return bet * 14 if choice == "xanh" else bet * 2
+
+
+# Đua thú: 6 con, đường đua 12 ô, mỗi nhịp tiến 0-2 ô đều nhau.
+RACE_ANIMALS = ("🐎", "🐇", "🐢", "🦊", "🐼", "🐸")
+RACE_NAMES = ("Ngựa", "Thỏ", "Rùa", "Cáo", "Gấu trúc", "Ếch")
+RACE_TRACK = 12
+RACE_PAYOUT_MULT = 5.4  # 6 con đều nhau, nhà ăn 10%
+
+
+def race_tick(positions: list[int], rng=None) -> int | None:
+    """Một nhịp đua sửa ``positions`` tại chỗ; trả chỉ số con về
+    đích (xa nhất, hòa bốc thăm) hoặc None nếu chưa ai tới."""
+    rng = rng or random
+    for i in range(len(positions)):
+        positions[i] += rng.randrange(3)
+    best = max(positions)
+    if best < RACE_TRACK:
+        return None
+    return rng.choice([i for i, p in enumerate(positions) if p == best])
+
+
+def race_payout(bet: int, pick: int, winner: int) -> int:
+    return int(bet * RACE_PAYOUT_MULT) if pick == winner else 0
+
+
+# Xóc đĩa: 4 đồng xu đỏ/trắng. Chẵn/Lẻ 1:1 (nhận x2), 3-1 nhận x3,
+# 4-0 nhận x15 theo đúng spec Kou chốt.
+XOCDIA_SECONDS = 30
+XOCDIA_CHOICES = ("chan", "le", "do3", "trang3", "do4", "trang4")
+XOCDIA_LABELS = {"chan": "Chẵn", "le": "Lẻ", "do3": "3 Đỏ",
+                 "trang3": "3 Trắng", "do4": "4 Đỏ", "trang4": "4 Trắng"}
+
+
+def xocdia_payout(choice: str, amount: int, reds: int) -> int:
+    """Nhận về gồm vốn theo số đồng đỏ ``reds`` (0..4)."""
+    if choice == "chan":
+        return amount * 2 if reds % 2 == 0 else 0
+    if choice == "le":
+        return amount * 2 if reds % 2 == 1 else 0
+    if choice == "do3":
+        return amount * 3 if reds == 3 else 0
+    if choice == "trang3":
+        return amount * 3 if reds == 1 else 0
+    if choice == "do4":
+        return amount * 15 if reds == 4 else 0
+    if choice == "trang4":
+        return amount * 15 if reds == 0 else 0
+    return 0

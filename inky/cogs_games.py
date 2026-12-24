@@ -325,7 +325,8 @@ class Games(commands.Cog):
         """Phòng bầu cua/tài xỉu chưa chốt xong trong kênh, nếu có
         (kể cả locked đang chốt; settled+summary_sent thì dọn)."""
         for coll, label in (("baucua_rooms", "bầu cua"),
-                            ("taixiu_rooms", "tài xỉu")):
+                            ("taixiu_rooms", "tài xỉu"),
+                            ("xocdia_rooms", "xóc đĩa")):
             for room in self.store.list_all(coll):
                 if room.get("channel_id") != channel_id:
                     continue

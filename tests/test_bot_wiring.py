@@ -19,6 +19,7 @@ EXPECTED_COMMANDS = {
     "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mines",
     "xu-xi", "meono", "bj", "rank", "lixi", "monopoly", "anxin",
     "report", "them-tu", "check-var", "rmbg",
+    "crash", "hilo", "plinko", "roulette", "duathu", "xocdia",
 }
 REMOVED_COMMANDS = {"top", "quest", "topweek", "level"}
 
@@ -44,7 +45,7 @@ def test_bot_builds_with_all_commands():
     names = {c.name for c in bot.commands}
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
     assert set(bot.cogs) == {"Moderation", "Community", "Stats",
-                             "Neko", "Games", "Extra"}
+                             "Neko", "Games", "Extra", "Minigames"}
     assert not (REMOVED_COMMANDS & names)
     # Slash toàn cục: mọi server dùng được, không còn bản riêng guild (tránh trùng)
     import discord
@@ -2506,3 +2507,266 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
         assert sum(isinstance(c, MineCashButton) for c in dyn) == 1
         assert [b.custom_id for b in cells] == [
             f"inky_mine:abc123def0:{i}" for i in range(9)]
+
+
+def _mini_harness():
+    """Bot + Minigames cog với store RAM, kênh/tin giả ghi lại mọi
+    lần sửa bảng (animation edit sequence), sleep rút ngắn."""
+    import time as _time
+    from inky import cogs_minigames as cm
+    from inky import neko_logic as nk
+    from inky.store import MemoryStore
+    bot = build_bot()
+    bot.store = MemoryStore()
+    asyncio.run(bot.setup_hook())
+    cog = bot.get_cog("Minigames")
+    edits, sent = [], []
+
+    class FakeMsg:
+        def __init__(self, mid=555):
+            self.id = mid
+
+        async def edit(self, content=None, embed=None, view=None):
+            edits.append(_board_text(view) if view is not None
+                         else content)
+            return self
+
+    class FakeChannel:
+        id = 777
+        guild = None
+
+        async def fetch_message(self, mid):
+            return FakeMsg(mid)
+
+        async def send(self, content=None, view=None, **kw):
+            sent.append(_board_text(view) if view is not None
+                        else content)
+            return FakeMsg(900 + len(sent))
+
+    bot.get_channel = lambda cid: FakeChannel()
+    real_sleep = asyncio.sleep
+
+    class FastAsyncio:
+        Lock = asyncio.Lock
+        create_task = staticmethod(asyncio.create_task)
+
+        @staticmethod
+        async def sleep(_s):
+            await real_sleep(0)
+
+    cm.asyncio = FastAsyncio
+
+    def interaction(uid):
+        state = {"done": False, "ephemeral": []}
+
+        class Resp:
+            def is_done(self):
+                return state["done"]
+
+            async def defer(self, ephemeral=False):
+                state["done"] = True
+
+            async def send_message(self, text, ephemeral=False):
+                state["done"] = True
+                state["ephemeral"].append(text)
+
+            async def edit_message(self, content=None, embed=None,
+                                   view=None):
+                state["done"] = True
+                edits.append(_board_text(view))
+
+        class Followup:
+            async def send(self, text, ephemeral=False):
+                state["ephemeral"].append(text)
+
+        async def edit_original(content=None, embed=None, view=None):
+            edits.append(_board_text(view))
+
+        return SimpleNamespace(
+            user=SimpleNamespace(id=uid), guild=None,
+            message=FakeMsg(), response=Resp(), followup=Followup(),
+            edit_original_response=edit_original, _state=state)
+
+    def seed(uid, gold=100_000):
+        user = bot.store.user(uid)
+        nk.add_gold(user, gold - nk.gold_of(user))
+        bot.store.save_user(user)
+
+    def put_game(gid, kind, owner=42, bet=1000, **extra):
+        game = {"kind": kind, "owner": owner, "bet": bet,
+                "channel_id": 777, "guild_id": None, "done": False,
+                "paid": False, "result": None, "payout": 0,
+                "message_id": 555, **extra}
+        bot.store.put("mini_games", gid, game)
+        return game
+
+    return bot, cog, edits, sent, interaction, seed, put_game, _time
+
+
+def test_minigames_crash_cashout_boom_and_other_blocked():
+    from inky import neko_logic as nk
+    bot, cog, edits, sent, interaction, seed, put_game, _time = \
+        _mini_harness()
+    seed(42)
+    put_game("c1a501", "crash", crash_at=50.0,
+             started_at=_time.time() - 2, cashed_mult=0.0)
+    # Người khác bấm rút: chặn ephemeral, ván còn nguyên
+    other = interaction(99)
+    asyncio.run(cog.crash_cashout(other, "c1a501"))
+    assert other._state["ephemeral"]
+    assert bot.store.get("mini_games", "c1a501") is not None
+    # Chủ ván rút ở ~1.26x: nhận hơn cược, record xóa, bảng rút tiền
+    asyncio.run(cog.crash_cashout(interaction(42), "c1a501"))
+    assert nk.gold_of(bot.store.user(42)) > 100_000
+    assert bot.store.get("mini_games", "c1a501") is None
+    assert "Rút ở" in edits[-1] and "💰" in edits[-1]
+    # Nổ ngay 1.00x: rút cũng mất cược, bảng 💥
+    put_game("c1a502", "crash", crash_at=1.0,
+             started_at=_time.time(), cashed_mult=0.0)
+    gold_before = nk.gold_of(bot.store.user(42))
+    asyncio.run(cog.crash_cashout(interaction(42), "c1a502"))
+    assert nk.gold_of(bot.store.user(42)) == gold_before
+    assert "NỔ ở 1.00x" in edits[-1]
+    # Bảng đang bay: đồ thị + hệ số lớn, màu đổi theo hệ số
+    from inky.cogs_minigames import CrashView, GREEN, RED, YELLOW
+    game = {"owner": 42, "bet": 1000, "done": False, "result": None,
+            "crash_at": 50.0, "started_at": _time.time()}
+    for mult, accent in ((1.2, GREEN), (3.0, YELLOW), (6.0, RED)):
+        view = CrashView(cog, "c1a50a", game, mult=mult)
+        assert "🚀" in _board_text(view) and "▓" in _board_text(view)
+        assert cog.crash_accent(game, mult=mult) == accent
+
+
+def test_minigames_hilo_flip_animation_and_cashout():
+    from inky import cogs_minigames as cm
+    from inky import neko_logic as nk
+    bot, cog, edits, sent, interaction, seed, put_game, _time = \
+        _mini_harness()
+    seed(42)
+    put_game("b11001", "hilo", rank=2, suit="♠", prev_rank=None,
+             prev_suit=None, mult=1.0, streak=0)
+    cm.gl.hilo_draw = lambda rng=None: (10, "♥")
+    other = interaction(99)
+    asyncio.run(cog.hilo_guess(other, "b11001", "cao"))
+    assert other._state["ephemeral"]
+    asyncio.run(cog.hilo_guess(interaction(42), "b11001", "cao"))
+    # Animation lật bài: khung úp 🂠 trước, khung mở 10♥ sau
+    assert any("🂠" in e for e in edits)
+    assert "10♥" in edits[-1] and "Chuỗi: `1`" in edits[-1]
+    game = bot.store.get("mini_games", "b11001")
+    assert game["streak"] == 1 and game["mult"] > 1.0
+    asyncio.run(cog.hilo_cashout(interaction(42), "b11001"))
+    assert nk.gold_of(bot.store.user(42)) == 100_000 + \
+        int(1000 * game["mult"])
+    assert "đã rút tiền" in edits[-1]
+
+
+def test_minigames_plinko_roulette_race_animation_sequences():
+    from inky import neko_logic as nk
+    bot, cog, edits, sent, interaction, seed, put_game, _time = \
+        _mini_harness()
+    seed(42)
+    # Plinko: bóng rơi 8 nhịp, ô rìa 5.6x sáng ở khung cuối
+    put_game("p11101", "plinko", path=[1] * 8, step=0)
+    asyncio.run(cog._plinko_run("p11101"))
+    assert len(edits) == 8
+    assert "🔴" in edits[0] and "【5.6x】" in edits[-1]
+    assert nk.gold_of(bot.store.user(42)) == 100_000 + 5600
+    assert bot.store.get("mini_games", "p11101") is None
+    # Roulette: quay nhiều nhịp chậm dần, dừng đúng số/màu, đỏ x2
+    edits.clear()
+    put_game("r00101", "roulette", choice="do", pick=None, number=1,
+             step=0, shown=[])
+    asyncio.run(cog._roulette_run("r00101"))
+    assert len(edits) == 9
+    assert "🔴 1" in edits[-1] and "Nhận **2,000**" in edits[-1]
+    assert nk.gold_of(bot.store.user(42)) == 100_000 + 5600 + 2000
+    # Đua thú: thanh tiến trình nhích từng nhịp tới khi có con về đích
+    edits.clear()
+    put_game("aace01", "race", pick=0, positions=[0] * 6, winner=None)
+    asyncio.run(cog._race_run("aace01"))
+    assert len(edits) >= 4
+    assert all("🏁" in e and "▓" in e or "░" in e for e in edits)
+    assert "👑" in edits[-1]
+    assert bot.store.get("mini_games", "aace01") is None
+
+
+def test_minigames_persistent_resume_after_restart():
+    from inky import neko_logic as nk
+    from inky.cogs_minigames import Minigames
+    bot, cog, edits, sent, interaction, seed, put_game, _time = \
+        _mini_harness()
+    seed(42)
+    # Ván plinko dở bước 5 + ván crash đã nổ chưa chốt: cog mới
+    # (restart) on_ready khôi phục, trả tiền đúng một lần.
+    put_game("p11109", "plinko", path=[0] * 8, step=5)
+    put_game("c1a509", "crash", crash_at=1.0,
+             started_at=_time.time() - 10, cashed_mult=0.0)
+    cog2 = Minigames(bot)
+    bot.get_channel = lambda cid: cog._fetch_message.__self__ and \
+        __import__("types").SimpleNamespace(
+            id=777, guild=None,
+            fetch_message=lambda mid: _fake_msg(edits, mid),
+            send=lambda *a, **k: _fake_send(sent))
+    async def resume_and_drain():
+        await cog2.on_ready()
+        tasks = [t for t in cog2._tasks.values() if not t.done()]
+        if tasks:
+            await asyncio.gather(*tasks)
+
+    asyncio.run(resume_and_drain())
+    assert bot.store.get("mini_games", "p11109") is None
+    assert bot.store.get("mini_games", "c1a509") is None
+    assert nk.gold_of(bot.store.user(42)) == 100_000 + 5600
+
+
+async def _fake_msg(edits, mid):
+    class M:
+        id = mid
+
+        async def edit(self, content=None, embed=None, view=None):
+            edits.append(_board_text(view) if view is not None
+                         else content)
+            return self
+    return M()
+
+
+async def _fake_send(sent):
+    sent.append("x")
+    return SimpleNamespace(id=999)
+
+
+def test_xocdia_room_settle_once_and_casino_block():
+    import time as _time2
+    from inky import neko_logic as nk
+    bot, cog, edits, sent, interaction, seed, put_game, _time = \
+        _mini_harness()
+    seed(42)
+    room = {"channel_id": 777, "status": "locked",
+            "deadline": _time.time() - 1, "message_id": 555,
+            "countdown_id": 556, "coins_id": 557,
+            "coins": [True, True, False, False],
+            "bets": [{"user_id": 42, "choice": "chan",
+                      "amount": 1000}]}
+    bot.store.put("xocdia_rooms", "xd1", room)
+    # Phòng tài xỉu cùng kênh chặn mở xóc đĩa (một phòng/kênh)
+    bot.store.put("taixiu_rooms", "tx1",
+                  {"channel_id": 777, "status": "open",
+                   "deadline": _time.time() + 45, "message_id": 1,
+                   "bets": []})
+    label, found = cog._active_casino_room(777)
+    assert label == "xóc đĩa" and found["_id"] == "xd1"
+    bot.store.delete("taixiu_rooms", "tx1")
+    asyncio.run(cog._xocdia_roll("xd1"))
+    # 2 đỏ 2 trắng = Chẵn x2, tổng kết gửi 1 lần, room xóa
+    assert nk.gold_of(bot.store.user(42)) == 100_000 + 2000
+    assert bot.store.get("xocdia_rooms", "xd1") is None
+    summaries = [s for s in sent if s and "Tổng kết" in str(s)]
+    assert len(summaries) == 1 and "thắng **+1,000**" in summaries[0]
+    # Lộ từng đồng ngoài khung: khung cuối đủ 4 đồng
+    coin_frames = [e for e in edits if e and "🔴" in str(e)
+                   and "⚪" in str(e)]
+    assert coin_frames and coin_frames[-1].count("🔴") == 2
+    # Chốt lại lần hai: không trả đôi, không tổng kết đôi
+    asyncio.run(cog._xocdia_roll("xd1"))
+    assert nk.gold_of(bot.store.user(42)) == 100_000 + 2000

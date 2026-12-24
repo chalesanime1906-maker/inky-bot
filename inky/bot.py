@@ -13,6 +13,7 @@ from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
                          FarmShopView, FarmUprootView, FarmView, Games,
                          LixiView, LobbyView, MinesView,
                          SpyView, XuxiView)
+from .cogs_minigames import MINI_DYNAMIC_ITEMS, Minigames, XocDiaView
 from .cogs_neko import Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
 from .common import BoardView, InkyContext, ack_interaction, board_kwargs
@@ -53,6 +54,12 @@ HELP_CATEGORIES = [
      "**`iymonopoly <cược>`** · `iymnpl` — Monopoly quay 6 số (tối thiểu 100)\n"
      "**`iyanxin @user gold/ticket <số>`** — Xin Gold/ticket, chờ người kia đồng ý\n"
      "**`iymines <cược> [bom]`** · `/mines` — Dò mìn 3x3, mở ô tránh bom, rút tiền bất cứ lúc nào\n"
+     "**`iycrash <cược>`** · `/crash` — Hệ số tăng dần, rút tiền trước khi nổ 💥\n"
+     "**`iyhilo <cược>`** · `/hilo` — Đoán lá sau cao/thấp hơn, chuỗi càng dài hệ số càng cao\n"
+     "**`iyplinko <cược>`** · `/plinko` — Thả bóng qua 8 hàng đinh, ô cuối tới x5.6\n"
+     "**`iyroulette <cược> <đỏ/đen/xanh/số>`** · `/roulette` — Đỏ/đen x2, xanh x14, số x36\n"
+     "**`iyduathu <cược> <1-6>`** · `/duathu` — Đua 6 thú 🐎🐇🐢🦊🐼🐸, thắng x5.4\n"
+     "**`iyxocdia`** · `/xocdia` — Phòng xóc đĩa 30 giây: Chẵn/Lẻ 1:1, 3-1 x3, 4-0 x15\n"
      "**`/meono`** · `iymeono` — Mèo Nổ 2-10 người: Favor/Nope/combo mèo\n"
      "**`/spyfall`** · `iyspyfall` — Spyfall 3 chế độ\n"
      "**`/masoi`** · `iymasoi` — Ma sói 8-35 người\n"
@@ -206,10 +213,12 @@ class InkyBot(commands.Bot):
         community = Community(self)
         neko = Neko(self)
         games = Games(self)
+        mini = Minigames(self)
         await self.add_cog(Moderation(self))
         await self.add_cog(neko)
         await self.add_cog(community)
         await self.add_cog(games)
+        await self.add_cog(mini)
         await self.add_cog(Stats(self))
         await self.add_cog(Extra(self))
         # View persistent để nút/select sống qua restart.
@@ -220,6 +229,7 @@ class InkyBot(commands.Bot):
         self.add_view(RankView(neko))
         self.add_view(TaiXiuView(neko))
         self.add_view(BauCuaView(games))
+        self.add_view(XocDiaView(mini))
         self.add_view(LobbyView(games, "ww"))
         self.add_view(LobbyView(games, "spy"))
         self.add_view(LobbyView(games, "ek"))
@@ -245,7 +255,8 @@ class InkyBot(commands.Bot):
         # trùng HTTP 40060 khi lật trang.
         # Nút/select custom_id chứa uid/kênh/game_id (kể cả bảng cũ
         # tạo trước bản persistent) khớp mẫu DynamicItem.
-        self.add_dynamic_items(*DYNAMIC_ITEMS)
+        self.add_dynamic_items(*DYNAMIC_ITEMS,
+                               *MINI_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
