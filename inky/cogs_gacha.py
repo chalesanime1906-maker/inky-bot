@@ -471,7 +471,8 @@ class Gacha(commands.Cog):
         page = max(0, min(page, pages - 1))
         chunk = animals[page * per_page:(page + 1) * per_page]
         bar_len = 20
-        filled = owned * bar_len // total
+        filled = max(1 if owned else 0,
+                     round(owned * bar_len / total))
         bar = "▓" * filled + "░" * (bar_len - filled)
         lines = [
             f"# {self.em('yan24_ticket', guild)} BỘ SƯU TẬP — "
