@@ -169,13 +169,68 @@ def test_caro_challenge_escrow_play_win_rematch():
                    for i in (0, 1, 2, 3))
         labels = [b.label for b in view.items]
         assert "Chơi lại" in labels and "Mở ván mới" in labels
-        # Chơi lại: đổi người đi trước (222222 cầm X), giữ cược lại.
+        # Người ngoài bấm Chơi lại/Mở ván mới đều bị chặn.
+        await mini.caro_rematch(_interaction(333333, sent), gid)
+        await mini.caro_rematch(_interaction(333333, sent), gid,
+                                fresh=True)
+        assert len(bot.store.list_all("caro_games")) == 1
+        # Người thua bấm Chơi lại: chỉ gửi yêu cầu chờ đồng ý,
+        # CHƯA giữ/trừ cược, đổi người đi trước (222222 cầm X).
         await mini.caro_rematch(_interaction(222222, sent), gid)
         games = [g for g in bot.store.list_all("caro_games")
                  if g["_id"] != gid]
         assert len(games) == 1
         new = games[0]
-        assert new["status"] == "playing" and new["x_player"] == 222222
+        assert new["status"] == "challenge" and new["x_player"] == 222222
+        assert new["challenger"] == 222222 and new["opponent"] == 111111
+        assert not new["escrow"]
+        assert _gold(bot, 111111) == 5900 and _gold(bot, 222222) == 4000
+        # Board cũ khóa cả hai nút + hiện dòng đang chờ.
+        old = bot.store.get("caro_games", gid)
+        assert old["pending_opponent"] == 111111
+        view = CaroView(mini, gid, old)
+        btns = {b.label: b for b in view.items if b.label}
+        assert btns["Chơi lại"].disabled and btns["Mở ván mới"].disabled
+        assert "Đang chờ <@111111> chấp nhận" in \
+            mini.caro_board_text(old)
+        assert "Chưa giữ cược" in mini.caro_board_text(new)
+        # Bấm đôi/spam cả hai nút, cả hai người: không thêm yêu cầu.
+        await mini.caro_rematch(_interaction(222222, sent), gid)
+        await mini.caro_rematch(_interaction(111111, sent), gid,
+                                fresh=True)
+        assert len(bot.store.list_all("caro_games")) == 2
+        assert _gold(bot, 111111) == 5900 and _gold(bot, 222222) == 4000
+        # Đối thủ từ chối: không trừ tiền, board cũ mở khóa bấm lại.
+        await mini.caro_decline(_interaction(111111, sent), new["_id"])
+        assert bot.store.get("caro_games", new["_id"])["result"] == \
+            "declined"
+        assert _gold(bot, 111111) == 5900 and _gold(bot, 222222) == 4000
+        old = bot.store.get("caro_games", gid)
+        assert not old["rematch_used"] and not old["new_used"]
+        assert old["pending_opponent"] is None
+        view = CaroView(mini, gid, old)
+        btns = {b.label: b for b in view.items if b.label}
+        assert not btns["Chơi lại"].disabled
+        # Bấm lại -> đối thủ chấp nhận mới giữ cược + mở bàn đổi X.
+        await mini.caro_rematch(_interaction(222222, sent), gid)
+        pending = [g for g in bot.store.list_all("caro_games")
+                   if g["status"] == "challenge"]
+        assert len(pending) == 1
+        new = pending[0]
+        assert _gold(bot, 111111) == 5900 and _gold(bot, 222222) == 4000
+        # Người thách không tự chấp nhận hộ được.
+        await mini.caro_accept(_interaction(222222, sent), new["_id"])
+        assert bot.store.get("caro_games", new["_id"])["status"] == \
+            "challenge"
+        await mini.caro_accept(_interaction(111111, sent), new["_id"])
+        new = bot.store.get("caro_games", new["_id"])
+        assert new["status"] == "playing" and new["escrow"]
+        assert new["x_player"] == 222222 and new["o_player"] == 111111
+        assert _gold(bot, 111111) == 4900 and _gold(bot, 222222) == 3000
+        # Settlement ván cũ không trả/trừ lại.
+        old = bot.store.get("caro_games", gid)
+        assert old["paid"] and old["pending_opponent"] is None
+        mini._caro_finish(gid, old, 111111, "win", [0, 1, 2, 3])
         assert _gold(bot, 111111) == 4900 and _gold(bot, 222222) == 3000
         await _cancel_tasks(mini)
 
@@ -254,6 +309,43 @@ def test_caro_decline_expire_insufficient_surrender_timeout_draw():
     asyncio.run(scenario())
 
 
+def test_caro_fresh_new_game_also_needs_consent_and_expiry_unlocks():
+    bot, mini = _ready()
+    sent = []
+
+    async def scenario():
+        # Ván xong bằng đầu hàng, cược 900 như ảnh Kou chụp.
+        await mini.caro.callback(mini, _ctx(bot, 111111, sent),
+                                 "<@222222>", "900")
+        gid = bot.store.list_all("caro_games")[0]["_id"]
+        await mini.caro_accept(_interaction(222222, sent), gid)
+        await mini.caro_surrender(_interaction(222222, sent), gid)
+        assert _gold(bot, 111111) == 5810 and _gold(bot, 222222) == 4100
+        # Bên thua bấm Mở ván mới: vẫn phải chờ bên kia đồng ý,
+        # chưa giữ cược, người bấm cầm X.
+        await mini.caro_rematch(_interaction(222222, sent), gid,
+                                fresh=True)
+        pending = [g for g in bot.store.list_all("caro_games")
+                   if g["status"] == "challenge"]
+        assert len(pending) == 1
+        new = pending[0]
+        assert new["x_player"] == 222222 and not new["escrow"]
+        assert _gold(bot, 111111) == 5810 and _gold(bot, 222222) == 4100
+        # Hết hạn 60 giây: không trừ tiền, board cũ mở khóa lại.
+        new["deadline"] = time.time() - 1
+        mini._caro_save(new["_id"], new)
+        await mini._caro_timeout(new["_id"])
+        assert bot.store.get("caro_games", new["_id"])["result"] == \
+            "expired"
+        assert _gold(bot, 111111) == 5810 and _gold(bot, 222222) == 4100
+        old = bot.store.get("caro_games", gid)
+        assert not old["rematch_used"] and not old["new_used"]
+        assert old["pending_opponent"] is None
+        await _cancel_tasks(mini)
+
+    asyncio.run(scenario())
+
+
 def test_caro_vs_bot_moves_and_payout():
     bot, mini = _ready()
     sent = []
@@ -281,6 +373,16 @@ def test_caro_vs_bot_moves_and_payout():
         await mini.caro_surrender(_interaction(111111, sent), gid)
         game = bot.store.get("caro_games", gid)
         assert game["winner"] == 0 and _gold(bot, 111111) == 4000
+        # Đấu bot Chơi lại mở ngay không chờ đồng ý, bot cầm X đi
+        # trước (đổi người đi trước), giữ cược người chơi luôn.
+        await mini.caro_rematch(_interaction(111111, sent), gid)
+        games = [g for g in bot.store.list_all("caro_games")
+                 if g["_id"] != gid]
+        assert len(games) == 1
+        new = games[0]
+        assert new["status"] == "playing" and new["vs_bot"]
+        assert new["x_player"] == 0 and new["o_player"] == 111111
+        assert _gold(bot, 111111) == 3000
         await _cancel_tasks(mini)
 
     asyncio.run(scenario())
