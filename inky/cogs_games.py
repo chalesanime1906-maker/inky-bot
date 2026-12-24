@@ -3374,34 +3374,35 @@ class Games(commands.Cog):
             MinesView(self, game_id, game, interaction.guild)))
 
     def mines_board_text(self, game, guild=None):
-        """Chữ bảng dò mìn tiếng Việt, không footer mờ."""
-        gold = self.gold(guild)
+        """Chữ bảng dò mìn tiếng Việt gọn như OwO: tiêu đề cỡ
+        thường đậm (không heading # to), thông tin code chip
+        Cược/Bom cùng hàng, không footer mờ."""
         mention = f"<@{game['owner']}>"
         opened = len(game["opened"])
         lines = []
         if game.get("result") == "boom":
-            lines.append(f"# 💥 {mention} đạp trúng bom!")
+            lines.append(f"💥 **{mention} đạp trúng bom!**")
         elif game.get("result") == "cashed":
-            lines.append(f"# 💎 {mention} đã rút tiền!")
+            lines.append(f"💎 **{mention} đã rút tiền!**")
         elif opened:
-            lines.append(f"# {mention} đang chơi ván dò mìn.")
+            lines.append(f"**{mention} đang chơi ván dò mìn.**")
         else:
-            lines.append(f"# {mention} đã bắt đầu ván dò mìn.")
-        lines.append(f"**Cược:** {game['bet']:,} {gold}")
-        lines.append(f"**Bom:** {len(game['mines'])}")
+            lines.append(f"**{mention} đã bắt đầu ván dò mìn.**")
+        lines.append(f"Cược: `{game['bet']:,}`  "
+                     f"Bom: `{len(game['mines'])}`")
         if game["done"]:
             mult = gl.mine_multiplier(len(game["mines"]), opened) \
                 if game.get("result") == "cashed" else 0.0
-            lines.append(f"**Tiền thắng:** {game.get('payout', 0):,} "
-                         f"{gold} ({mult:.2f}x)")
+            lines.append(f"Tiền thắng: `{game.get('payout', 0):,}` "
+                         f"`({mult:.2f}x)`")
         else:
             cash = gl.mine_cashout(game)
             mult = gl.mine_multiplier(len(game["mines"]), opened)
-            lines.append(f"**Rút tiền:** {cash:,} {gold} ({mult:.2f}x)")
+            lines.append(f"Rút tiền: `{cash:,}` `({mult:.2f}x)`")
             nxt = gl.mine_next(game)
             if nxt:
-                lines.append(f"**Ô tiếp theo:** {nxt[0]:,} {gold} "
-                             f"({nxt[1]:.2f}x)")
+                lines.append(f"Ô tiếp theo: `{nxt[0]:,}` "
+                             f"`({nxt[1]:.2f}x)`")
         return "\n".join(lines)
 
 
@@ -3961,11 +3962,12 @@ class FarmShopView(discord.ui.View):
         await self.cog.farm_shop_action(interaction, "refresh")
 
 
-# Ô mines rộng đều mọi trạng thái: đệm fullwidth U+3000 bị Discord
-# mobile cắt nên ô ? vẫn nhỏ. Dùng braille blank U+2800 (không bị
-# cắt/trim) làm nhãn cố định + ký hiệu qua emoji param (cùng cỡ
-# icon ❓/💎/💣): nút không co giãn khi mở/khóa/lộ lưới.
-MINE_CELL_PAD = "\u2800" * 6
+# Ô mines rộng đều mọi trạng thái, ngang ô OwO: đệm fullwidth
+# U+3000 bị Discord mobile cắt nên ô ? vẫn nhỏ. Dùng braille blank
+# U+2800 x10 (không bị cắt/trim) làm nhãn cố định + ký hiệu qua
+# emoji param (cùng cỡ icon ❓/💎/💣): nút rộng rõ rệt, không co
+# giãn khi mở/khóa/lộ lưới, 3 ô/hàng vẫn vừa container mobile.
+MINE_CELL_PAD = "\u2800" * 10
 MINE_CELL_EMOJI = {"?": "❓", "💎": "💎", "💣": "💣"}
 
 

@@ -1525,9 +1525,11 @@ def test_persistent_views_survive_restart_simulation():
             view = [e[1]["view"] for e in inter.events
                     if e[0] == "edit"][-1]
             text = _board_text(view)
-            assert "đang chơi ván dò mìn." in text
-            assert f"**Rút tiền:** {cash}" in text, text
-            assert f"**Ô tiếp theo:** {nxt}" in text, text
+            assert "**<@44> đang chơi ván dò mìn.**" in text, text
+            assert not text.startswith("#"), text  # tiêu đề cỡ thường
+            assert "Cược: `100,000`  Bom: `3`" in text, text
+            assert f"Rút tiền: `{cash}`" in text, text
+            assert f"Ô tiếp theo: `{nxt}`" in text, text
             assert "-#" not in text
         assert store.get("mine_games", "abc123def0")["opened"] == [5, 6, 7]
         # Rút tiền nhận đúng một lần, bảng cuối lộ lưới + khóa nút
@@ -1536,8 +1538,8 @@ def test_persistent_views_survive_restart_simulation():
         assert store.get("mine_games", "abc123def0") is None
         view = [e[1]["view"] for e in inter.events if e[0] == "edit"][-1]
         text = _board_text(view)
-        assert "đã rút tiền!" in text and "**Tiền thắng:** 394,800" in text
-        assert "(3.95x)" in text
+        assert "đã rút tiền!" in text and "Tiền thắng: `394,800`" in text
+        assert "`(3.95x)`" in text
         assert len(view.items) == 10
         assert all(b.disabled for b in view.items)
         assert view.items[-1].label == "Rút tiền"
@@ -1556,7 +1558,7 @@ def test_persistent_views_survive_restart_simulation():
         view = [e[1]["view"] for e in inter.events if e[0] == "edit"][-1]
         text = _board_text(view)
         assert "đạp trúng bom!" in text
-        assert "**Tiền thắng:** 0" in text and "(0.00x)" in text
+        assert "Tiền thắng: `0`" in text and "`(0.00x)`" in text
         assert all(b.disabled for b in view.items)
         labels = [b.label for b in view.items[:9]]
         emojis = [str(b.emoji) for b in view.items[:9]]
@@ -2465,7 +2467,7 @@ def test_ack_race_single_defer_and_mines_cells_fixed_width():
     # bị mobile cắt), ký hiệu đi qua emoji param cùng cỡ icon
     labels = [mine_cell_label(sym) for sym in ("?", "💎", "💣")]
     assert labels == [MINE_CELL_PAD] * 3, labels
-    assert set(MINE_CELL_PAD) == {"\u2800"} and len(MINE_CELL_PAD) >= 6
+    assert set(MINE_CELL_PAD) == {"\u2800"} and len(MINE_CELL_PAD) >= 10
     # Bảng thật 3 trạng thái: đóng / mở kim cương / lộ bom khóa nút
     cog = SimpleNamespace(
         mines_board_text=lambda game, guild=None: "bảng dò mìn")
