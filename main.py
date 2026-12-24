@@ -3,8 +3,23 @@
 UptimeRobot ping HEAD/GET / mỗi 5 phút để Render không ngủ.
 """
 import os
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# Client health-check (UptimeRobot/Pika) ngắt kết nối giữa chừng là bình
+# thường; socketserver mặc định in cả traceback làm console tưởng bot lỗi.
+_DISCONNECT_ERRORS = (ConnectionResetError, BrokenPipeError,
+                      ConnectionAbortedError)
+
+
+class HealthHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], _DISCONNECT_ERRORS):
+            return
+        super().handle_error(request, client_address)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -29,7 +44,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve_web():
     port = int(os.environ.get("PORT", "10000"))
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    HealthHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 
 if __name__ == "__main__":
