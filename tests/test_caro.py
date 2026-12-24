@@ -292,6 +292,9 @@ def test_caro_layout_emoji_and_help():
     challenge = CaroView(mini, gid, game)
     assert [b.label for b in challenge.items] == ["Chấp nhận", "Từ chối"]
     assert mini._caro_start_playing(gid, game) is None
+    board_text = mini.caro_board_text(game)
+    assert f"<t:{int(game['deadline'])}:R> (quá giờ thua ván)" in board_text
+    assert "90 giây" not in board_text
     view = CaroView(mini, gid, game)
     cells = [b for b in view.items
              if b.custom_id.startswith("inky_caro_cell:")]

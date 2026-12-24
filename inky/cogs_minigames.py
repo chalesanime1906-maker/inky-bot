@@ -1127,7 +1127,7 @@ class Minigames(commands.Cog):
             else:
                 line = (f"Lượt: {turn_em} {who} — hết giờ "
                         f"<t:{int(game['deadline'])}:R> "
-                        f"(quá {gl.CARO_TURN_SECONDS} giây thua ván)")
+                        f"(quá giờ thua ván)")
             return f"{head}\n{line}"
         # done
         result = game.get("result")
