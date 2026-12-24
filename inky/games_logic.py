@@ -1220,8 +1220,9 @@ MINI_MAX_BET = 250_000
 MINI_HOUSE_EDGE = 0.94
 
 # Crash: hệ số nhân 1.03 mỗi nhịp 0,5s (x2 sau ~11,7s). Điểm nổ phân
-# phối P(nổ >= m) = 0.75/m (qua 2x 37,5%, 5x 15%, 10x 7,5%; trung vị
-# ~1.5x), giữ 4% nổ ngay ở 1.00x; rút ở m kỳ vọng nhận 0.75 lần cược.
+# phối P(nổ >= m) = 0.60/m (qua 1.63x ~36,8%, 2x 30%, 5x 12%, 10x 6%;
+# trung vị ~1.2x), giữ 4% nổ ngay ở 1.00x; rút ở m kỳ vọng nhận 0.60
+# lần cược.
 CRASH_TICK_SECONDS = 0.5
 CRASH_GROWTH = 1.03
 CRASH_MAX_MULT = 100.0
@@ -1232,7 +1233,7 @@ def crash_point(rng=None) -> float:
     r = rng.random()
     if r < 0.04:
         return 1.0
-    point = 0.75 / (1.0 - r)
+    point = 0.60 / (1.0 - r)
     return min(CRASH_MAX_MULT, max(1.01, int(point * 100) / 100))
 
 

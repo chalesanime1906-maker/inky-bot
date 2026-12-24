@@ -812,14 +812,16 @@ def test_lixi_monopoly_give_cap_learned_rmbg():
 def test_minigames_logic_crash_hilo_plinko_roulette_race_xocdia():
     import random as _r
     from inky import games_logic as gl
-    # Crash: hệ số 0.75 -> qua 2x/5x/10x lần lượt ~37,5%/15%/7,5%, trung
-    # vị ~1.5x; vẫn ~4% nổ ngay 1.00x, hệ số tăng 1.03 mỗi 0,5s (kịp rút)
+    # Crash: hệ số 0.60 -> qua 1.63x/2x/5x/10x lần lượt
+    # ~36,8%/30%/12%/6%, trung vị ~1.2x; vẫn ~4% nổ ngay 1.00x, hệ số
+    # tăng 1.03 mỗi 0,5s (kịp rút)
     pts = [gl.crash_point(_r.Random(i)) for i in range(4000)]
     assert 0.02 < sum(p == 1.0 for p in pts) / len(pts) < 0.07
-    assert 0.34 < sum(p >= 2 for p in pts) / len(pts) < 0.41
-    assert 0.12 < sum(p >= 5 for p in pts) / len(pts) < 0.18
-    assert 0.055 < sum(p >= 10 for p in pts) / len(pts) < 0.095
-    assert 1.4 < sorted(pts)[len(pts) // 2] < 1.6
+    assert 0.33 < sum(p >= 1.63 for p in pts) / len(pts) < 0.40
+    assert 0.27 < sum(p >= 2 for p in pts) / len(pts) < 0.33
+    assert 0.095 < sum(p >= 5 for p in pts) / len(pts) < 0.145
+    assert 0.04 < sum(p >= 10 for p in pts) / len(pts) < 0.08
+    assert 1.1 < sorted(pts)[len(pts) // 2] < 1.3
     assert all(1.0 <= p <= 100.0 for p in pts)
     assert abs(gl.crash_mult(0) - 1.0) < 1e-9
     assert abs(gl.crash_mult(0.5) - 1.03) < 1e-9
