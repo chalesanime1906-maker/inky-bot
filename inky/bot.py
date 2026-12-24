@@ -8,6 +8,7 @@ from . import config
 from .cogs_banker import BANKER_DYNAMIC_ITEMS, Banker
 from .cogs_bingo import BINGO_DYNAMIC_ITEMS, Bingo
 from .cogs_gacha import GACHA_DYNAMIC_ITEMS, Gacha
+from .cogs_profile import PROFILE_DYNAMIC_ITEMS, Profile
 from .cogs_earn import EARN_DYNAMIC_ITEMS, Earn
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
@@ -245,6 +246,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(Banker(self))
         await self.add_cog(Bingo(self))
         await self.add_cog(Gacha(self))
+        await self.add_cog(Profile(self))
         await self.add_cog(Stats(self))
         await self.add_cog(Extra(self))
         # View persistent để nút/select sống qua restart.
@@ -284,7 +286,8 @@ class InkyBot(commands.Bot):
                                *CASINO_DYNAMIC_ITEMS,
                                *BANKER_DYNAMIC_ITEMS,
                                *BINGO_DYNAMIC_ITEMS,
-                               *GACHA_DYNAMIC_ITEMS)
+                               *GACHA_DYNAMIC_ITEMS,
+                               *PROFILE_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:

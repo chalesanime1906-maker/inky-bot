@@ -505,44 +505,6 @@ class Neko(commands.Cog):
             f"{self.emoji.get('yan5_trophy', ctx.guild)} Đại gia Gold",
             "\n".join(lines) or "Chưa ai có Gold."))
 
-    # -- Profile /me ---------------------------------------------------------
-    @commands.hybrid_command(name="me", description="Xem profile của cậu",
-                             aliases=["profile"])
-    async def me(self, ctx, member: discord.Member = None):
-        member = member or ctx.author
-        user = self._user(member.id)
-        tickets = int(user.get("tickets_opened", 0)) or sum(
-            1 for t in self.store.list_all("tickets")
-            if t.get("owner_id") == member.id)
-        e = discord.Embed(title=f"{member.display_name}",
-                          color=BLUE)
-        e.set_thumbnail(url=member.display_avatar.url)
-        e.add_field(name="Nối từ",
-                    value=f"Thắng: **{int(user.get('noitu_wins', 0))}** ván\n"
-                          f"Đã nối: **{int(user.get('noitu_moves', 0))}** từ\n"
-                          f"Xu nối từ: **{int(user.get('noitu_gold_earned', 0)):,}** "
-                          f"{self._gold(ctx.guild)}",
-                    inline=True)
-        e.add_field(name="Vua Tiếng Việt",
-                    value=f"Đúng: **{int(user.get('vua_round_wins', 0))}** hiệp\n"
-                          f"Thắng ván: **{int(user.get('vua_wins', 0))}**",
-                    inline=True)
-        e.add_field(name=f"{self.emoji.get('yan12_bag', ctx.guild)}",
-                    value=f"**{nk.gold_of(user):,}** {self._gold(ctx.guild)}",
-                    inline=True)
-        e.add_field(name="Ticket", value=f"Đã mở: **{tickets}**",
-                    inline=True)
-        e.add_field(name=f"{self.emoji.get('yan5_calendar', ctx.guild)} Điểm danh",
-                    value=f"Chuỗi: **{int(user.get('daily_streak', 0))} ngày**",
-                    inline=True)
-        stats = user.get("taixiu") or {}
-        e.add_field(name=f"{self.emoji.get('yan5_dice', ctx.guild)} Tài xỉu",
-                    value=f"Chơi: **{stats.get('plays', 0)}** • "
-                          f"Thắng: **{stats.get('wins', 0)}**\n"
-                          f"Lãi/lỗ: **{stats.get('net', 0):,}** Gold",
-                    inline=True)
-        await ctx.send(embed=e)
-
     # -- Tài xỉu: phòng cược 20 nút, đếm ngược 45s ---------------------------
     def _active_casino_room(self, channel_id):
         """Phòng tài xỉu/bầu cua chưa chốt xong trong kênh, nếu có.
