@@ -34,7 +34,14 @@ EMOJI_FALLBACK.update({
     "yan18_coin_red": "🔴", "yan18_coin_white": "⚪",
     "yan19_work": "👨‍🍳", "yan19_thief": "🥷", "yan19_police": "🚨",
     "yan19_ninja": "🥷", "yan19_deer": "🦌", "yan19_rabbit": "🐇",
-    "yan19_pickaxe": "⛏️", "yan19_chest": "🧰", "yan19_wheel": "🎡"})
+    "yan19_pickaxe": "⛏️", "yan19_chest": "🧰", "yan19_wheel": "🎡",
+    "yan20_lua": "🌾", "yan20_carot": "🥕", "yan20_ngo": "🌽",
+    "yan20_bi": "🎃", "yan20_go_thuong": "🌳", "yan20_go_soi": "🪵",
+    "yan20_carot_vang": "🥕", "yan20_go_than": "🌸",
+    "yan20_soil": "🟫", "yan20_sprout": "🌱", "yan20_ripe": "✨",
+    "yan20_wilt": "🥀", "yan20_seed": "🌰", "yan20_sow": "🌱",
+    "yan20_basket": "🧺", "yan20_water": "💧", "yan20_fert": "🧪",
+    "yan20_shop": "🛒", "yan20_ticket": "🎟️"})
 ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin",
                   "yan16_bc", "yan16_bc1",
@@ -44,7 +51,9 @@ ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll
                   "yan18_coin_red", "yan18_coin_white",
                   "yan19_work", "yan19_thief", "yan19_police",
                   "yan19_ninja", "yan19_deer", "yan19_rabbit",
-                  "yan19_pickaxe", "yan19_chest", "yan19_wheel"}
+                  "yan19_pickaxe", "yan19_chest", "yan19_wheel",
+                  "yan20_carot", "yan20_go_than", "yan20_sprout",
+                  "yan20_ripe", "yan20_water", "yan20_shop"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel

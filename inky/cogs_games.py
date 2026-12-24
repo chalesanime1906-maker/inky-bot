@@ -23,6 +23,19 @@ PURPLE = discord.Color.from_rgb(155, 89, 182)
 ORANGE = discord.Color.from_rgb(230, 126, 34)
 YELLOW = discord.Color.from_rgb(241, 196, 15)
 CF_SPIN_SECONDS = 10  # xu quay kiểu OwO 10 giây trước khi sửa tin ra kết quả
+# Emoji riêng Farm bộ yan20_* (emoji.gg, đã xem ảnh kiểm chủ thể).
+FARM_CROP_EMOJI = {"lua": "yan20_lua", "carot": "yan20_carot",
+                   "ngo": "yan20_ngo", "bi": "yan20_bi",
+                   "go_thuong": "yan20_go_thuong",
+                   "go_soi": "yan20_go_soi",
+                   "carot_vang": "yan20_carot_vang",
+                   "go_than": "yan20_go_than"}
+
+
+def _btn_emoji(text):
+    """Chuỗi emoji bot -> PartialEmoji cho nút/select; rỗng -> None."""
+    text = (text or "").strip()
+    return discord.PartialEmoji.from_str(text) if text else None
 # Monopoly: sửa tin đổi dãy số nhiều nhịp ~2 giây cho thấy quay rõ
 # trên mobile (GIF số động nhẹ, nhìn như tĩnh ở cỡ nhỏ).
 MONOPOLY_SPIN_FRAMES = 7
@@ -1930,50 +1943,98 @@ class Games(commands.Cog):
             return f"{seconds // 3600}h" + (f"{seconds % 3600 // 60}p" if seconds % 3600 else "")
         return f"{max(1, seconds // 60)} phút"
 
-    def farm_embed(self, user, author, guild=None):
+    def _crop_em(self, crop, guild=None):
+        return self.em(FARM_CROP_EMOJI[crop], guild)
+
+    def farm_embed(self, user, author=None, guild=None, note=None):
+        """Nội dung bảng nông trại (dựng embed rồi FarmView bọc
+        container Components V2, nút nằm trong khung)."""
         farm = gl.farm_of(user)
         now = time.time()
         tickets = int(user.get("ticket_neko", user.get("tickets", 0)) or 0)
+        name = author.display_name if author else "bạn"
+        ripe = sum(1 for p in farm["plots"]
+                   if gl.plot_state(p, now) == "ripe")
+        wilted = sum(1 for p in farm["plots"]
+                     if gl.plot_state(p, now) == "wilted")
+        lines = []
+        if note:
+            lines.append(note)
+        if wilted:
+            lines.append(
+                f"{self.em('yan20_wilt', guild)} **{wilted} cây héo** "
+                "(chín quá 24h, sản lượng giảm nửa) — thu hoạch ngay!")
+        elif ripe:
+            lines.append(
+                f"{self.em('yan20_ripe', guild)} **{ripe} cây chín "
+                "rồi**, bấm **Thu hoạch**!")
+        lines.append(
+            f"{self.gold(guild)} **{nk.gold_of(user):,}** Gold • "
+            f"{self.em('yan20_ticket', guild)} **{tickets}** ticket • "
+            f"{self.em('yan20_soil', guild)} "
+            f"**{len(farm['plots'])}/{farm['land']}** ô đang trồng • "
+            f"{self.em('yan20_fert', guild)} "
+            f"**{int(farm.get('fertilizer', 0))}** bao phân")
         plots = []
         for i in range(int(farm["land"])):
-            if i < len(farm["plots"]):
-                plot = farm["plots"][i]
-                crop = gl.CROPS[plot["crop"]]
-                left = int(plot["ready"] - now)
-                state = ("✅ chín rồi, bấm **Thu hoạch**" if left <= 0 else
-                         f"🌱 Đang lớn (*{self._grow_text(left)} nữa*)")
-                plots.append(f"Ô [{i + 1}]: {state} - **{crop['label']}**")
+            if i >= len(farm["plots"]):
+                plots.append(f"{self.em('yan20_soil', guild)} "
+                             f"**Ô {i + 1}** · Đất trống")
+                continue
+            plot = farm["plots"][i]
+            crop = gl.CROPS[plot["crop"]]
+            em = self._crop_em(plot["crop"], guild)
+            state = gl.plot_state(plot, now)
+            if state == "wilted":
+                plots.append(
+                    f"{self.em('yan20_wilt', guild)} **Ô {i + 1} · "
+                    f"{crop['label']}** · **Héo rồi** — thu ngay!")
+            elif state == "ripe":
+                plots.append(
+                    f"{em} **Ô {i + 1} · {crop['label']}** "
+                    f"{self.em('yan20_ripe', guild)} **Chín rồi!** "
+                    "`▓▓▓▓▓▓` 100%")
             else:
-                plots.append(f"Ô [{i + 1}]: 🟫 Đất trống")
-        seeds = ", ".join(
-            f"{gl.CROPS[c]['label']} x{q}"
+                pct = int(gl.plot_progress(plot, now) * 100)
+                filled = round(pct / 100 * 6)
+                bar = "▓" * filled + "░" * (6 - filled)
+                marks = ""
+                if plot.get("watered"):
+                    marks += f" {self.em('yan20_water', guild)}"
+                if plot.get("fertilized"):
+                    marks += f" {self.em('yan20_fert', guild)}"
+                plots.append(
+                    f"{em} **Ô {i + 1} · {crop['label']}** "
+                    f"{self.em('yan20_sprout', guild)} Đang lớn "
+                    f"`{bar}` {pct}% • chín "
+                    f"<t:{int(plot['ready'])}:R>{marks}")
+        seeds = " • ".join(
+            f"{self._crop_em(c, guild)} {gl.CROPS[c]['label']} x{q}"
             for c, q in farm["seeds"].items() if q and c in gl.CROPS)
-        crops = ", ".join(
-            f"{gl.CROPS[c]['label']} x{q}"
+        crops = " • ".join(
+            f"{self._crop_em(c, guild)} {gl.CROPS[c]['label']} x{q} "
+            f"(≈{gl.CROPS[c]['sell'] * int(q):,})"
             for c, q in farm["crops"].items() if q and c in gl.CROPS)
+        value = gl.sell_value(user)
         e = discord.Embed(
-            title=f"🌾 Nông trại của {author.display_name}",
-            description="Sử dụng các nút bên dưới để tương tác với "
-                        "nông trại của bạn!",
-            color=GREEN)
+            title=f"{self.em('yan20_sprout', guild)} Nông trại của {name}",
+            description="\n".join(lines),
+            color=ORANGE if wilted else GREEN)
+        e.add_field(name="Khu vườn", value="\n".join(plots), inline=False)
         e.add_field(
-            name="👛 Tài sản",
-            value=f"{self.gold(guild)} **{nk.gold_of(user):,}** • "
-                  f"{self.em('yan12_ticket', guild)} **{tickets}** ticket",
-            inline=True)
-        e.add_field(name="🟫 Ô đất",
-                    value=f"**{len(farm['plots'])}/{farm['land']}** ô "
-                          "đang trồng",
-                    inline=True)
-        e.add_field(name="🌻 Khu vườn", value="\n".join(plots),
-                    inline=False)
-        e.add_field(name="🌰 Kho hạt giống", value=seeds or "*(trống)*",
-                    inline=True)
-        e.add_field(name="🧺 Kho nông sản",
-                    value=(crops or "*(trống)*")
-                          + "\n`iy farm sell` bán hết",
-                    inline=True)
+            name=f"{self.em('yan20_seed', guild)} Kho hạt giống",
+            value=seeds or "*(trống — bấm Cửa hàng)*", inline=False)
+        e.add_field(
+            name=f"{self.em('yan20_basket', guild)} Kho nông sản",
+            value=(crops + f"\nBán hết được **≈{value:,}** "
+                           f"{self.gold(guild)}") if crops
+                  else "*(trống)*",
+            inline=False)
         return e
+
+    def farm_view(self, user, author, guild=None, note=None):
+        return FarmView(self, author.id if author else 0, user, guild,
+                        board=self.farm_embed(user, author, guild, note))
 
     @commands.hybrid_group(name="farm", description="Trồng trọt kiếm Gold",
                            invoke_without_command=True)
@@ -1981,27 +2042,41 @@ class Games(commands.Cog):
         user = self._user(ctx.author.id)
         gl.farm_shop(user, time.time())  # sinh shop giờ này nếu chưa có
         self._save(user)
-        await ctx.send(embed=self.farm_embed(user, ctx.author, ctx.guild),
-                       view=FarmView(self, ctx.author.id, user))
+        await ctx.send(view=self.farm_view(user, ctx.author, ctx.guild))
 
     def farm_shop_embed(self, user, guild=None):
+        farm = gl.farm_of(user)
         items = gl.farm_shop(user, time.time())
         e = discord.Embed(
-            title="🏪 Cửa Hàng Nông Nghiệp",
-            description="Bấm **Mua [1-4]** hoặc gõ "
-                        "`iy farm buy <1-4> <số_lượng>`. Shop đổi mới "
-                        "mỗi giờ.",
+            title=f"{self.em('yan20_shop', guild)} Cửa hàng hạt giống",
+            description=(
+                f"{self.gold(guild)} **{nk.gold_of(user):,}** Gold • "
+                f"{self.em('yan20_fert', guild)} "
+                f"**{int(farm.get('fertilizer', 0))}** bao phân\n"
+                "Shop đổi mới mỗi giờ. Tưới cây miễn phí -10% thời "
+                "gian còn lại, bón phân -20% (tối đa -2 giờ), mỗi "
+                "cây 1 lần."),
             color=GREEN)
         for i, item in enumerate(items, 1):
             crop = gl.CROPS[item["key"]]
             e.add_field(
-                name=f"[{i}] 🌱 {crop['label']} — còn {item['stock']} hạt",
-                value=f"💰 Giá **{item['price']:,}** {self.gold(guild)}"
-                      f" • ⏳ Lớn {self._grow_text(crop['grow'])}"
-                      f" • 🧺 Bán {crop['sell']:,}/cái x{crop['yield']}",
+                name=f"[{i}] {self._crop_em(item['key'], guild)} "
+                     f"{crop['label']} — còn {item['stock']} hạt",
+                value=f"Giá **{item['price']:,}** {self.gold(guild)}"
+                      f" • Lớn {self._grow_text(crop['grow'])}"
+                      f" • Bán {crop['sell']:,}/cái x{crop['yield']}",
                 inline=False)
+        e.add_field(
+            name=f"{self.em('yan20_fert', guild)} Phân bón — "
+                 f"{gl.FERTILIZER_PRICE:,} Gold/bao",
+            value="Bón 1 bao/cây: -20% thời gian còn lại "
+                  "(tối đa -2 giờ).",
+            inline=False)
         return e
 
+    def farm_shop_view(self, user, uid, guild=None):
+        return FarmShopView(self, uid, user, guild,
+                            board=self.farm_shop_embed(user, guild))
 
     @farm.command(name="help", description="Hướng dẫn nông trại/câu cá/boss 9 trang")
     async def farm_help(self, ctx):
@@ -2012,45 +2087,71 @@ class Games(commands.Cog):
         user = self._user(ctx.author.id)
         gl.farm_shop(user, time.time())
         self._save(user)
-        await ctx.send(embed=self.farm_shop_embed(user, ctx.guild),
-                       view=FarmShopView(self, ctx.author.id))
+        await ctx.send(view=self.farm_shop_view(user, ctx.author.id,
+                                                ctx.guild))
 
     async def farm_shop_action(self, interaction, action, slot=None, qty=1):
-        """Nút/modal shop: mua theo ô, refresh 10k. Chỉ chủ shop bấm."""
+        """Nút/modal shop: mua hạt/phân, refresh 10k, về nông trại."""
         uid = interaction.user.id
         user = self._user(uid)
+        guild = interaction.guild
+        if action == "back":
+            return await self._edit(
+                interaction, **board_kwargs(
+                    self.farm_view(user, interaction.user, guild)))
         if action == "refresh":
             if nk.gold_of(user) < gl.FARM_REFRESH_COST:
-                return await interaction.response.send_message(
-                    f"Refresh shop cần {gl.FARM_REFRESH_COST:,} Gold, cậu "
-                    f"có {nk.gold_of(user):,}.", ephemeral=True)
+                return await self._ephemeral(
+                    interaction,
+                    f"Refresh shop cần {gl.FARM_REFRESH_COST:,} Gold, "
+                    f"cậu có {nk.gold_of(user):,}.")
             nk.add_gold(user, -gl.FARM_REFRESH_COST)
             farm = gl.farm_of(user)
             farm["shop_refreshes"] = int(farm.get("shop_refreshes", 0)) + 1
             gl.farm_shop(user, time.time(), rng=random, refresh=True)
             self._save(user)
-            return await interaction.response.edit_message(
-                embed=self.farm_shop_embed(user, interaction.guild),
-                view=FarmShopView(self, uid))
+            return await self._edit(
+                interaction, **board_kwargs(
+                    self.farm_shop_view(user, uid, guild)))
+        if action == "fert":
+            error = gl.buy_fertilizer(user, qty)
+            if error:
+                return await self._ephemeral(interaction, error)
+            self._save(user)
+            await self._edit(interaction, **board_kwargs(
+                self.farm_shop_view(user, uid, guild)))
+            return await self._ephemeral(
+                interaction,
+                f"{self.em('yan20_fert', guild)} Đã mua **{qty} bao "
+                f"phân bón** (-{gl.FERTILIZER_PRICE * qty:,} Gold). "
+                "Về nông trại bấm **Bón phân**.")
         error = gl.farm_shop_buy(user, slot, qty, time.time())
         if error:
-            return await interaction.response.send_message(
-                error, ephemeral=True)
+            return await self._ephemeral(interaction, error)
         self._save(user)
         items = gl.farm_shop(user, time.time())
         item = items[int(slot) - 1] if str(slot).isdigit() else \
             next(i for i in items if i["key"] == slot)
-        await interaction.response.edit_message(
-            embed=self.farm_shop_embed(user, interaction.guild),
-            view=FarmShopView(self, uid))
-        await interaction.followup.send(
-            f"{self.em('yan10_tick', interaction.guild)} Đã mua "
-            f"**{qty} hạt {gl.CROPS[item['key']]['label']}**. "
-            f"Trồng: `iy farm plant {item['key']}`", ephemeral=True)
+        await self._edit(interaction, **board_kwargs(
+            self.farm_shop_view(user, uid, guild)))
+        await self._ephemeral(
+            interaction,
+            f"{self._crop_em(item['key'], guild)} Đã mua **{qty} hạt "
+            f"{gl.CROPS[item['key']]['label']}**. Về nông trại bấm "
+            "**Trồng cây**.")
 
-    @farm.command(name="buy", description="Mua hạt ở shop giờ này (1-4)")
+    @farm.command(name="buy", description="Mua hạt ở shop giờ này (1-4) hoặc phân bón (fert)")
     async def farm_buy(self, ctx, hat: str, soluong: int = 1):
         user = self._user(ctx.author.id)
+        if hat.lower() in ("fert", "phan", "phân", "phanbon"):
+            error = gl.buy_fertilizer(user, soluong)
+            if error:
+                return await ctx.send(error)
+            self._save(user)
+            return await ctx.send(
+                f"{self.em('yan20_fert', ctx.guild)} Đã mua "
+                f"**{soluong} bao phân bón** "
+                f"(-{gl.FERTILIZER_PRICE * soluong:,} Gold).")
         error = gl.farm_shop_buy(user, hat, soluong, time.time())
         if error:
             return await ctx.send(error)
@@ -2058,10 +2159,10 @@ class Games(commands.Cog):
         items = gl.farm_shop(user, time.time())
         item = items[int(hat) - 1] if hat.isdigit() else \
             next(i for i in items if i["key"] == hat)
-        await ctx.send(f"{self.em('yan5_seedling', ctx.guild)} Đã mua "
-                       f"**{soluong} hạt {gl.CROPS[item['key']]['label']}** "
-                       f"(-{item['price'] * soluong:,} Gold). "
-                       f"Trồng: `iy farm plant {item['key']}`")
+        await ctx.send(
+            f"{self._crop_em(item['key'], ctx.guild)} Đã mua "
+            f"**{soluong} hạt {gl.CROPS[item['key']]['label']}** "
+            f"(-{item['price'] * soluong:,} Gold).")
 
     @farm.command(name="plant", description="Trồng hạt xuống ô đất")
     async def farm_plant(self, ctx, hat: str):
@@ -2070,93 +2171,188 @@ class Games(commands.Cog):
         if error:
             return await ctx.send(error)
         self._save(user)
-        await ctx.send(f"{self.em('yan10_tick', ctx.guild)} Đã trồng "
-                       f"**{gl.CROPS[hat]['label']}**! Chín sau "
-                       f"{self._grow_text(gl.CROPS[hat]['grow'])}.")
+        await ctx.send(
+            f"{self._crop_em(hat, ctx.guild)} Đã trồng "
+            f"**{gl.CROPS[hat]['label']}**! Chín sau "
+            f"{self._grow_text(gl.CROPS[hat]['grow'])}.")
+
+    async def _farm_select(self, interaction, action, options, prompt):
+        view = FarmSelectView(self, interaction.user.id, action,
+                              options, interaction.guild, prompt)
+        await self._ephemeral(interaction, None, view=view)
 
     async def farm_button(self, interaction, action, value=None):
-        """Nút trên embed nông trại: trồng select/thu hoạch/nhổ/mua đất."""
+        """Nút/select nông trại trong container; chủ vườn mới bấm
+        được (owner nằm trong custom_id, bền qua restart)."""
         uid = interaction.user.id
         user = self._user(uid)
         farm = gl.farm_of(user)
+        guild = interaction.guild
+        now = time.time()
+
+        async def show(note=None):
+            await self._edit(interaction, **board_kwargs(
+                self.farm_view(user, interaction.user, guild, note)))
+
+        if action == "shop":
+            gl.farm_shop(user, now)
+            self._save(user)
+            return await self._edit(interaction, **board_kwargs(
+                self.farm_shop_view(user, uid, guild)))
+        if action == "plant_quick":
+            planted = []
+            for crop in list(farm["seeds"]):
+                while int(farm["seeds"].get(crop, 0)) > 0 \
+                        and len(farm["plots"]) < int(farm["land"]):
+                    if gl.plant(user, crop, now):
+                        break
+                    planted.append(crop)
+            if not planted:
+                return await self._ephemeral(
+                    interaction,
+                    "Không trồng được: hết hạt hoặc hết ô đất trống.")
+            self._save(user)
+            text = ", ".join(
+                f"{self._crop_em(c, guild)} {gl.CROPS[c]['label']} "
+                f"x{planted.count(c)}" for c in dict.fromkeys(planted))
+            return await show(f"{self.em('yan20_sow', guild)} Đã trồng "
+                              f"nhanh: **{text}**.")
         if action == "plant_menu":
             seeds = [(c, q) for c, q in farm["seeds"].items()
                      if q and c in gl.CROPS]
             if not seeds:
-                return await interaction.response.send_message(
-                    f"{self.em('yan10_cross', interaction.guild)} Bạn "
-                    "không có hạt giống nào! Dùng `iy farm shop` để mua.",
-                    ephemeral=True)
+                return await self._ephemeral(
+                    interaction,
+                    f"{self.em('yan10_cross', guild)} Chưa có hạt "
+                    "giống nào! Bấm **Cửa hàng** để mua.")
             if len(farm["plots"]) >= int(farm["land"]):
-                return await interaction.response.send_message(
-                    "Hết ô đất trống rồi.", ephemeral=True)
-            return await interaction.response.send_message(
-                "Chọn hạt giống để trồng...",
-                view=FarmPlantView(self, uid, seeds), ephemeral=True)
+                return await self._ephemeral(
+                    interaction, "Hết ô đất trống rồi.")
+            return await self._farm_select(
+                interaction, "plant",
+                [(f"{gl.CROPS[c]['label']} (còn {q})", c,
+                  self._crop_em(c, guild)) for c, q in seeds[:25]],
+                "Chọn hạt giống để trồng")
         if action == "plant":
-            error = gl.plant(user, value, time.time())
+            error = gl.plant(user, value, now)
             if error:
-                return await interaction.response.send_message(
-                    error, ephemeral=True)
+                return await self._ephemeral(interaction, error)
             self._save(user)
-            await interaction.response.edit_message(
-                content=f"{self.em('yan10_tick', interaction.guild)} "
-                        f"Đã trồng {gl.CROPS[value]['label']}!",
-                view=None)
-            return await interaction.followup.send(
-                embed=self.farm_embed(user, interaction.user,
-                                      interaction.guild),
-                view=FarmView(self, uid, user), ephemeral=True)
+            return await show(
+                f"{self._crop_em(value, guild)} Đã trồng "
+                f"**{gl.CROPS[value]['label']}**, chín sau "
+                f"{self._grow_text(gl.CROPS[value]['grow'])}.")
+        if action in ("water_menu", "fert_menu"):
+            kind = "watered" if action == "water_menu" else "fertilized"
+            if kind == "fertilized" \
+                    and int(farm.get("fertilizer", 0)) <= 0:
+                return await self._ephemeral(
+                    interaction,
+                    f"Hết phân bón, mua ở **Cửa hàng** "
+                    f"({gl.FERTILIZER_PRICE:,} Gold/bao).")
+            options = [
+                (f"Ô {i + 1}: {gl.CROPS[p['crop']]['label']} "
+                 f"(còn {self._grow_text(max(0, int(p['ready'] - now)))})",
+                 str(i), self._crop_em(p["crop"], guild))
+                for i, p in enumerate(farm["plots"])
+                if gl.plot_state(p, now) == "growing" and not p.get(kind)]
+            if not options:
+                return await self._ephemeral(
+                    interaction,
+                    "Không có cây đang lớn nào chưa tưới."
+                    if kind == "watered" else
+                    "Không có cây đang lớn nào chưa bón phân.")
+            return await self._farm_select(
+                interaction, "water" if kind == "watered" else "fert",
+                options[:25],
+                "Chọn cây để tưới (-10% thời gian còn lại, miễn phí)"
+                if kind == "watered" else
+                "Chọn cây để bón phân (-20% còn lại, tối đa -2 giờ)")
+        if action in ("water", "fert"):
+            fn = gl.water_plot if action == "water" \
+                else gl.fertilize_plot
+            cut, error = fn(user, int(value), now)
+            if error:
+                return await self._ephemeral(interaction, error)
+            self._save(user)
+            plot = farm["plots"][int(value)]
+            em = self.em("yan20_water" if action == "water"
+                         else "yan20_fert", guild)
+            verb = "Đã tưới" if action == "water" else "Đã bón phân cho"
+            return await show(
+                f"{em} {verb} **{gl.CROPS[plot['crop']]['label']}** "
+                f"ô {int(value) + 1}, chín sớm hơn "
+                f"**{self._grow_text(int(cut))}** "
+                f"(<t:{int(plot['ready'])}:R>).")
         if action == "harvest":
-            got = gl.harvest(user, time.time())
+            got = gl.harvest(user, now)
             if not got:
-                return await interaction.response.send_message(
-                    "Chưa có cây nào chín.", ephemeral=True)
+                return await self._ephemeral(
+                    interaction, "Chưa có cây nào chín.")
             self._save(user)
-            text = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
-                             for c, q in got.items())
-            await interaction.response.edit_message(
-                embed=self.farm_embed(user, interaction.user,
-                                      interaction.guild),
-                view=FarmView(self, uid, user))
-            return await interaction.followup.send(
-                f"🌾 Thu hoạch: **{text}**. Bán: `iy farm sell`",
-                ephemeral=True)
+            text = ", ".join(
+                f"{self._crop_em(c, guild)} {gl.CROPS[c]['label']} x{q}"
+                for c, q in got.items())
+            return await show(
+                f"{self.em('yan20_basket', guild)} Thu hoạch: "
+                f"**{text}**. Bấm **Bán hết** để bán.")
         if action == "uproot_menu":
             if not farm["plots"]:
-                return await interaction.response.send_message(
-                    "Chưa trồng cây nào để nhổ.", ephemeral=True)
-            return await interaction.response.send_message(
-                "Chọn ô cây muốn nhổ (không hoàn hạt):",
-                view=FarmUprootView(self, uid, farm["plots"]),
-                ephemeral=True)
+                return await self._ephemeral(
+                    interaction, "Chưa trồng cây nào để nhổ.")
+            return await self._farm_select(
+                interaction, "uproot",
+                [(f"Ô {i + 1}: {gl.CROPS[p['crop']]['label']}", str(i),
+                  self._crop_em(p["crop"], guild))
+                 for i, p in enumerate(farm["plots"][:25])],
+                "Chọn ô cây muốn nhổ (không hoàn hạt)")
         if action == "uproot":
             crop = gl.uproot(user, int(value))
             if crop is None:
-                return await interaction.response.send_message(
-                    "Ô này không có cây.", ephemeral=True)
+                return await self._ephemeral(
+                    interaction, "Ô này không có cây.")
             self._save(user)
-            await interaction.response.edit_message(
-                content=f"Đã nhổ **{gl.CROPS[crop]['label']}**.",
-                view=None)
-            return await interaction.followup.send(
-                embed=self.farm_embed(user, interaction.user,
-                                      interaction.guild),
-                view=FarmView(self, uid, user), ephemeral=True)
+            return await show(
+                f"{self.em('yan20_wilt', guild)} Đã nhổ "
+                f"**{gl.CROPS[crop]['label']}** ở ô {int(value) + 1}.")
+        if action == "sell":
+            value_total = gl.sell_value(user)
+            if not value_total:
+                return await self._ephemeral(
+                    interaction, "Không có nông sản để bán.")
+            items = " • ".join(
+                f"{self._crop_em(c, guild)} {gl.CROPS[c]['label']} x{q}"
+                for c, q in farm["crops"].items()
+                if q and c in gl.CROPS)
+            view = FarmConfirmView(
+                self, uid, guild,
+                f"## {self.em('yan20_basket', guild)} Bán hết nông sản?\n"
+                f"{items}\nNhận **+{value_total:,}** "
+                f"{self.gold(guild)} • Số dư sau bán "
+                f"**{nk.gold_of(user) + value_total:,}** Gold")
+            return await self._ephemeral(interaction, None, view=view)
+        if action == "sell_yes":
+            total = gl.sell_crops(user)
+            if not total:
+                return await self._ephemeral(
+                    interaction, "Không có nông sản để bán.")
+            self._save(user)
+            return await show(
+                f"{self.em('yan12_bag', guild)} Đã bán hết nông sản: "
+                f"**+{total:,}** {self.gold(guild)} • Số dư "
+                f"**{nk.gold_of(user):,}** Gold.")
+        if action == "sell_no":
+            return await self._edit(
+                interaction, **board_kwargs(text_board(
+                    "Đã hủy bán, nông sản vẫn trong kho.", accent=GREEN)))
         if action == "land":
             error = gl.buy_land_ticket(user)
             if error:
-                return await interaction.response.send_message(
-                    error, ephemeral=True)
+                return await self._ephemeral(interaction, error)
             self._save(user)
-            await interaction.response.edit_message(
-                embed=self.farm_embed(user, interaction.user,
-                                      interaction.guild),
-                view=FarmView(self, uid, user))
-            return await interaction.followup.send(
-                f"{self.em('yan10_tick', interaction.guild)} Đã mua đất "
-                f"bằng 1 ticket, giờ có **{farm['land']} ô**.",
-                ephemeral=True)
+            return await show(
+                f"{self.em('yan20_ticket', guild)} Đã mua đất bằng "
+                f"1 ticket, giờ có **{farm['land']} ô**.")
 
     @farm.command(name="harvest", description="Thu hoạch cây đã chín")
     async def farm_harvest(self, ctx):
@@ -2165,9 +2361,34 @@ class Games(commands.Cog):
         if not got:
             return await ctx.send("Chưa có cây nào chín.")
         self._save(user)
-        text = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
-                         for c, q in got.items())
-        await ctx.send(f"🌾 Thu hoạch: **{text}**. Bán: `iy farm sell`")
+        text = ", ".join(
+            f"{self._crop_em(c, ctx.guild)} {gl.CROPS[c]['label']} x{q}"
+            for c, q in got.items())
+        await ctx.send(
+            f"{self.em('yan20_basket', ctx.guild)} Thu hoạch: "
+            f"**{text}**. Bán bằng nút **Bán hết** trong `iy farm`.")
+
+    @farm.command(name="water", description="Tưới cây ở ô số mấy (-10% thời gian)")
+    async def farm_water(self, ctx, o: int = 1):
+        user = self._user(ctx.author.id)
+        cut, error = gl.water_plot(user, o - 1, time.time())
+        if error:
+            return await ctx.send(error)
+        self._save(user)
+        await ctx.send(
+            f"{self.em('yan20_water', ctx.guild)} Đã tưới ô {o}, "
+            f"chín sớm hơn **{self._grow_text(int(cut))}**.")
+
+    @farm.command(name="fert", description="Bón phân cây ở ô số mấy (-20% thời gian)")
+    async def farm_fert(self, ctx, o: int = 1):
+        user = self._user(ctx.author.id)
+        cut, error = gl.fertilize_plot(user, o - 1, time.time())
+        if error:
+            return await ctx.send(error)
+        self._save(user)
+        await ctx.send(
+            f"{self.em('yan20_fert', ctx.guild)} Đã bón phân ô {o}, "
+            f"chín sớm hơn **{self._grow_text(int(cut))}**.")
 
     @farm.command(name="uproot", description="Nhổ cây ở ô số mấy")
     async def farm_uproot(self, ctx, o: int = 1):
@@ -2176,7 +2397,9 @@ class Games(commands.Cog):
         if crop is None:
             return await ctx.send("Ô này không có cây. Xem `iy farm`.")
         self._save(user)
-        await ctx.send(f"Đã nhổ **{gl.CROPS[crop]['label']}** ở ô {o}.")
+        await ctx.send(
+            f"{self.em('yan20_wilt', ctx.guild)} Đã nhổ "
+            f"**{gl.CROPS[crop]['label']}** ở ô {o}.")
 
     @farm.command(name="sell", description="Bán hết nông sản")
     async def farm_sell(self, ctx):
@@ -2185,9 +2408,10 @@ class Games(commands.Cog):
         if not total:
             return await ctx.send("Không có nông sản để bán.")
         self._save(user)
-        await ctx.send(f"{self.em('yan12_bag', ctx.guild)} Bán nông sản "
-                       f"được **+{total:,}** {self.gold(ctx.guild)}. "
-                       f"Số dư **{nk.gold_of(user):,}** Gold.")
+        await ctx.send(
+            f"{self.em('yan12_bag', ctx.guild)} Bán nông sản được "
+            f"**+{total:,}** {self.gold(ctx.guild)}. Số dư "
+            f"**{nk.gold_of(user):,}** Gold.")
 
     @farm.command(name="land", description="Mua thêm ô đất bằng 1 ticket")
     async def farm_land(self, ctx):
@@ -2197,8 +2421,10 @@ class Games(commands.Cog):
             return await ctx.send(error)
         self._save(user)
         farm = gl.farm_of(user)
-        await ctx.send(f"{self.em('yan10_tick', ctx.guild)} Đã mua đất "
-                       f"bằng 1 ticket, giờ có **{farm['land']} ô**.")
+        await ctx.send(
+            f"{self.em('yan20_ticket', ctx.guild)} Đã mua đất bằng "
+            f"1 ticket, giờ có **{farm['land']} ô**.")
+
 
     # -- Craft cần / Fish ---------------------------------------------------------
     @commands.hybrid_command(name="craft", description="Chế tạo/mua cần câu")
@@ -3816,151 +4042,303 @@ class BlackjackView(BoardView):
             await self.cog.bj_action(interaction, self, action)
         return callback
 
-class FarmView(discord.ui.View):
-    """Nút nông trại kiểu Neko: trồng/thu hoạch/nhổ/mua đất 1 ticket."""
+class FarmButton(discord.ui.DynamicItem[discord.ui.Button],
+                 template=r"inky_farm:(?P<owner>[0-9]+):(?P<action>[a-z_]+)"):
+    """Nút nông trại: owner+action trong custom_id nên bảng cũ bấm
+    tiếp được sau restart, người khác bấm bị chặn."""
 
-    def __init__(self, cog, owner, user=None):
+    def __init__(self, owner, action, label, style, emoji=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style, emoji=_btn_emoji(emoji),
+            disabled=disabled,
+            custom_id=f"inky_farm:{owner}:{action}"))
+        self.owner, self.action = int(owner), action
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["owner"]), match["action"],
+                   item.label or "Farm", item.style,
+                   str(item.emoji) if item.emoji else None,
+                   item.disabled)
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if interaction.user.id != self.owner:
+            return await cog._ephemeral(
+                interaction,
+                "Nông trại của người khác, gõ `iy farm` xem của cậu.")
+        await cog.farm_button(interaction, self.action)
+
+
+class FarmLegacyButton(discord.ui.DynamicItem[discord.ui.Button],
+                       template=r"inky_farm:(?P<action>[a-z_]+):[0-9]+"):
+    """Bảng farm cũ (custom_id inky_farm:<action>:<i>, không owner):
+    bấm thì thao tác trên nông trại của chính người bấm rồi bảng
+    tự chuyển sang container mới."""
+
+    def __init__(self, action):
+        super().__init__(discord.ui.Button(
+            label="Farm", custom_id=f"inky_farm:{action}:0"))
+        self.action = action
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["action"])
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        action = {"plant_menu": "plant_menu", "harvest": "harvest",
+                  "uproot_menu": "uproot_menu",
+                  "land": "land"}.get(self.action, self.action)
+        await cog.farm_button(interaction, action)
+
+
+class FarmSelect(discord.ui.DynamicItem[discord.ui.Select],
+                 template=r"inky_farm_sel:(?P<owner>[0-9]+):(?P<action>[a-z]+)"):
+    def __init__(self, owner, action, options, placeholder):
+        super().__init__(discord.ui.Select(
+            placeholder=placeholder, options=options,
+            custom_id=f"inky_farm_sel:{owner}:{action}"))
+        self.owner, self.action = int(owner), action
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["owner"]), match["action"],
+                   item.options, item.placeholder or "Chọn...")
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if interaction.user.id != self.owner:
+            return await cog._ephemeral(
+                interaction, "Nông trại của người khác.")
+        await cog.farm_button(interaction, self.action,
+                              interaction.data["values"][0])
+
+
+class FarmView(BoardView):
+    """Bảng nông trại container: 9 nút 3 hàng đều trong khung,
+    disabled đúng trạng thái vườn."""
+
+    def __init__(self, cog, owner, user=None, guild=None, board=None):
         super().__init__(timeout=None)
-        user = user or {}
         self.cog, self.owner = cog, owner
+        user = user or {}
         farm = gl.farm_of(user)
         now = time.time()
-        ripe = any(p["ready"] <= now for p in farm["plots"])
-        buttons = (
-            ("Trồng cây / Dọn dẹp", discord.ButtonStyle.success,
-             "plant_menu", 0, False),
-            ("Trồng tùy chọn", discord.ButtonStyle.success,
-             "plant_menu", 0, False),
-            ("Thu hoạch", discord.ButtonStyle.primary,
-             "harvest", 0, not ripe),
-            ("Nhổ cây", discord.ButtonStyle.danger,
-             "uproot_menu", 1, not farm["plots"]),
-            ("Mua đất (Giá: 1 Ticket(s))", discord.ButtonStyle.secondary,
-             "land", 1, int(farm["land"]) >= gl.MAX_LAND),
-        )
-        for i, (label, style, action, row, disabled) in enumerate(buttons):
-            button = discord.ui.Button(
-                label=label, style=style, row=row, disabled=disabled,
-                custom_id=f"inky_farm:{action}:{i}")
-            button.callback = self._make(action)
-            self.add_item(button)
+        seeds = sum(int(q) for c, q in farm["seeds"].items()
+                    if c in gl.CROPS)
+        empty = int(farm["land"]) - len(farm["plots"])
+        ripe = any(gl.plot_state(p, now) != "growing"
+                   for p in farm["plots"])
+        can_water = any(gl.plot_state(p, now) == "growing"
+                        and not p.get("watered") for p in farm["plots"])
+        can_fert = int(farm.get("fertilizer", 0)) > 0 and any(
+            gl.plot_state(p, now) == "growing"
+            and not p.get("fertilized") for p in farm["plots"])
+        value = gl.sell_value(user)
+        em = lambda n: cog.em(n, guild) if cog else ""
+        B = discord.ButtonStyle
+        rows = [
+            [FarmButton(owner, "plant_quick", "Trồng cây", B.success,
+                        em("yan20_sow"), not seeds or empty <= 0),
+             FarmButton(owner, "plant_menu", "Trồng tùy chọn",
+                        B.success, em("yan20_seed"),
+                        not seeds or empty <= 0),
+             FarmButton(owner, "harvest", "Thu hoạch", B.primary,
+                        em("yan20_basket"), not ripe)],
+            [FarmButton(owner, "water_menu", "Tưới cây", B.primary,
+                        em("yan20_water"), not can_water),
+             FarmButton(owner, "fert_menu",
+                        f"Bón phân ({int(farm.get('fertilizer', 0))})",
+                        B.secondary, em("yan20_fert"), not can_fert),
+             FarmButton(owner, "uproot_menu", "Nhổ cây", B.danger,
+                        em("yan20_wilt"), not farm["plots"])],
+            [FarmButton(owner, "sell",
+                        f"Bán hết · {value:,}" if value else "Bán hết",
+                        B.success, em("yan12_bag"), not value),
+             FarmButton(owner, "shop", "Cửa hàng", B.primary,
+                        em("yan20_shop")),
+             FarmButton(owner, "land", "Mua đất · 1 ticket",
+                        B.secondary, em("yan20_ticket"),
+                        int(farm["land"]) >= gl.MAX_LAND)],
+        ]
+        if board is None and cog is not None:
+            board = cog.farm_embed(user, None, guild)
+        self.set_board(board, rows=rows)
 
-    def _make(self, action):
-        async def callback(interaction):
-            if self.owner and interaction.user.id != self.owner:
-                return await interaction.response.send_message(
-                    "Nông trại của người khác, gõ `iy farm` xem của cậu.",
-                    ephemeral=True)
-            await self.cog.farm_button(interaction, action)
-        return callback
 
+class FarmSelectView(BoardView):
+    """Select trồng/tưới/bón/nhổ trong container ephemeral."""
 
-class FarmPlantView(discord.ui.View):
-    def __init__(self, cog, owner, seeds):
+    def __init__(self, cog, owner, action, options, guild=None,
+                 prompt="Chọn..."):
         super().__init__(timeout=None)
         self.cog, self.owner = cog, owner
-        select = discord.ui.Select(
-            placeholder="Chọn hạt giống để trồng...",
-            options=[discord.SelectOption(
-                label=f"{gl.CROPS[c]['label']} (Còn {q})", value=c)
-                for c, q in seeds[:25]],
-            custom_id="inky_farm:plant_select")
-        select.callback = self._pick
-        self.add_item(select)
-
-    async def _pick(self, interaction):
-        if self.owner and interaction.user.id != self.owner:
-            return await interaction.response.send_message(
-                "Nông trại của người khác.", ephemeral=True)
-        await self.cog.farm_button(
-            interaction, "plant", interaction.data["values"][0])
+        select = FarmSelect(owner, action, [
+            discord.SelectOption(label=label[:100], value=value,
+                                 emoji=_btn_emoji(emoji))
+            for label, value, emoji in options], prompt)
+        self.set_board(text=f"## {prompt}", accent=GREEN,
+                       rows=[[select]])
 
 
-class FarmUprootView(discord.ui.View):
-    def __init__(self, cog, owner, plots):
+class FarmConfirmView(BoardView):
+    """Xác nhận bán hết: hiện rõ số Gold nhận trước khi bán."""
+
+    def __init__(self, cog, owner, guild, text):
         super().__init__(timeout=None)
         self.cog, self.owner = cog, owner
-        select = discord.ui.Select(
-            placeholder="Chọn ô cây muốn nhổ...",
-            options=[discord.SelectOption(
-                label=f"Ô [{i + 1}]: {gl.CROPS[p['crop']]['label']}",
-                value=str(i)) for i, p in enumerate(plots[:25])],
-            custom_id="inky_farm:uproot_select")
-        select.callback = self._pick
-        self.add_item(select)
+        rows = [[
+            FarmButton(owner, "sell_yes", "Bán luôn",
+                       discord.ButtonStyle.success,
+                       cog.em("yan12_bag", guild)),
+            FarmButton(owner, "sell_no", "Hủy",
+                       discord.ButtonStyle.secondary,
+                       cog.em("yan10_cross", guild)),
+        ]]
+        self.set_board(text=text, accent=GREEN, rows=rows)
 
-    async def _pick(self, interaction):
-        if self.owner and interaction.user.id != self.owner:
-            return await interaction.response.send_message(
-                "Nông trại của người khác.", ephemeral=True)
-        await self.cog.farm_button(
-            interaction, "uproot", interaction.data["values"][0])
+
+# Tương thích tên cũ (test/code khác có thể còn import).
+FarmPlantView = FarmSelectView
+FarmUprootView = FarmSelectView
 
 
 class FarmBuyModal(discord.ui.Modal):
-    def __init__(self, cog, owner, slot, item):
-        super().__init__(title=f"Mua {gl.CROPS[item['key']]['label']}")
+    def __init__(self, cog, owner, slot, item=None):
+        # slot: 1-4 mua hạt, "fert" mua phân bón.
+        if slot == "fert":
+            title = "Mua phân bón"
+            label = f"Số bao (mỗi bao {gl.FERTILIZER_PRICE:,} Gold)"
+            default = "1"
+        else:
+            title = f"Mua {gl.CROPS[item['key']]['label']}"
+            label = f"Số lượng (Tối đa: {item['stock']})"
+            default = str(item["stock"])
+        super().__init__(title=title)
         self.cog, self.owner, self.slot = cog, owner, slot
         self.qty = discord.ui.TextInput(
-            label=f"Số lượng (Tối đa: {item['stock']})",
-            default=str(item["stock"]), max_length=3, required=True)
+            label=label, default=default, max_length=3, required=True)
         self.add_item(self.qty)
 
     async def on_submit(self, interaction):
-        if self.owner and interaction.user.id != self.owner:
-            return await interaction.response.send_message(
-                "Shop của người khác, gõ `iy farm shop` xem của cậu.",
-                ephemeral=True)
+        if interaction.user.id != self.owner:
+            return await self.cog._ephemeral(
+                interaction,
+                "Shop của người khác, gõ `iy farm shop` xem của cậu.")
         text = self.qty.value.strip()
         if not text.isdigit():
-            return await interaction.response.send_message(
-                "Nhập số lượng nguyên nhé.", ephemeral=True)
-        await self.cog.farm_shop_action(interaction, "buy", self.slot,
-                                        int(text))
+            return await self.cog._ephemeral(
+                interaction, "Nhập số lượng nguyên nhé.")
+        await self.cog.farm_shop_action(
+            interaction, "fert" if self.slot == "fert" else "buy",
+            self.slot, int(text))
 
 
-class FarmShopView(discord.ui.View):
-    """Nút Mua [1]-[4] mở modal số lượng + Refresh 10,000 gold."""
+class FarmShopButton(discord.ui.DynamicItem[discord.ui.Button],
+                     template=r"inky_farmshop:(?P<owner>[0-9]+):(?P<action>[a-z0-9]+)"):
+    def __init__(self, owner, action, label, style, emoji=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style, emoji=_btn_emoji(emoji),
+            disabled=disabled,
+            custom_id=f"inky_farmshop:{owner}:{action}"))
+        self.owner, self.action = int(owner), action
 
-    def __init__(self, cog, owner):
-        super().__init__(timeout=None)
-        self.cog, self.owner = cog, owner
-        for slot in range(1, gl.FARM_SHOP_SIZE + 1):
-            button = discord.ui.Button(
-                label=f"Mua [{slot}]", style=discord.ButtonStyle.primary,
-                row=0, custom_id=f"inky_farmshop:buy:{slot}")
-            button.callback = self._make_buy(slot)
-            self.add_item(button)
-        refresh = discord.ui.Button(
-            label=f"Refresh ({gl.FARM_REFRESH_COST:,} gold)",
-            style=discord.ButtonStyle.secondary, row=1,
-            custom_id="inky_farmshop:refresh")
-        refresh.callback = self._refresh
-        self.add_item(refresh)
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["owner"]), match["action"],
+                   item.label or "Shop", item.style,
+                   str(item.emoji) if item.emoji else None,
+                   item.disabled)
 
-    def _make_buy(self, slot):
-        async def callback(interaction):
-            if self.owner and interaction.user.id != self.owner:
-                return await interaction.response.send_message(
-                    "Shop của người khác, gõ `iy farm shop` xem của cậu.",
-                    ephemeral=True)
-            user = self.cog._user(interaction.user.id)
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if interaction.user.id != self.owner:
+            return await cog._ephemeral(
+                interaction,
+                "Shop của người khác, gõ `iy farm shop` xem của cậu.")
+        if self.action.startswith("buy"):
+            slot = int(self.action[3:])
+            user = cog._user(interaction.user.id)
             items = gl.farm_shop(user, time.time())
             item = items[slot - 1]
             if int(item["stock"]) <= 0:
-                return await interaction.response.send_message(
-                    f"{gl.CROPS[item['key']]['label']} hết hàng rồi.",
-                    ephemeral=True)
-            await interaction.response.send_modal(
-                FarmBuyModal(self.cog, interaction.user.id, slot, item))
-        return callback
+                return await cog._ephemeral(
+                    interaction,
+                    f"{gl.CROPS[item['key']]['label']} hết hàng rồi.")
+            return await interaction.response.send_modal(
+                FarmBuyModal(cog, interaction.user.id, slot, item))
+        if self.action == "fert":
+            return await interaction.response.send_modal(
+                FarmBuyModal(cog, interaction.user.id, "fert"))
+        await cog.farm_shop_action(interaction, self.action)
 
-    async def _refresh(self, interaction):
-        if self.owner and interaction.user.id != self.owner:
-            return await interaction.response.send_message(
-                "Shop của người khác, gõ `iy farm shop` xem của cậu.",
-                ephemeral=True)
-        await self.cog.farm_shop_action(interaction, "refresh")
+
+class FarmShopLegacyButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_farmshop:(?:buy:(?P<slot>[0-9]+)|(?P<act>refresh))"):
+    """Nút shop cũ không owner: thao tác shop của người bấm."""
+
+    def __init__(self, slot=None):
+        super().__init__(discord.ui.Button(
+            label="Shop",
+            custom_id=(f"inky_farmshop:buy:{slot}" if slot
+                       else "inky_farmshop:refresh")))
+        self.slot = slot
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["slot"]) if match["slot"] else None)
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if self.slot:
+            user = cog._user(interaction.user.id)
+            item = gl.farm_shop(user, time.time())[self.slot - 1]
+            if int(item["stock"]) <= 0:
+                return await cog._ephemeral(
+                    interaction,
+                    f"{gl.CROPS[item['key']]['label']} hết hàng rồi.")
+            return await interaction.response.send_modal(
+                FarmBuyModal(cog, interaction.user.id, self.slot, item))
+        await cog.farm_shop_action(interaction, "refresh")
+
+
+class FarmShopView(BoardView):
+    """Shop hạt container: Mua [1]-[4] + mua phân/refresh/về vườn,
+    tất cả nút trong khung."""
+
+    def __init__(self, cog, owner, user=None, guild=None, board=None):
+        super().__init__(timeout=None)
+        self.cog, self.owner = cog, owner
+        user = user or {}
+        items = gl.farm_shop(user, time.time()) \
+            if user.get("_id") is not None or user else []
+        em = lambda n: cog.em(n, guild) if cog else ""
+        B = discord.ButtonStyle
+        buy_row = []
+        for slot in range(1, gl.FARM_SHOP_SIZE + 1):
+            item = items[slot - 1] if slot <= len(items) else None
+            buy_row.append(FarmShopButton(
+                owner, f"buy{slot}", f"Mua [{slot}]", B.primary,
+                em(FARM_CROP_EMOJI[item["key"]]) if item else None,
+                bool(item) and int(item["stock"]) <= 0))
+        rows = [buy_row, [
+            FarmShopButton(owner, "fert",
+                           f"Mua phân · {gl.FERTILIZER_PRICE:,}",
+                           B.success, em("yan20_fert")),
+            FarmShopButton(owner, "refresh",
+                           f"Refresh ({gl.FARM_REFRESH_COST:,} gold)",
+                           B.secondary, em("yan20_shop")),
+            FarmShopButton(owner, "back", "Về nông trại", B.secondary,
+                           em("yan20_sprout")),
+        ]]
+        if board is None and cog is not None:
+            board = cog.farm_shop_embed(user, guild)
+        self.set_board(board, rows=rows)
+
 
 
 # Ô mines ngắn gọn, rộng đều mọi trạng thái: ký hiệu nằm giữa
@@ -4067,27 +4445,32 @@ class AnxinView(BoardView):
 
 FARM_HELP_PAGES = [
     ("🌾 Nông Trại", ORANGE,
-     "`iyfarm` xem vườn • `iy farm shop` shop hạt đổi mỗi giờ • "
-     "`iy farm buy <1-4> <số>` mua hạt • `iy farm plant <hạt>` trồng • "
-     "`iy farm harvest` thu hoạch • `iy farm sell` bán nông sản • "
-     "`iy farm land` mua đất 1 ticket/ô (3 → tối đa 10 ô) • "
+     "`iyfarm` xem vườn, mọi nút nằm trong bảng: trồng nhanh/trồng "
+     "tùy chọn, tưới cây, bón phân, thu hoạch, nhổ cây, bán hết, "
+     "cửa hàng, mua đất 1 ticket/ô (3 → tối đa 10 ô). "
+     "`iy farm shop` shop hạt đổi mỗi giờ • `iy farm buy <1-4> <số>` "
+     "mua hạt, `iy farm buy fert <số>` mua phân • "
      "`iycraft <cần>` chế cần câu • `iy farm help` bảng này."),
-    ("🌱 Trồng & Thu Hoạch", ORANGE,
-     "Cây chín thì thu hoạch; để quá lâu cây héo mất trắng. "
-     "Cây quả/củ bán lấy Gold và có thể rơi Giun làm mồi câu. "
-     "Cây gỗ thu Gỗ để chế cần câu tốt hơn. "
-     "Nhổ cây bằng `iy farm uproot <ô>` (không hoàn hạt)."),
+    ("🌱 Trồng, Tưới & Thu Hoạch", ORANGE,
+     "Cây chín thì bấm **Thu hoạch** (thu hết cây chín một lần), "
+     "rồi **Bán hết** có xác nhận số Gold nhận. Để chín quá 24h "
+     "cây **héo**, sản lượng giảm nửa. **Tưới cây** miễn phí mỗi "
+     "cây 1 lần: -10% thời gian còn lại. **Bón phân** 500 Gold/bao "
+     "mua ở cửa hàng, mỗi cây 1 bao: -20% còn lại, tối đa -2 giờ. "
+     "Nhổ cây không hoàn hạt."),
     ("🌰 Bảng Hạt Giống", ORANGE,
-     "Lúa 100g/10p bán 160 • Cà chua 800g/2h bán 500x3 • "
-     "Cà rốt 2,000g/6h bán 4,200 • Dâu 10,000g/24h bán 6,000x5 • "
-     "Gỗ thường 500/30p • Gỗ sồi 3,000/4h • Gỗ lim 15,000/12h • "
-     "Gỗ thần 50,000/48h. Shop hiện 4 món ngẫu nhiên mỗi giờ, "
-     "refresh 10,000 Gold."),
-    ("✨ Chất Lượng & Đào", ORANGE,
-     "Thu hoạch ra chất lượng: Thường 55% x1 • Tốt 25% x1.5 • "
-     "Cao cấp 15% x2 • Siêu hiếm 5% x3.5. Rơi Giun theo chất lượng "
-     "30/15/5/1%. Xẻng đào trượt 40/30/23/10% theo cấp; "
-     "Máy đào giá 1 Ticket đào bền hơn."),
+     "Lúa 50g/5p bán 90x2 • Cà rốt 150g/15p bán 260x2 • "
+     "Ngô 400g/30p bán 750x2 • Bí ngô 1,000g/1h bán 2,000x2 • "
+     "Gỗ thường 500g/30p bán 900 • Gỗ sồi 3,000g/4h bán 5,600 • "
+     "Cà rốt vàng 2,000g/6h bán 4,200 • Gỗ thần 50,000g/48h bán "
+     "120,000. Shop hiện 4 món ngẫu nhiên mỗi giờ, refresh "
+     "10,000 Gold, phân bón bán quanh năm 500 Gold/bao."),
+    ("🟫 Đất & Phân Bón", ORANGE,
+     "Mua đất bằng 1 ticket/ô, tối đa 10 ô. Phân bón 500 Gold/bao "
+     "ở cửa hàng hạt giống (`iy farm buy fert <số>`), bón mỗi cây "
+     "1 bao giảm 20% thời gian còn lại, tối đa -2 giờ. Tưới cây "
+     "miễn phí mỗi cây 1 lần, giảm 10% còn lại. Cây đã tưới/bón "
+     "có dấu riêng trên bảng vườn."),
     ("🎣 Câu Cá", BLUE,
      "`iycraft <1-4>` chế cần: thường 5 / tốt 15 / cao cấp 40 / "
      "huyền thoại 100 lượt. `iyfish` câu cá (cần cần + mồi) • "
@@ -4353,4 +4736,6 @@ class MineCashButton(
 
 DYNAMIC_ITEMS = (SpyVoteButton, WwTargetSelect, WwRolePickButton,
                  EkPlaySelect, EkTargetSelect, MineCellButton,
-                 MineCashButton, FarmHelpButton)
+                 MineCashButton, FarmHelpButton, FarmButton,
+                 FarmLegacyButton, FarmSelect, FarmShopButton,
+                 FarmShopLegacyButton)

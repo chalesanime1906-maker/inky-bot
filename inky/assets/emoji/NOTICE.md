@@ -38,3 +38,25 @@ Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn 
 - `yan19_chest.gif`: Chest (5414-chest), rương gỗ mở nắp 26 frame 128x128 — rương kho báu iydig.
 - `yan19_wheel.gif`: hamsterwheel (559035-hamsterwheel), hamster chạy vòng quay 4 frame 66x73 — iywheel (emoji.gg không có vòng quay thưởng animated đúng chủ thể; ô giải chạy chậm dần trên bảng).
 Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động.
+
+## yan20_* — Nông trại (emoji.gg, tải 2026-12-24, đã xem contact sheet + size nhỏ từng ảnh)
+- `yan20_lua.png`: Wheat (682309-wheat), bó lúa pixel, resize 128 — Lúa.
+- `yan20_carot.gif`: carrotstare (561879-carrotstare), cà rốt mặt ngơ 2 frame 128x128 — Cà rốt.
+- `yan20_ngo.png`: corn (6777-corn), bắp ngô vàng lá xanh 72x72 — Ngô.
+- `yan20_bi.png`: pumpkin (76415-pumpkin), bí ngô cam nguyên quả không mặt Halloween 128x128 — Bí ngô.
+- `yan20_go_thuong.png`: tree (1235-tree), cây xanh tán tròn 128x128 — Gỗ thường.
+- `yan20_go_soi.png`: oak-log-wood-minecraft (4961-oak-log-wood-minecraft), khúc gỗ sồi Minecraft 107x99 — Gỗ sồi.
+- `yan20_carot_vang.png`: goldencarrot (660450-goldencarrot), cà rốt vàng pixel, resize 128 — Cà rốt vàng.
+- `yan20_go_than.gif`: bonzai-tree (2277-bonzai-tree), bonsai hoa anh đào hồng trong chậu 4 frame 100x100 — Gỗ thần.
+- `yan20_soil.png`: square-dirt (2274-square-dirt), đống đất nâu trong vòng tròn 128x128 — ô đất trống.
+- `yan20_sprout.gif`: pottedplant (48134-pottedplant), chậu cây leo 2 frame 128x128 — cây đang lớn/tiêu đề.
+- `yan20_ripe.gif`: sparkle (90025-sparkle), tia lửa vàng lớn 3 frame — cây chín (bản glitter-sparkles 7784 frame giữa gần như vô hình ở size nhỏ nên không dùng).
+- `yan20_wilt.png`: wilted-flower (775959-wilted-flower), hoa tím héo gục 128x128 — cây héo/nhổ cây.
+- `yan20_seed.png`: seed-pack (8335-seed-pack), gói hạt giống in mầm 96x96 — kho hạt giống.
+- `yan20_sow.png`: sowing-seeds (8651-sowing-seeds), đổ hạt từ gói xuống đất 128x128 — trồng cây.
+- `yan20_basket.png`: basket (3547-basket), giỏ mây đan, resize 128 — kho nông sản/thu hoạch.
+- `yan20_water.gif`: spray (254673-spray), bình xịt nước 2 frame 112x112 — tưới cây.
+- `yan20_fert.png`: bonemeal (479870-bonemeal), đống bột xương Minecraft (phân bón trong game), resize 128 — phân bón.
+- `yan20_shop.gif`: shopping-cart (662519-shopping-cart), giỏ hàng xanh 80 frame 128x128 — cửa hàng.
+- `yan20_ticket.png`: ticket (139707-ticket, nguồn Golden Ticket), vé vàng huy hiệu, resize 128 — mua đất.
+Giữ nguyên artwork gốc, chỉ resize file 1024px xuống 128 cho nhẹ; application emoji tự gắn lúc bot khởi động. Loại bỏ sau khi xem ảnh: lúa "100"/Kirby cơm, cà rốt thỏ-bánh, ngô xanh như bí ngòi, bí mặt Halloween, cây thông Noel, Bulbasaur, mầm là gái anime, vé chữ MAKE TICKET, hoa héo kèm chữ 100, túi phân là túi ngọc/bell/weed.

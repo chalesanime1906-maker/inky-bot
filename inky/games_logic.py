@@ -169,11 +169,42 @@ LAND_BASE = 1000          # giá cũ, đất nay mua bằng 1 ticket như Neko
 MAX_LAND = 10
 FARM_REFRESH_COST = 10_000
 FARM_SHOP_SIZE = 4
+# Tưới miễn phí 1 lần/cây: -10% thời gian còn lại. Phân bón mua
+# 500 Gold/bao ở shop, bón 1 lần/cây: -20% còn lại, tối đa -2 giờ
+# (chặn dùng phân rẻ rút ngắn cây 48h quá đà, không phá kinh tế).
+WATER_CUT = 0.10
+FERTILIZER_PRICE = 500
+FERTILIZER_CUT = 0.20
+FERTILIZER_CAP = 2 * 3600
+WILT_AFTER = 24 * 3600    # chín quá 24h chưa thu -> héo, giảm sản lượng
 
 
 def farm_of(user: dict) -> dict:
-    return user.setdefault("farm", {"land": 3, "plots": [], "seeds": {},
+    farm = user.setdefault("farm", {"land": 3, "plots": [], "seeds": {},
                                     "crops": {}})
+    # Dữ liệu cũ thiếu khóa mới: bổ sung tại chỗ, không phá save cũ.
+    farm.setdefault("land", 3)
+    farm.setdefault("plots", [])
+    farm.setdefault("seeds", {})
+    farm.setdefault("crops", {})
+    farm.setdefault("fertilizer", 0)
+    return farm
+
+
+def plot_state(plot: dict, now: float) -> str:
+    """growing / ripe / wilted theo mốc chín (plot cũ chỉ có ready)."""
+    if now < plot["ready"]:
+        return "growing"
+    return "wilted" if now >= plot["ready"] + WILT_AFTER else "ripe"
+
+
+def plot_progress(plot: dict, now: float) -> float:
+    """Tiến trình lớn 0..1; plot cũ không có planted thì suy từ grow."""
+    planted = plot.get("planted")
+    if planted is None:
+        planted = plot["ready"] - CROPS[plot["crop"]]["grow"]
+    span = max(1.0, plot["ready"] - planted)
+    return min(1.0, max(0.0, (now - planted) / span))
 
 
 def land_price(land: int) -> int:
@@ -189,19 +220,75 @@ def plant(user: dict, crop: str, now: float) -> str | None:
     if len(farm["plots"]) >= int(farm["land"]):
         return "Hết ô đất trống."
     farm["seeds"][crop] -= 1
-    farm["plots"].append({"crop": crop,
-                          "ready": now + CROPS[crop]["grow"]})
+    farm["plots"].append({"crop": crop, "planted": now,
+                          "ready": now + CROPS[crop]["grow"],
+                          "watered": False, "fertilized": False})
+    return None
+
+
+def _tend(user: dict, index: int, now: float, kind: str):
+    """Tưới/bón ô ``index``: trả (giây rút ngắn, lỗi|None)."""
+    farm = farm_of(user)
+    if not 0 <= index < len(farm["plots"]):
+        return 0, "Ô này không có cây."
+    plot = farm["plots"][index]
+    label = CROPS[plot["crop"]]["label"]
+    if plot_state(plot, now) != "growing":
+        return 0, f"{label} chín rồi, thu hoạch thôi."
+    if plot.get(kind):
+        return 0, (f"{label} đã tưới rồi, mỗi cây tưới 1 lần thôi."
+                   if kind == "watered" else
+                   f"{label} đã bón phân rồi, mỗi cây bón 1 lần thôi.")
+    if kind == "fertilized" and int(farm.get("fertilizer", 0)) <= 0:
+        return 0, ("Hết phân bón, mua ở cửa hàng hạt giống "
+                   f"({FERTILIZER_PRICE:,} Gold/bao).")
+    remaining = plot["ready"] - now
+    cut = remaining * (WATER_CUT if kind == "watered" else FERTILIZER_CUT)
+    if kind == "fertilized":
+        cut = min(cut, FERTILIZER_CAP)
+        farm["fertilizer"] = int(farm["fertilizer"]) - 1
+    plot["ready"] -= cut
+    plot[kind] = True
+    return cut, None
+
+
+def water_plot(user: dict, index: int, now: float):
+    """Tưới miễn phí 1 lần/cây, -10% thời gian còn lại."""
+    return _tend(user, index, now, "watered")
+
+
+def fertilize_plot(user: dict, index: int, now: float):
+    """Bón 1 bao phân/cây, -20% còn lại (tối đa -2 giờ)."""
+    return _tend(user, index, now, "fertilized")
+
+
+def buy_fertilizer(user: dict, qty: int) -> str | None:
+    """Mua phân bón bằng Gold trong shop. None = thành công."""
+    if qty <= 0:
+        return "Số lượng phải lớn hơn 0."
+    cost = FERTILIZER_PRICE * qty
+    if gold_of(user) < cost:
+        return f"Không đủ Gold: cần {cost:,}, cậu có {gold_of(user):,}."
+    add_gold(user, -cost)
+    farm = farm_of(user)
+    farm["fertilizer"] = int(farm.get("fertilizer", 0)) + qty
     return None
 
 
 def harvest(user: dict, now: float) -> dict:
-    """Thu hoạch ô đã chín -> {crop: số lượng}."""
+    """Thu hoạch mọi ô đã chín -> {crop: số lượng}.
+
+    Cây héo (chín quá 24h) sản lượng giảm còn một nửa, tối thiểu 1.
+    """
     farm = farm_of(user)
     got, left = {}, []
     for plot in farm["plots"]:
-        if plot["ready"] <= now:
-            got[plot["crop"]] = got.get(plot["crop"], 0) + \
-                CROPS[plot["crop"]]["yield"]
+        state = plot_state(plot, now)
+        if state != "growing":
+            qty = CROPS[plot["crop"]]["yield"]
+            if state == "wilted":
+                qty = max(1, qty // 2)
+            got[plot["crop"]] = got.get(plot["crop"], 0) + qty
         else:
             left.append(plot)
     farm["plots"] = left
@@ -210,10 +297,16 @@ def harvest(user: dict, now: float) -> dict:
     return got
 
 
+def sell_value(user: dict) -> int:
+    """Tổng Gold bán hết kho nông sản hiện tại (chưa bán)."""
+    farm = farm_of(user)
+    return sum(CROPS[c]["sell"] * int(q)
+               for c, q in farm["crops"].items() if c in CROPS)
+
+
 def sell_crops(user: dict) -> int:
     farm = farm_of(user)
-    total = sum(CROPS[c]["sell"] * int(q)
-                for c, q in farm["crops"].items() if c in CROPS)
+    total = sell_value(user)
     farm["crops"] = {}
     if total:
         add_gold(user, total)

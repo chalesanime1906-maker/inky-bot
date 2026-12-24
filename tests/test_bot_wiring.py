@@ -627,18 +627,59 @@ def test_party_lobby_xuxi_farm_views_layout():
     assert [b.row for b in ek2] == [0, 0, 1, 1]
     # Bàn mèo nổ nút 2 cột: Xem|Đánh / Rút|Nope / Bỏ cuộc.
     assert [b.row for b in EkView(games, 1).items] == [0, 0, 1, 1, 2]
-    # Farm: nút trồng/thu/nhổ/đất; shop Mua[1-4] một hàng + Refresh.
+    # Farm: bảng container, 9 nút 3 hàng đều trong khung, owner
+    # trong custom_id (bền qua restart), disabled đúng trạng thái.
+    import time as _time
     user = {"_id": "1", "gold": 0}
-    farm_btns = FarmView(games, 1, user).children
-    assert [b.row for b in farm_btns] == [0, 0, 0, 1, 1]
-    assert farm_btns[2].disabled  # chưa có cây chín
-    assert farm_btns[3].disabled  # chưa trồng cây
-    shop_btns = FarmShopView(games, 1).children
+    farm_view = FarmView(games, 1, user)
+    farm_btns = farm_view.items
+    assert [b.label for b in farm_btns] == [
+        "Trồng cây", "Trồng tùy chọn", "Thu hoạch", "Tưới cây",
+        "Bón phân (0)", "Nhổ cây", "Bán hết", "Cửa hàng",
+        "Mua đất · 1 ticket"]
+    assert all(b.custom_id.startswith("inky_farm:1:")
+               for b in farm_btns)
+    # Vườn trống: chỉ Cửa hàng + Mua đất bấm được.
+    assert [b.disabled for b in farm_btns] == [
+        True, True, True, True, True, True, True, False, False]
+    # Có hạt + cây chín + nông sản: trồng/thu/bán mở, tưới/bón khóa
+    # (cây chín không tưới/bón được nữa).
+    farm = gl.farm_of(user)
+    farm["seeds"]["lua"] = 1
+    farm["plots"].append({"crop": "lua", "planted": _time.time() - 400,
+                          "ready": _time.time() - 10})
+    farm["crops"]["lua"] = 2
+    btns2 = FarmView(games, 1, user).items
+    assert [b.disabled for b in btns2] == [
+        False, False, False, True, True, False, False, False, False]
+    assert btns2[6].label == "Bán hết · 180"
+    # Shop container: Mua[1-4] hàng đầu, phân/refresh/về vườn hàng sau.
+    shop_user = {"_id": "1", "gold": 0}
+    gl.farm_shop(shop_user, _time.time())
+    shop_btns = FarmShopView(games, 1, shop_user).items
     assert [b.label for b in shop_btns[:4]] == \
         ["Mua [1]", "Mua [2]", "Mua [3]", "Mua [4]"]
-    assert [b.row for b in shop_btns] == [0, 0, 0, 0, 1]
-    assert "10,000" in shop_btns[4].label
+    assert shop_btns[4].label.startswith("Mua phân")
+    assert "10,000" in shop_btns[5].label
+    assert shop_btns[6].label == "Về nông trại"
+    assert all(b.custom_id.startswith("inky_farmshop:1:")
+               for b in shop_btns)
     assert gl.FARM_REFRESH_COST == 10_000
+    # Emoji Farm yan20: đủ cây + trạng thái, file có thật, fallback
+    # unicode, animated đúng bộ gif.
+    from pathlib import Path as _P
+    from inky.cogs_games import FARM_CROP_EMOJI
+    from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
+    assert set(FARM_CROP_EMOJI) == set(gl.CROPS)
+    emoji_dir = _P("inky/assets/emoji")
+    for name in list(FARM_CROP_EMOJI.values()) + [
+            "yan20_soil", "yan20_sprout", "yan20_ripe", "yan20_wilt",
+            "yan20_seed", "yan20_sow", "yan20_basket", "yan20_water",
+            "yan20_fert", "yan20_shop", "yan20_ticket"]:
+        assert EMOJI_FALLBACK[name]  # fallback unicode không rỗng
+        files = list(emoji_dir.glob(name + ".*"))
+        assert len(files) == 1 and files[0].stat().st_size > 0, name
+        assert (files[0].suffix == ".gif") == (name in ANIMATED_EMOJI), name
 
 
 def test_reveal_frames_one_by_one_and_roll_gif():
@@ -1645,7 +1686,7 @@ def test_persistent_views_survive_restart_simulation():
     # Mọi view persistent đã đăng ký trong setup_hook + dynamic items
     import discord as _d
     from inky.cogs_games import DYNAMIC_ITEMS
-    assert len(DYNAMIC_ITEMS) == 8
+    assert len(DYNAMIC_ITEMS) == 13  # +5 Farm nút/select/shop
     assert all(issubclass(c, _d.ui.DynamicItem) for c in DYNAMIC_ITEMS)
 
 

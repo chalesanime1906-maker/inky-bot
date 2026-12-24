@@ -540,6 +540,56 @@ def test_xuxi_meono_spy_modes_farm_shop():
     assert gl.uproot(user, 0) == "lua" and farm["plots"] == []
 
 
+def test_farm_water_fertilizer_wilt_sell():
+    """Tưới -10% 1 lần, phân 500g -20% (cap -2h) 1 lần, héo sau
+    24h giảm nửa sản lượng, bán hết đúng giá, plot cũ tương thích."""
+    from inky import games_logic as gl
+    user = {"_id": "9", "gold": 10_000, "ticket_neko": 1}
+    farm = gl.farm_of(user)
+    farm["seeds"]["ngo"] = 1
+    assert gl.plant(user, "ngo", 1000) is None
+    plot = farm["plots"][0]
+    assert plot["ready"] == 1000 + 1800 and not plot["watered"]
+    # Tưới: -10% của 1800s còn lại = -180s, lần hai bị chặn.
+    cut, err = gl.water_plot(user, 0, 1000)
+    assert err is None and cut == 180 and plot["ready"] == 2620
+    cut, err = gl.water_plot(user, 0, 1000)
+    assert cut == 0 and "đã tưới" in err
+    # Chưa có phân: bón bị chặn; mua 2 bao trừ 1,000 Gold.
+    cut, err = gl.fertilize_plot(user, 0, 1000)
+    assert cut == 0 and "Hết phân" in err
+    assert gl.buy_fertilizer(user, 2) is None
+    assert user["gold"] == 9_000 and farm["fertilizer"] == 2
+    # Bón: -20% của 1620s còn lại = -324s, trừ 1 bao, lần hai chặn.
+    cut, err = gl.fertilize_plot(user, 0, 1000)
+    assert err is None and cut == 324 and farm["fertilizer"] == 1
+    assert plot["ready"] == 2296
+    cut, err = gl.fertilize_plot(user, 0, 1000)
+    assert cut == 0 and "đã bón" in err
+    # Phân cap -2h: cây gỗ thần 48h chỉ rút 2h, không hơn.
+    farm["seeds"]["go_than"] = 1
+    assert gl.plant(user, "go_than", 1000) is None
+    cut, err = gl.fertilize_plot(user, 1, 1000)
+    assert err is None and cut == gl.FERTILIZER_CAP
+    # Trạng thái + tiến trình, kể cả plot cũ chỉ có {crop, ready}.
+    assert gl.plot_state(plot, 2000) == "growing"
+    assert gl.plot_state(plot, 2296) == "ripe"
+    assert gl.plot_state(plot, 2296 + gl.WILT_AFTER) == "wilted"
+    old = {"crop": "lua", "ready": 1300}
+    assert gl.plot_progress(old, 1150) == 0.5
+    assert gl.plot_state(old, 1300) == "ripe"
+    # Thu hoạch cây héo: ngô yield 2 -> 1; cây chưa chín ở lại.
+    got = gl.harvest(user, 2296 + gl.WILT_AFTER)
+    assert got == {"ngo": 1} and len(farm["plots"]) == 1
+    # Bán hết: giá trị xem trước khớp tiền nhận, kho trống sau bán.
+    assert gl.sell_value(user) == 750
+    assert gl.sell_crops(user) == 750
+    assert user["gold"] == 9_750 and gl.sell_value(user) == 0
+    # Mua đất vẫn 1 ticket, mua phân quá tiền bị chặn.
+    assert gl.buy_land_ticket(user) is None and farm["land"] == 4
+    assert gl.buy_fertilizer(user, 999) is not None
+
+
 def test_meono_favor_nope_combo_attack_surrender():
     from inky import games_logic as gl
     import random

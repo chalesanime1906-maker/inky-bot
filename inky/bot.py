@@ -251,11 +251,8 @@ class InkyBot(commands.Bot):
         # Mines: nút dispatch qua DynamicItem MineCellButton/
         # MineCashButton (custom_id chứa game_id), không add_view
         # MinesView để tránh dispatch đôi defer trùng.
-        self.add_view(FarmView(games, 0))
-        self.add_view(FarmPlantView(games, 0, [("lua", 1)]))
-        self.add_view(FarmUprootView(
-            games, 0, [{"crop": "lua", "ready": 0}]))
-        self.add_view(FarmShopView(games, 0))
+        # Farm: nút/select là DynamicItem (owner trong custom_id),
+        # không add_view FarmView/Shop/Select để tránh dispatch đôi.
         self.add_view(LixiView(games))
         self.add_view(AnxinView(games))
         # FarmHelp nút là DynamicItem (add_dynamic_items dưới): đăng
