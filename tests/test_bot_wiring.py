@@ -347,6 +347,23 @@ def test_noitu_locked_word_message_no_cross_no_gold():
     assert sent[-1] == ("Từ **loài người** đã dùng rồi, đợi thêm "
                         "**20 ván** nữa mới dùng lại được!")
     assert marks == [True]
+    # Cặp đảo trong cùng ván: mật ong đã dùng -> ong mật báo khóa 20
+    # ván, không tick/X, không Gold, âm chờ ong giữ nguyên.
+    bot.store.put("games", "910203", {
+        "mode": "vn", "game_no": 3, "waiting": "ong",
+        "used": ["mật ong"], "last": 910014, "chain": 1})
+    bot.store.put("noitu_history", "910203:vn", {
+        "game_no": 3, "active": True, "last_used": {"mật ong": 3}})
+    asyncio.run(neko.on_message(msg(910203, 910015, "ong mật")))
+    assert sent[-1] == ("Từ **ong mật** đã dùng rồi, đợi thêm "
+                        "**20 ván** nữa mới dùng lại được!")
+    assert marks == [True]
+    assert bot.store.user(910015).get("gold", 0) == 0
+    assert bot.store.get("games", "910203")["waiting"] == "ong"
+    # Từ thường họ ong mới bổ sung vẫn tick +300 như cũ.
+    asyncio.run(neko.on_message(msg(910203, 910015, "ong con")))
+    assert marks == [True, True]
+    assert bot.store.user(910015)["gold"] == 300
 
 
 def test_noitu_wrong_start_cross_and_neko_reminder():
