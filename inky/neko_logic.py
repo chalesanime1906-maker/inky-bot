@@ -60,17 +60,19 @@ def reward_noitu_move(user: dict, won: bool = False, mode: str = "vn") -> int:
     return reward
 
 
-def ranking_rows(users, game: str, limit: int = 20):
+def ranking_rows(users, game: str, limit: int = 20, exclude_ids=()):
     """Top người chơi một game: [(user_id, wins, total|None)] xếp theo Wins.
 
     game: "vn" nối từ Việt, "en" Word Chain, "vua" Vua Tiếng Việt
     (chỉ Wins, total None). Dữ liệu cũ chưa tách VN/EN tính vào VN.
-    Chỉ lấy người có Wins hoặc Total > 0.
+    Chỉ lấy người có Wins hoặc Total > 0. `exclude_ids` loại chính bot
+    Inky khỏi mọi bảng (bot có thể có stats do test/chơi hộ).
     """
+    excluded = {str(i) for i in exclude_ids}
     rows = []
     for u in users:
         uid = str(u.get("_id", ""))
-        if not uid.isdigit():
+        if not uid.isdigit() or uid in excluded:
             continue
         if game == "vua":
             wins = int(u.get("vua_round_wins", 0) or u.get("vua_wins", 0))

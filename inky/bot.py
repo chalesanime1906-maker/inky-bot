@@ -21,6 +21,20 @@ INVITE_URL = ("https://discord.com/oauth2/authorize"
               "&scope=bot+applications.commands&permissions=379968")
 HELP_RED = discord.Color.red()
 
+# Heading chính từng mục help kiểu Neko: chọn mục nào đổi heading mục đó,
+# không giữ heading trang đầu cho mọi mục.
+HELP_HEADINGS = {
+    "minigame": "# 🎮 Các Game Minigame & Casino",
+    "noitu": "# 🔮 Hướng dẫn chơi nối từ",
+    "vua": "# 🔮 Vua Tiếng Việt",
+    "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
+    "gold": "# 🔮 Hướng dẫn kiếm Gold",
+    "baucua": "# 🔮 Game Bầu Cua",
+    "xuxi": "# 🔮 Game Xù xi",
+    "khac": "# 🔮 Tính năng khác",
+    "bot": "# 🔮 Thông tin BOT",
+}
+
 # (value, nhãn select, mô tả select, nội dung embed mục)
 HELP_CATEGORIES = [
     ("minigame", "Minigame & Casino", "Tài xỉu, blackjack, slot, lật xu...",
@@ -100,11 +114,12 @@ def help_home_embed() -> discord.Embed:
 
 
 def help_category_embed(value: str) -> discord.Embed:
-    """Embed một mục help, vẫn viền đỏ + heading như trang đầu."""
+    """Embed một mục help: viền đỏ, heading chính đổi theo mục kiểu Neko."""
     for key, label, _desc, body in HELP_CATEGORIES:
         if key == value:
+            heading = HELP_HEADINGS.get(key, f"# 🔮 {label}")
             e = discord.Embed(
-                description=f"# 🔮 Hướng dẫn sử dụng BOT\n## {label}\n{body}",
+                description=f"{heading}\n{body}",
                 color=HELP_RED)
             e.set_footer(text="✿ Động Yan của Inky ♡")
             return e

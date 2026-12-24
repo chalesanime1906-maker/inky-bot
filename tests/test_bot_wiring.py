@@ -930,7 +930,19 @@ def test_help_board_neko_style():
     assert all(o.emoji is None and o.description for o in select.options)
     bodies = {k: help_category_embed(k).description
               for k, _l, _d, _b in HELP_CATEGORIES}
-    assert all(b.startswith("# 🔮 Hướng dẫn sử dụng BOT") for b in bodies.values())
+    # Heading chính đổi theo mục kiểu Neko, không giữ heading trang đầu
+    headings = {k: b.splitlines()[0] for k, b in bodies.items()}
+    assert headings == {
+        "minigame": "# 🎮 Các Game Minigame & Casino",
+        "noitu": "# 🔮 Hướng dẫn chơi nối từ",
+        "vua": "# 🔮 Vua Tiếng Việt",
+        "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
+        "gold": "# 🔮 Hướng dẫn kiếm Gold",
+        "baucua": "# 🔮 Game Bầu Cua",
+        "xuxi": "# 🔮 Game Xù xi",
+        "khac": "# 🔮 Tính năng khác",
+        "bot": "# 🔮 Thông tin BOT"}
+    assert all("Hướng dẫn sử dụng BOT" not in b for b in bodies.values())
     assert "+300 Gold" in bodies["noitu"] and "1.600" in bodies["noitu"]
     assert "+500 Gold" in bodies["vua"]
     for cmd in ("iydaily", "iybal", "iygive", "iyme"):
@@ -977,6 +989,10 @@ def test_joined_iy_prefix_parse():
 def test_rank_board_neko_style():
     from inky.cogs_neko import RANK_BLUE, RankView, rank_embed
     users = [
+        # Chính bot Inky stats cao nhất cũng phải bị loại mọi bảng
+        {"_id": "1585208511174938647", "noitu_vn_wins": 99,
+         "noitu_vn_moves": 999, "wc_wins": 99, "wc_moves": 999,
+         "vua_round_wins": 99},
         {"_id": "111", "noitu_vn_wins": 3, "noitu_vn_moves": 40,
          "wc_wins": 1, "wc_moves": 9, "vua_round_wins": 7},
         {"_id": "222", "noitu_wins": 5, "noitu_moves": 60,
@@ -998,6 +1014,10 @@ def test_rank_board_neko_style():
         "1. <@111> - Wins: 7", "2. <@222> - Wins: 2"]
     assert "Total" not in vua.description
     assert rank_embed([], "vn").description == "Chưa có dữ liệu xếp hạng."
+    for game in ("vn", "en", "vua"):
+        assert "1585208511174938647" not in rank_embed(users, game).description
+    # id bot truyền thêm (đổi app) cũng bị loại
+    assert "111" not in rank_embed(users, "vn", exclude_ids={111}).description
     # Top 20, không huy chương/bold
     many = [{"_id": str(1000 + i), "noitu_vn_wins": i,
              "noitu_vn_moves": i} for i in range(1, 26)]

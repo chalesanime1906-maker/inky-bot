@@ -79,15 +79,17 @@ RANK_GAMES = [
 ]
 
 
-def rank_embed(users, game: str = "vn") -> discord.Embed:
+def rank_embed(users, game: str = "vn", exclude_ids=()) -> discord.Embed:
     """Bảng rank kiểu nrank Neko: top 20, dòng '1. <@id> - Wins: X, Total: Y'.
 
     Không huy chương/bold/phân trang; Vua chỉ Wins không Total;
     chưa có dữ liệu thì danh sách trống gọn. Footer là timestamp.
+    Luôn loại chính bot Inky (BOT_USER_ID + id truyền thêm) khỏi bảng.
     """
+    exclude_ids = {config.BOT_USER_ID, *exclude_ids}
     label = next(lbl for key, lbl, _d in RANK_GAMES if key == game)
     lines = []
-    for i, (uid, wins, total) in enumerate(nk.ranking_rows(users, game), 1):
+    for i, (uid, wins, total) in enumerate(nk.ranking_rows(users, game, exclude_ids=exclude_ids), 1):
         line = f"{i}. <@{uid}> - Wins: {wins}"
         if total is not None:
             line += f", Total: {total}"
@@ -119,7 +121,8 @@ class RankView(discord.ui.View):
                 ephemeral=True)
         game = interaction.data["values"][0]
         await interaction.response.edit_message(
-            embed=rank_embed(self.cog.store.list_all("users"), game),
+            embed=rank_embed(self.cog.store.list_all("users"), game,
+                             exclude_ids={self.cog.bot.user.id} if self.cog.bot.user else ()),
             view=self)
 
 
@@ -314,7 +317,8 @@ class Neko(commands.Cog):
                              description="Bảng xếp hạng nối từ / Vua Tiếng Việt")
     async def rank(self, ctx):
         await ctx.send(
-            embed=rank_embed(self.store.list_all("users"), "vn"),
+            embed=rank_embed(self.store.list_all("users"), "vn",
+                             exclude_ids={self.bot.user.id} if self.bot.user else ()),
             view=RankView(self, ctx.author.id))
 
     @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
