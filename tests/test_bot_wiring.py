@@ -286,3 +286,61 @@ def test_noitu_locked_word_message_no_cross_no_gold():
     assert sent[-1] == ("Từ **loài người** đã dùng rồi, đợi thêm "
                         "**20 ván** nữa mới dùng lại được!")
     assert marks == [True]
+
+
+def test_stop_bang_opens_new_noitu_game_and_stops_vua():
+    """stop!: kênh nối từ -> ván mới ngay (số ván +1, tránh từ khóa,
+    chống spam); kênh Vua đang chạy -> dừng Vua, không đụng nối từ."""
+    from inky.store import MemoryStore
+    import inky.cogs_neko as cn
+    bot = _ready_bot(); neko = bot.get_cog("Neko")
+    bot.store = neko.store = MemoryStore()
+    sent = []
+
+    def msg(channel_id, author_id, content):
+        async def send(text, **kwargs):
+            sent.append(text)
+        return SimpleNamespace(
+            author=SimpleNamespace(id=author_id, bot=False,
+                                   mention=f"<@{author_id}>"),
+            guild=SimpleNamespace(emojis=[]),
+            channel=SimpleNamespace(id=channel_id, send=send),
+            content=content)
+
+    seen_exclude = []
+    real_opening = cn.nk.vn_opening
+    cn.nk.vn_opening = lambda exclude=None: (
+        seen_exclude.append(set(exclude or ())) or "mở đầu")
+    try:
+        bot.store.put("games", "910301", {
+            "mode": "vn", "game_no": 5, "waiting": "loài",
+            "used": ["chủng loài"], "last": 910021, "chain": 3})
+        bot.store.put("noitu_history", "910301:vn", {
+            "game_no": 5, "active": True,
+            "last_used": {"từ khóa": 5, "chủng loài": 5}})
+        asyncio.run(neko.on_message(msg(910301, 910021, "stop!")))
+        assert sent == ["Lượt mới: **mở đầu** — nối **đầu**"]
+        doc = bot.store.get("games", "910301")
+        assert doc["game_no"] == 6 and doc["waiting"] == "đầu"
+        assert doc["used"] == ["mở đầu"] and doc["last"] is None
+        assert "từ khóa" in seen_exclude[0]  # từ mở tránh khóa 20 ván
+        hist = bot.store.get("noitu_history", "910301:vn")
+        assert hist["game_no"] == 6 and hist["active"] is True
+        assert hist["last_used"]["mở đầu"] == 6
+        # Spam stop! ngay sau: bỏ qua, không đổi ván tiếp, không nhắn thêm.
+        asyncio.run(neko.on_message(msg(910301, 910022, "stop!")))
+        assert len(sent) == 1
+        assert bot.store.get("games", "910301")["game_no"] == 6
+        # Kênh không có ván: stop! im lặng, không tự mở ván.
+        asyncio.run(neko.on_message(msg(910302, 910021, "stop!")))
+        assert len(sent) == 1
+        assert bot.store.get("games", "910302") is None
+        # Vua đang chạy (kể cả kênh cũng có nối từ): stop! dừng Vua trước,
+        # ván nối từ giữ nguyên; stop! lần nữa mới đổi ván nối từ.
+        neko._vua[910301] = {"round": 1, "scores": {}, "answer": "loài người"}
+        asyncio.run(neko.on_message(msg(910301, 910021, "stop!")))
+        assert sent[-1] == "Đã dừng Vua Tiếng Việt."
+        assert 910301 not in neko._vua
+        assert bot.store.get("games", "910301")["game_no"] == 6
+    finally:
+        cn.nk.vn_opening = real_opening

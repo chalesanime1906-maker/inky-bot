@@ -15,7 +15,8 @@ HELP_FIELDS = [
     ("Thống kê", "`/stats` • `/yt`", True),
     ("Cộng đồng", "`/confess` • `/birthday` • `/birthdays`", True),
     ("Nối từ & Vua Tiếng Việt",
-     "`/noitu start` • `/noitu english` • `start!` Vua Tiếng Việt", True),
+     "`/noitu start` • `/noitu english` • `stop!` đổi ván nối từ mới\n"
+     "`start!` Vua Tiếng Việt • `stop!` dừng Vua", True),
     ("Gold & tài xỉu",
      "`/daily` • `/bal` • `/give @user <số>` • `/me` • `/taixiu` • `/goldtop`\nDự phòng: `iy daily` • `iy bal` • `iy give @user <số>` • `iy taixiu`", True),
     ("Khác", "`/snipe` • `/tag` • `/ping`", True),

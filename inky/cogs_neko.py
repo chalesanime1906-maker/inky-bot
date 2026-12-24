@@ -129,6 +129,7 @@ class Neko(commands.Cog):
         self._vua: dict[int, dict] = {}
         self._rooms: dict[str, asyncio.Task] = {}
         self._game_locks: dict[int, asyncio.Lock] = {}
+        self._stop_until: dict[int, float] = {}  # chống spam stop! đổi ván
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
@@ -553,7 +554,8 @@ class Neko(commands.Cog):
                            invoke_without_command=True)
     async def noitu(self, ctx):
         await ctx.send("`/noitu start` nối từ tiếng Việt, `/noitu english` "
-                       "nối từ tiếng Anh, `/noitu stop` dừng, `/goiy <âm>` gợi ý.")
+                       "nối từ tiếng Anh, gõ `stop!` đổi ván mới ngay, "
+                       "`/goiy <âm>` gợi ý.")
 
     @noitu.command(name="start", description="Bắt đầu ván nối từ tiếng Việt")
     async def noitu_start(self, ctx):
@@ -564,15 +566,12 @@ class Neko(commands.Cog):
         opening = self._begin_game(ctx.channel.id, "en")
         await ctx.send(f"**{opening}** — **{opening[-1]}**")
 
-    @noitu.command(name="stop", description="Dừng ván nối từ")
+    @noitu.command(name="stop", description="Đổi sang ván nối từ mới")
     async def noitu_stop(self, ctx):
-        doc = self.store.get("games", str(ctx.channel.id))
-        if doc:  # giữ lịch sử khóa 20 ván, chỉ đánh dấu ván đã kết thúc
-            hist = self._load_history(ctx.channel.id, doc["mode"], doc)
-            hist["active"] = False
-            self._save_history(ctx.channel.id, doc["mode"], hist)
-        self.store.delete("games", str(ctx.channel.id))
-        await ctx.send("Đã dừng ván nối từ.")
+        # Tương thích lệnh cũ: như gõ stop!, mở ngay từ mới nối luôn.
+        if not await self._restart_noitu(ctx.channel):
+            await ctx.send("Chưa có ván nối từ nào ở kênh này. "
+                           "Gõ `/noitu start` để mở ván nhé.")
 
     @commands.hybrid_command(name="goiy", description="Gợi ý từ nối từ")
     async def goiy(self, ctx, syllable: str):
@@ -625,6 +624,30 @@ class Neko(commands.Cog):
         opening = self._begin_game(channel.id, "vn")
         await channel.send(f"**{opening}**\nNối **{opening.split()[1]}**")
         return opening
+
+    async def _restart_noitu(self, channel) -> bool:
+        """stop!: kết thúc ván hiện tại, mở ngay từ mới cùng mode.
+
+        _begin_game tăng số ván và tránh từ đang khóa 20 ván. Chống spam:
+        mỗi kênh chỉ đổi ván bằng stop! một lần trong 10 giây, lần gõ
+        dồn dập trong lúc chờ bị bỏ qua im lặng. Trả False nếu kênh
+        không có ván nối từ đang active.
+        """
+        lock = self._game_locks.setdefault(channel.id, asyncio.Lock())
+        async with lock:
+            doc = self.store.get("games", str(channel.id))
+            if not doc:
+                return False
+            now = time.monotonic()
+            if now < self._stop_until.get(channel.id, 0):
+                return True  # vừa đổi ván xong, bỏ qua stop! spam
+            self._stop_until[channel.id] = now + 10
+            mode = doc["mode"]
+            opening = self._begin_game(channel.id, mode)
+            nxt = (f"**{opening}** — **{opening[-1]}**" if mode == "en"
+                   else f"**{opening}** — nối **{opening.split()[1]}**")
+            await channel.send(f"Lượt mới: {nxt}")
+            return True
 
     async def _win(self, message, word, mode):
         user = self._user(message.author.id)
@@ -718,6 +741,16 @@ class Neko(commands.Cog):
         content = message.content.strip()
         if content.lower() == "start!":
             return await self._start_vua(message.channel)
+        if content.lower() == "stop!":
+            # Phân biệt theo ván đang active trong kênh: Vua đang chạy
+            # thì stop! dừng Vua; không thì đổi ván nối từ mới ngay,
+            # không cần start!//noitu start.
+            if message.channel.id in self._vua:
+                self._vua.pop(message.channel.id, None)
+                return await message.channel.send(
+                    "Đã dừng Vua Tiếng Việt.")
+            await self._restart_noitu(message.channel)
+            return
         # Vua Tiếng Việt: đúng +500, sai im lặng.
         vua = self._vua.get(message.channel.id)
         if vua and vua.get("answer"):
