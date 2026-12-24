@@ -48,7 +48,7 @@ class Games(commands.Cog):
         return self.emoji.get(name, guild) if self.emoji else ""
 
     def gold(self, guild=None):
-        return self.em("yan7_gold", guild)
+        return self.em("yan8_gold", guild)
 
     def _user(self, uid):
         return self.store.user(uid)
@@ -304,7 +304,7 @@ class Games(commands.Cog):
         self._save(user)
         label = {"up": "Sấp", "ngua": "Ngửa"}
         await ctx.send(
-            f"{self.em('yan7_gold', ctx.guild)} Xu ra **{label[result]}**! "
+            f"{self.em('yan8_gold', ctx.guild)} Xu ra **{label[result]}**! "
             f"{ctx.author.mention} "
             + (f"thắng **+{amount:,}** {self.gold(ctx.guild)}"
                if won else

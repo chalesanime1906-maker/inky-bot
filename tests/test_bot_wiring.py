@@ -111,11 +111,13 @@ def test_animated_emoji_files_and_names():
     from PIL import Image
     from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
     d = _P("inky/assets/emoji")
-    for name in ("yan5_roll", "yan5_shake", "yan5_spin"):
+    for name in ("yan8_gold", "yan5_roll", "yan5_shake", "yan5_spin"):
         assert name in ANIMATED_EMOJI and name in EMOJI_FALLBACK
         im = Image.open(d / f"{name}.gif")
         assert getattr(im, "n_frames", 1) > 5
         assert (d / f"{name}.gif").stat().st_size < 256_000
+    assert Image.open(d / "yan8_gold.gif").size == (128, 128)
+    assert not (d / "yan7_gold.png").exists()
     assert not (d / "inky_loading.gif").exists()
 
 

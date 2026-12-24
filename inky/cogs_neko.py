@@ -21,9 +21,9 @@ from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel
 
 EMOJI_FALLBACK = {name: "" for name in (
-    "yan7_gold", "yan5_bag", "yan6_tick", "yan6_cross", "yan5_spin", "yan5_dice", "yan5_roll", "yan5_shake", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan5_nai", "yan5_bau", "yan5_ga", "yan5_ca", "yan5_cua", "yan5_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
+    "yan8_gold", "yan5_bag", "yan6_tick", "yan6_cross", "yan5_spin", "yan5_dice", "yan5_roll", "yan5_shake", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan5_nai", "yan5_bau", "yan5_ga", "yan5_ca", "yan5_cua", "yan5_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
 EMOJI_FALLBACK.update({f"yan6_dice{i}": "" for i in range(1, 7)})
-ANIMATED_EMOJI = {"yan5_spin", "yan5_roll", "yan5_shake",
+ANIMATED_EMOJI = {"yan8_gold", "yan5_spin", "yan5_roll", "yan5_shake",
                   "yan6_tick", "yan6_cross", "yan5_coin"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
@@ -135,7 +135,7 @@ class Neko(commands.Cog):
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
-        return self.emoji.get("yan7_gold", guild)
+        return self.emoji.get("yan8_gold", guild)
 
     def _user(self, user_id: int) -> dict:
         return self.store.user(user_id)
