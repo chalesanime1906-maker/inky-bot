@@ -143,16 +143,18 @@ def test_neko_layout_embeds_and_buttons():
     e = neko.taixiu_embed(room)
     assert e.title.endswith("Tài Xỉu Inky ✿ Nhà cái Châu Á")
     assert [f.name for f in e.fields] == [
-        "🎲 Các cửa cược", "💰 Mức cược", "⏳ Thời gian",
+        "🎲 Các cửa cược", "💰 Mức cược", "⏳ Đếm ngược",
         "🏆 Tỉ lệ trả thưởng", "⚠️ Lưu ý"]
+    assert "**45 giây**" in e.fields[2].value
     assert "Tài Xỉu" in e.footer.text
     locked = neko.taixiu_embed(room, locked=True)
     assert locked.title.endswith("Tài Xỉu Inky · Đã khóa cược")
     be = games.baucua_embed(room)
     assert "Bầu Cua Inky" in be.title
     assert [f.name for f in be.fields] == [
-        "🎲 Sáu con", "💰 Mức cược", "⏳ Thời gian",
+        "🎲 Sáu con", "💰 Mức cược", "⏳ Đếm ngược",
         "🏆 Trả thưởng", "⚠️ Lưu ý"]
+    assert "**30 giây**" in be.fields[2].value
     assert "Bầu Cua" in be.footer.text
     assert games.baucua_embed(room, locked=True).title.endswith(
         "Bầu Cua Inky · Đã khóa cược")
@@ -1471,3 +1473,120 @@ def test_persistent_views_survive_restart_simulation():
     from inky.cogs_games import DYNAMIC_ITEMS
     assert len(DYNAMIC_ITEMS) == 7
     assert all(issubclass(c, _d.ui.DynamicItem) for c in DYNAMIC_ITEMS)
+
+
+def test_countdown_and_reveal_inside_room_embed():
+    """Đếm ngược + GIF lăn + reveal 1-2-3 nằm trong embed phòng tài
+    xỉu/bầu cua; không tin rời ngoài embed, tin rời cũ bị xóa, tổng
+    kết reply vào tin phòng."""
+    import asyncio as _a
+    import time as _t
+    from pathlib import Path as _P
+    from inky.store import MemoryStore
+    for name in ("inky/cogs_neko.py", "inky/cogs_games.py"):
+        src = _P(name).read_text()
+        assert 'f"Đếm ngược:' not in src  # không gửi tin đếm ngược rời
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    bot.store = games.store = neko.store = MemoryStore()
+    neko.emoji.app.update({
+        "yan13_dice": "<a:yan13_dice:1>",
+        "yan14_baucua_roll": "<a:yan14_baucua_roll:2>",
+        **{f"yan12_dice{i}": f"<:dice{i}:{10 + i}>" for i in range(1, 7)},
+        **{f"yan12_{c}": f"<:{c}:2{i}>" for i, c in enumerate(
+            ("nai", "bau", "ga", "ca", "cua", "tom"))}})
+
+    # Embed mở: field đếm ngược có số giây + 3 GIF lăn.
+    room = {"deadline": _t.time() + 45, "bets": []}
+    e = neko.taixiu_embed(room, left=10)
+    cd = next(f for f in e.fields if f.name == "⏳ Đếm ngược")
+    assert "**10 giây**" in cd.value
+    assert cd.value.count("<a:yan13_dice:1>") == 3
+    be = games.baucua_embed(room, left=9)
+    cd = next(f for f in be.fields if f.name == "⏳ Đếm ngược")
+    assert "**9 giây**" in cd.value
+    assert cd.value.count("<a:yan14_baucua_roll:2>") == 3
+    locked = neko.taixiu_embed(room, locked=True, reveal="A B C = **9**")
+    assert "A B C = **9**" in locked.fields[0].value
+    assert "**0 giây**" in locked.fields[0].value
+
+    class FakeMsg:
+        def __init__(self, mid):
+            self.id = mid
+            self.edits = []
+            self.deleted = False
+
+        async def edit(self, **kw):
+            self.edits.append(kw)
+
+        async def delete(self):
+            self.deleted = True
+
+    class FakeChannel:
+        id = 70001
+        guild = SimpleNamespace(id=70002)
+
+        def __init__(self, msgs):
+            self.msgs = msgs
+            self.sent = []
+
+        async def fetch_message(self, mid):
+            return self.msgs[mid]
+
+        async def send(self, content, **kw):
+            self.sent.append((content, kw))
+            return SimpleNamespace(id=79999)
+
+    async def scenario():
+        # --- Tài xỉu: phòng cũ còn tin rời, chốt sửa embed phòng ---
+        msgs = {7100: FakeMsg(7100), 7101: FakeMsg(7101),
+                7102: FakeMsg(7102)}
+        channel = FakeChannel(msgs)
+        bot.get_channel = lambda cid: channel
+        neko.store.put("taixiu_rooms", "tx1", {
+            "channel_id": 70001, "message_id": 7100,
+            "countdown_id": 7101, "dice_id": 7102, "status": "open",
+            "deadline": _t.time(), "bets": []})
+        await neko._lock_and_roll("tx1")
+        assert msgs[7101].deleted and msgs[7102].deleted  # tin rời cũ
+        edits = msgs[7100].edits
+        assert len(edits) == 4  # khóa + reveal 1/2/3, đều sửa embed
+        assert all("embed" in kw and "content" not in kw
+                   for kw in edits)
+        assert all(b.disabled for b in edits[0]["view"].children)
+        fields = [kw["embed"].fields[0].value for kw in edits]
+        assert fields[0].count("<a:yan13_dice:1>") == 3
+        assert fields[1].count("<a:yan13_dice:1>") == 2
+        assert fields[2].count("<a:yan13_dice:1>") == 1
+        assert "<a:yan13_dice:1>" not in fields[3]
+        assert " = **" in fields[3]  # tổng ở khung cuối
+        assert neko.store.get("taixiu_rooms", "tx1") is None
+        content, kw = channel.sent[0]
+        assert kw["reference"].message_id == 7100  # reply tin phòng
+
+        # --- Bầu cua: tương tự ---
+        msgs = {7200: FakeMsg(7200), 7201: FakeMsg(7201),
+                7202: FakeMsg(7202)}
+        channel = FakeChannel(msgs)
+        bot.get_channel = lambda cid: channel
+        games.store.put("baucua_rooms", "bc1", {
+            "channel_id": 70001, "message_id": 7200,
+            "countdown_id": 7201, "dice_id": 7202, "status": "open",
+            "deadline": _t.time(), "bets": []})
+        await games._baucua_roll("bc1")
+        assert msgs[7201].deleted and msgs[7202].deleted
+        edits = msgs[7200].edits
+        assert len(edits) == 4
+        assert all("embed" in kw and "content" not in kw
+                   for kw in edits)
+        assert all(b.disabled for b in edits[0]["view"].children)
+        fields = [kw["embed"].fields[0].value for kw in edits]
+        assert fields[0].count("<a:yan14_baucua_roll:2>") == 3
+        assert fields[1].count("<a:yan14_baucua_roll:2>") == 2
+        assert fields[2].count("<a:yan14_baucua_roll:2>") == 1
+        assert "<a:yan14_baucua_roll:2>" not in fields[3]
+        assert games.store.get("baucua_rooms", "bc1") is None
+        content, kw = channel.sent[0]
+        assert kw["reference"].message_id == 7200
+
+    _a.run(scenario())

@@ -152,12 +152,19 @@ async def countdown_ticks(deadline, duration, on_tick, *,
 
 
 async def reveal_steps(message, frames, delay=0.9):
-    """Edit tin mở từng ô cách nhau ~0,9s; lỗi edit trả False để fallback."""
+    """Edit tin mở từng ô cách nhau ~0,9s; lỗi edit trả False để fallback.
+
+    Frame là chuỗi thì sửa content, frame là Embed (có ``to_dict``)
+    thì sửa embed tại chỗ — nút bấm trên tin được giữ nguyên.
+    """
     for i, frame in enumerate(frames):
         if i:
             await asyncio.sleep(delay)
         try:
-            await message.edit(content=frame)
+            if isinstance(frame, str):
+                await message.edit(content=frame)
+            else:
+                await message.edit(embed=frame)
         except Exception:
             return False
     return True

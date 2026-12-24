@@ -287,16 +287,19 @@ class Games(commands.Cog):
         room = {"channel_id": ctx.channel.id, "status": "open",
                 "deadline": time.time() + gl.BAUCUA_SECONDS, "bets": []}
         self.store.put("baucua_rooms", room_id, room)
-        msg = await ctx.send(embed=self.baucua_embed(room, ctx.guild),
-                             view=BauCuaView(self, ctx.guild))
-        countdown = await ctx.send(f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
-        dice_msg = await ctx.send(self._baucua_shake(ctx.guild))
-        room.update(message_id=msg.id, countdown_id=countdown.id,
-                    dice_id=dice_msg.id)
+        # Đếm ngược + 3 GIF lăn nằm trong embed phòng, không tin rời.
+        msg = await ctx.send(
+            embed=self.baucua_embed(room, ctx.guild,
+                                    left=gl.BAUCUA_SECONDS),
+            view=BauCuaView(self, ctx.guild))
+        room.update(message_id=msg.id)
+        room.pop("countdown_id", None)
+        room.pop("dice_id", None)
         self.store.put("baucua_rooms", room_id, room)
         self._schedule(f"bc:{room_id}", self._baucua_countdown(room_id))
 
-    def baucua_embed(self, room, guild=None, locked=False):
+    def baucua_embed(self, room, guild=None, locked=False,
+                     left=None, reveal=None):
         cua = self.em("yan12_cua", guild)
         if locked:
             e = discord.Embed(
@@ -304,8 +307,16 @@ class Games(commands.Cog):
                 description="Đã hết thời gian đặt cược. Đang lắc "
                             "bầu cua...",
                 color=discord.Color.from_rgb(196, 181, 253))
+            e.add_field(
+                name="⏳ Đếm ngược",
+                value="**0 giây** — đã khóa cược\n"
+                      + (reveal or self._baucua_shake(guild)),
+                inline=False)
             e.set_footer(text="Chờ mở từng con 1-2-3 • Bầu Cua")
             return e
+        if left is None:
+            left = int(room.get("deadline", 0) - time.time())
+        left = max(0, min(gl.BAUCUA_SECONDS, left))
         faces = " ".join(
             f"{self.em('yan12_' + c, guild)} **{gl.BAUCUA_LABELS[c]}**"
             for c in gl.BAUCUA)
@@ -319,8 +330,10 @@ class Games(commands.Cog):
             value=f"Tối đa **{gl.BAUCUA_MAX_BET:,}** {self.gold(guild)}"
                   " / con",
             inline=True)
-        e.add_field(name="⏳ Thời gian", value="**30 giây**",
-                    inline=True)
+        e.add_field(
+            name="⏳ Đếm ngược",
+            value=f"**{left} giây**\n{self._baucua_shake(guild)}",
+            inline=True)
         e.add_field(
             name="🏆 Trả thưởng",
             value="Trúng **1/2/3** con nhận lại tiền cược "
@@ -372,29 +385,47 @@ class Games(commands.Cog):
             f"{self.em('yan12_' + choice, interaction.guild)} "
             f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
 
+    async def _delete_legacy_baucua_msgs(self, room, channel):
+        """Phòng cũ còn tin đếm ngược/GIF rời ngoài embed: xóa đi,
+        từ nay mọi thứ nằm trong embed phòng."""
+        for key in ("countdown_id", "dice_id"):
+            if room.get(key):
+                try:
+                    old = await channel.fetch_message(room[key])
+                    await old.delete()
+                except discord.HTTPException:
+                    pass
+                room.pop(key, None)
+
     async def _baucua_countdown(self, room_id):
         room = self.store.get("baucua_rooms", room_id)
         if not room or room.get("status") != "open":
             return
-        countdown_msg = None
+        channel = self.bot.get_channel(room["channel_id"])
+        if channel is not None and (room.get("countdown_id")
+                                    or room.get("dice_id")):
+            await self._delete_legacy_baucua_msgs(room, channel)
+            self.store.put("baucua_rooms", room_id, room)
+        room_msg = None
 
         async def tick(mark):
-            # Chỉ sửa tin đếm ngược; tin 3 GIF bầu cua chạy giữ nguyên.
-            nonlocal countdown_msg
+            # Sửa field đếm ngược ngay trong embed phòng; 3 GIF lăn
+            # trong embed giữ nguyên, không đụng tin nào khác.
+            nonlocal room_msg
             current = self.store.get("baucua_rooms", room_id)
             if not current or current.get("status") != "open":
                 return False
             channel = self.bot.get_channel(current["channel_id"])
-            if not channel or not current.get("countdown_id"):
+            if not channel or not current.get("message_id"):
                 return True
             try:
-                if countdown_msg is None:
-                    countdown_msg = await channel.fetch_message(
-                        current["countdown_id"])
-                await countdown_msg.edit(
-                    content=f"Đếm ngược: {mark} giây")
+                if room_msg is None:
+                    room_msg = await channel.fetch_message(
+                        current["message_id"])
+                await room_msg.edit(embed=self.baucua_embed(
+                    current, channel.guild, left=mark))
             except discord.HTTPException:
-                countdown_msg = None  # bỏ nhịp này, mốc sau thử lại
+                room_msg = None  # bỏ nhịp này, mốc sau thử lại
             return True
 
         # 5 giây/mốc tới 15, rồi 10, 9, ..., 1 từng giây.
@@ -417,45 +448,33 @@ class Games(commands.Cog):
         channel = self.bot.get_channel(room["channel_id"])
         if channel is None:
             return
+        await self._delete_legacy_baucua_msgs(room, channel)
+        # Khóa cược sửa embed phòng + disable nút; mở từng con 1-2-3
+        # ngay trong embed đó, không tin GIF rời nữa.
+        msg = None
         if room.get("message_id"):
             try:
                 msg = await channel.fetch_message(room["message_id"])
                 await msg.edit(
-                    embed=self.baucua_embed(room, channel.guild, locked=True),
+                    embed=self.baucua_embed(room, channel.guild,
+                                            locked=True),
                     view=BauCuaView(self, channel.guild, disabled=True))
             except discord.HTTPException:
-                pass
-        if room.get("countdown_id"):
-            try:
-                cd = await channel.fetch_message(room["countdown_id"])
-                await cd.delete()
-            except discord.HTTPException:
-                pass
-        loading = None
-        if room.get("dice_id"):
-            try:
-                loading = await channel.fetch_message(room["dice_id"])
-            except discord.HTTPException:
-                loading = None
-        if loading is None:
-            loading = await channel.send(
-                self._baucua_shake(channel.guild))
+                msg = None
         await asyncio.sleep(1)
         dice = [random.choice(gl.BAUCUA) for _ in range(3)]
         faces = [self.em("yan12_" + d, channel.guild) for d in dice]
         result = self.baucua_result(room, dice, channel.guild)
         roll = self.em("yan14_baucua_roll", channel.guild)
-        frames = util.reveal_frames(faces, roll)
-        if await util.reveal_steps(loading, frames):
+        frames = [self.baucua_embed(room, channel.guild, locked=True,
+                                     reveal=frame)
+                  for frame in util.reveal_frames(faces, roll)]
+        if msg is not None and await util.reveal_steps(msg, frames):
             # Tổng kết reply vào tin embed phòng bầu cua ở trên.
             await send_room_summary(
                 channel, room.get("message_id"),
                 "\n".join(result.split("\n")[1:]))
         else:
-            try:
-                await loading.delete()
-            except discord.HTTPException:
-                pass
             await send_room_summary(channel, room.get("message_id"),
                                     result)
         self.store.delete("baucua_rooms", room_id)
