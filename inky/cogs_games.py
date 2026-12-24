@@ -341,14 +341,17 @@ class Games(commands.Cog):
         (kể cả locked đang chốt; settled+summary_sent thì dọn)."""
         for coll, label in (("baucua_rooms", "bầu cua"),
                             ("taixiu_rooms", "tài xỉu"),
-                            ("xocdia_rooms", "xóc đĩa")):
+                            ("xocdia_rooms", "xóc đĩa"),
+                            ("nhacai_rooms", "tài xỉu nhà cái")):
             for room in self.store.list_all(coll):
                 if room.get("channel_id") != channel_id:
                     continue
-                if room.get("settled") and room.get("summary_sent"):
+                if coll != "nhacai_rooms" and room.get("settled") \
+                        and room.get("summary_sent"):
                     self.store.delete(coll, room["_id"])
                     continue
-                if room.get("status") in ("open", "locked"):
+                if room.get("status") in ("open", "locked",
+                                          "between"):
                     return label, room
         return None, None
 

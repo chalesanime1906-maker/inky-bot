@@ -74,3 +74,10 @@ Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn 
 - `yan22_vs.png`: versus (1983-versus), chữ VS đen viền xanh neon 128x128 — thách đấu/chơi lại.
 - `yan22_flag.gif`: peepowhiteflag (6092-peepowhiteflag), Pepe giơ cờ trắng 5 frame 128x128 — đầu hàng/từ chối.
 Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn lúc bot khởi động. Loại bỏ sau khi xem ảnh: x-mark là gạch chéo trắng trong ô đỏ (không ra chữ X), neonx nền đen, O là bóng xanh đặc/nhẫn kim cương/hành tinh/Cinnamoroll, cờ trắng ếch tí hon khó thấy ở size nút. Emoji.gg không có X/O animated đúng chủ thể + rõ ở size nhỏ nên X/O/VS/ô trống dùng bản tĩnh cùng bộ pastel, cờ trắng animated.
+
+## yan23_* — Tài xỉu nhà cái người chơi (emoji.gg, tải 2026-12-24, đã xem contact sheet + size nhỏ 32px)
+- `yan23_dealer.png`: gambling (64214-gambling), dealer anime nữ tại bàn casino đầy chip/máy slot, resize 128 — tiêu đề sòng nhà cái.
+- `yan23_table.png`: cardsndice (3869-cardsndice), xúc xắc đỏ + bài + chip vàng trên bàn, resize 128 — dòng nhà cái ôm quỹ/ván trống.
+- `yan23_chip.png`: roulette (318763-roulette), chip poker đen/đỏ hình bích rõ ở size nhỏ, resize 128 — quỹ/bảo chứng.
+- `yan23_chipstack.png`: royalcasinocrimsoncoin (966648-royalcasinocrimsoncoin), chồng chip đỏ 128x128 — nút đóng sòng/rút quỹ.
+Giữ nguyên artwork gốc, chỉ resize file lớn xuống 128; application emoji tự gắn lúc bot khởi động. Loại bỏ sau khi xem ảnh: casino là ảnh chụp người thật quanh bàn, jackpot là người thật, gamba là mặt người, cashstack là ví đỏ khó hiểu, dice đỏ trùng vai yan13.

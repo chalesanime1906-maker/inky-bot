@@ -46,7 +46,9 @@ EMOJI_FALLBACK.update({
     "yan21_trophy": "🏆", "yan21_crown": "👑",
     "yan21_confetti": "🎉",
     "yan22_x": "❌", "yan22_o": "⭕", "yan22_empty": "·",
-    "yan22_vs": "⚔️", "yan22_flag": "🏳️"})
+    "yan22_vs": "⚔️", "yan22_flag": "🏳️",
+    "yan23_dealer": "🎩", "yan23_table": "🎲",
+    "yan23_chip": "🪙", "yan23_chipstack": "🪙"})
 ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin",
                   "yan16_bc", "yan16_bc1",
@@ -541,14 +543,17 @@ class Neko(commands.Cog):
         """
         for coll, label in (("taixiu_rooms", "tài xỉu"),
                             ("baucua_rooms", "bầu cua"),
-                            ("xocdia_rooms", "xóc đĩa")):
+                            ("xocdia_rooms", "xóc đĩa"),
+                            ("nhacai_rooms", "tài xỉu nhà cái")):
             for room in self.store.list_all(coll):
                 if room.get("channel_id") != channel_id:
                     continue
-                if room.get("settled") and room.get("summary_sent"):
+                if coll != "nhacai_rooms" and room.get("settled") \
+                        and room.get("summary_sent"):
                     self.store.delete(coll, room["_id"])
                     continue
-                if room.get("status") in ("open", "locked"):
+                if room.get("status") in ("open", "locked",
+                                          "between"):
                     return label, room
         return None, None
 

@@ -701,14 +701,17 @@ class Minigames(commands.Cog):
     def _active_casino_room(self, channel_id):
         for coll, label in (("xocdia_rooms", "xóc đĩa"),
                             ("taixiu_rooms", "tài xỉu"),
-                            ("baucua_rooms", "bầu cua")):
+                            ("baucua_rooms", "bầu cua"),
+                            ("nhacai_rooms", "tài xỉu nhà cái")):
             for room in self.store.list_all(coll):
                 if room.get("channel_id") != channel_id:
                     continue
-                if room.get("settled") and room.get("summary_sent"):
+                if coll != "nhacai_rooms" and room.get("settled") \
+                        and room.get("summary_sent"):
                     self.store.delete(coll, room["_id"])
                     continue
-                if room.get("status") in ("open", "locked"):
+                if room.get("status") in ("open", "locked",
+                                          "between"):
                     return label, room
         return None, None
 

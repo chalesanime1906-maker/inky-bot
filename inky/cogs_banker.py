@@ -1,0 +1,851 @@
+"""Tài xỉu nhà cái người chơi: một người ôm quỹ làm cái, cả kênh
+cược chống nhà cái. Quỹ giữ ngay khi mở sòng, cược bảo chứng theo
+kịch bản trả nhiều nhất nên quỹ không bao giờ âm. Phòng dùng chung
+khóa 1 casino/kênh với tài xỉu/bầu cua/xóc đĩa bot. State bền trong
+``nhacai_rooms``: restart giữa quay/mở xúc xắc chốt tiếp không trả
+đôi, ván tiếp/đóng rút quỹ idempotent qua cờ paid/pool_applied/
+refunded.
+"""
+import asyncio
+import random
+import time
+import uuid
+
+import discord
+from discord.ext import commands
+
+from . import neko_logic as nk, util
+from .common import (BoardView, CasinoBalButton, _btn_emoji,
+                     ack_interaction, board_kwargs, casino_rows,
+                     casino_summary_embed, send_room_summary,
+                     text_board)
+
+POOL_MIN, POOL_MAX = 1_000, 1_000_000
+MAX_BET_CAP = 250_000
+ROUND_SECONDS = 45
+NEXT_DELAY = 10
+GOLD = discord.Color.from_rgb(252, 211, 77)
+RED = discord.Color.from_rgb(231, 76, 60)
+GREEN = discord.Color.from_rgb(46, 204, 113)
+GREY = discord.Color.from_rgb(127, 140, 141)
+
+
+def choice_wins_total(choice: str, total: int) -> bool:
+    """Cửa thắng theo tổng 3-18 (bão 3/18: Tài/Xỉu đều thua)."""
+    if choice == "tai":
+        return 11 <= total <= 17
+    if choice == "xiu":
+        return 4 <= total <= 10
+    if choice == "chan":
+        return total % 2 == 0
+    if choice == "le":
+        return total % 2 == 1
+    if choice.startswith("so"):
+        return total == int(choice[2:])
+    return False
+
+
+def payout_mult(choice: str) -> int:
+    return 11 if choice.startswith("so") else 2
+
+
+def worst_net_obligation(bets) -> int:
+    """Nghĩa vụ ròng xấu nhất nhà cái phải gánh: max theo tổng
+    3-18 của (tổng trả - tổng cược). Quỹ >= số này thì mọi kết
+    quả quỹ còn >= 0."""
+    stakes = sum(int(b["amount"]) for b in bets or [])
+    worst = -stakes
+    for total in range(3, 19):
+        payout = sum(int(b["amount"]) * payout_mult(b["choice"])
+                     for b in bets or []
+                     if choice_wins_total(b["choice"], total))
+        worst = max(worst, payout - stakes)
+    return worst
+
+
+def max_additional_bet(bets, pool: int, choice: str) -> int:
+    """Cược thêm tối đa vào ``choice`` mà quỹ vẫn bảo chứng nổi."""
+    stakes = sum(int(b["amount"]) for b in bets or [])
+    mult = payout_mult(choice)
+    cap = None
+    for total in range(3, 19):
+        if not choice_wins_total(choice, total):
+            continue
+        payout = sum(int(b["amount"]) * payout_mult(b["choice"])
+                     for b in bets or []
+                     if choice_wins_total(b["choice"], total))
+        # payout + mult*x - (stakes + x) <= pool
+        room = (pool + stakes - payout) // (mult - 1)
+        cap = room if cap is None else min(cap, room)
+    return max(0, cap if cap is not None else 0)
+
+
+class BankerBetModal(discord.ui.Modal):
+    def __init__(self, cog, room_id, choice):
+        super().__init__(title=f"Cược {nk.CHOICE_LABELS[choice]} "
+                               "chống nhà cái")
+        self.cog, self.room_id, self.choice = cog, room_id, choice
+        self.amount = discord.ui.TextInput(
+            label="Số Gold muốn cược", placeholder="vd 10000 hoặc 10k",
+            max_length=12, required=True)
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction):
+        await self.cog.place_bet(interaction, self.room_id,
+                                 self.choice, self.amount.value)
+
+
+class BankerBetButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_nhacai_bet:(?P<room>[a-z0-9]+):"
+                 r"(?P<choice>tai|xiu|chan|le|so\d+)"):
+    def __init__(self, room_id, choice, label, style, disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style, disabled=disabled,
+            custom_id=f"inky_nhacai_bet:{room_id}:{choice}"))
+        self.room_id, self.choice = room_id, choice
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["room"], match["choice"], item.label,
+                   item.style, item.disabled)
+
+    async def callback(self, interaction):
+        cog = interaction.client.get_cog("Banker")
+        room = cog.store.get("nhacai_rooms", self.room_id) if cog \
+            else None
+        if not room or room.get("status") != "open" \
+                or time.time() >= room.get("deadline", 0):
+            return await interaction.response.send_message(
+                "Sòng này khóa cược rồi.", ephemeral=True)
+        if interaction.user.id == room["banker_id"]:
+            return await interaction.response.send_message(
+                "Nhà cái không tự cược phòng mình được, ngồi ôm quỹ "
+                "thôi nhé.", ephemeral=True)
+        await interaction.response.send_modal(
+            BankerBetModal(cog, self.room_id, self.choice))
+
+
+class BankerActionButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_nhacai:(?P<action>roll|close|next):"
+                 r"(?P<room>[a-z0-9]+)"):
+    def __init__(self, action, room_id, label, style, emoji=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style, emoji=_btn_emoji(emoji),
+            disabled=disabled,
+            custom_id=f"inky_nhacai:{action}:{room_id}"))
+        self.action, self.room_id = action, room_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["action"], match["room"], item.label,
+                   item.style, disabled=item.disabled)
+
+    async def callback(self, interaction):
+        cog = interaction.client.get_cog("Banker")
+        if cog is None:
+            return await interaction.response.send_message(
+                "Bot chưa sẵn sàng, bấm lại sau nhé.", ephemeral=True)
+        await cog.action(interaction, self.action, self.room_id)
+
+
+BANKER_DYNAMIC_ITEMS = (BankerBetButton, BankerActionButton)
+
+
+class Banker(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+        self.store = bot.store
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._open_locks: dict[int, asyncio.Lock] = {}
+        self._settling: set[str] = set()
+
+    @property
+    def emoji(self):
+        neko = self.bot.get_cog("Neko")
+        return neko.emoji if neko else None
+
+    def em(self, name, guild=None):
+        return self.emoji.get(name, guild) if self.emoji else ""
+
+    def _gold(self, guild=None):
+        return self.em("yan8_gold", guild)
+
+    # -- khóa phòng casino chung kênh ---------------------------------
+    def _active_casino_room(self, channel_id):
+        for coll, label in (("nhacai_rooms", "tài xỉu nhà cái"),
+                            ("taixiu_rooms", "tài xỉu"),
+                            ("baucua_rooms", "bầu cua"),
+                            ("xocdia_rooms", "xóc đĩa")):
+            for room in self.store.list_all(coll):
+                if room.get("channel_id") != channel_id:
+                    continue
+                if coll != "nhacai_rooms" and room.get("settled") \
+                        and room.get("summary_sent"):
+                    self.store.delete(coll, room["_id"])
+                    continue
+                if room.get("status") in ("open", "locked", "between"):
+                    return label, room
+        return None, None
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        for room in self.store.list_all("nhacai_rooms"):
+            if room.get("status") == "closed":
+                if room.get("refunded"):
+                    self.store.delete("nhacai_rooms", room["_id"])
+                else:
+                    self._schedule(room["_id"])
+            elif room.get("status") in ("open", "locked", "between"):
+                self._schedule(room["_id"])
+
+    # -- lệnh mở sòng ---------------------------------------------------
+    @commands.hybrid_command(
+        name="nhacai",
+        description="Làm nhà cái tài xỉu ôm quỹ cho cả kênh cược")
+    @discord.app_commands.describe(
+        quy="Quỹ nhà cái 1.000-1.000.000 Gold (vd 100k)",
+        maxcuoc="Cược tối đa mỗi người/ván (mặc định 10% quỹ)")
+    async def nhacai(self, ctx, quy: str, maxcuoc: str = None):
+        async def reply(text):
+            await ctx.send(text, ephemeral=bool(ctx.interaction))
+
+        pool = nk.parse_add_money_amount(quy)
+        if pool is None or not POOL_MIN <= pool <= POOL_MAX:
+            return await reply(
+                f"Quỹ nhà cái từ **{POOL_MIN:,}** tới "
+                f"**{POOL_MAX:,}** Gold nhé, vd `iynhacai 100k`.")
+        if maxcuoc is None:
+            max_bet = max(30, min(MAX_BET_CAP, pool // 10))
+        else:
+            max_bet = nk.parse_add_money_amount(maxcuoc)
+            if max_bet is None or not 30 <= max_bet <= MAX_BET_CAP:
+                return await reply(
+                    f"Max cược mỗi người từ **30** tới "
+                    f"**{MAX_BET_CAP:,}** Gold nhé.")
+        user = self.store.user(ctx.author.id)
+        if nk.gold_of(user) < pool:
+            return await reply(
+                f"Không đủ Gold làm quỹ: cậu có "
+                f"**{nk.gold_of(user):,}**, quỹ cần **{pool:,}**.")
+        lock = self._open_locks.setdefault(ctx.channel.id,
+                                           asyncio.Lock())
+        async with lock:
+            label, room = self._active_casino_room(ctx.channel.id)
+            if room is not None:
+                link = ""
+                if room.get("message_id") and ctx.guild:
+                    link = (f"\nhttps://discord.com/channels/"
+                            f"{ctx.guild.id}/{ctx.channel.id}/"
+                            f"{room['message_id']}")
+                return await reply(
+                    f"{self.em('yan23_chip', ctx.guild)} Phòng "
+                    f"{label} đang chạy trong kênh này rồi, chờ "
+                    f"phòng đó xong đã nhé.{link}")
+            # Trừ quỹ ngay, lưu phòng trước khi gửi bảng: gửi lỗi
+            # thì hoàn quỹ, không mất tiền oan.
+            nk.add_gold(user, -pool)
+            self.store.save_user(user)
+            room_id = uuid.uuid4().hex[:10]
+            room = {
+                "channel_id": ctx.channel.id,
+                "guild_id": ctx.guild.id if ctx.guild else None,
+                "banker_id": ctx.author.id,
+                "pool": pool, "initial_pool": pool,
+                "max_bet": max_bet, "round": 1,
+                "status": "open", "phase": "open",
+                "bets": [], "deadline": time.time() + ROUND_SECONDS,
+                "empty_streak": 0, "close_after": False,
+                "dice": None, "paid": False, "pool_applied": False,
+                "summary_sent": False, "refunded": False,
+            }
+            self.store.put("nhacai_rooms", room_id, room)
+            try:
+                if ctx.interaction:
+                    await ctx.defer()
+                await self._send_round_board(ctx.channel, room,
+                                             send=ctx.send)
+            except Exception:
+                self.store.delete("nhacai_rooms", room_id)
+                user = self.store.user(ctx.author.id)
+                nk.add_gold(user, pool)
+                self.store.save_user(user)
+                return await reply(
+                    "Mở sòng lỗi, quỹ đã hoàn lại đủ nhé.")
+            self._schedule(room_id)
+
+    # -- bảng phòng -----------------------------------------------------
+    def board_embed(self, room, guild=None, locked=False):
+        dealer = self.em("yan23_dealer", guild)
+        chip = self.em("yan23_chip", guild)
+        table = self.em("yan23_table", guild)
+        gold = self._gold(guild)
+        total_bet = sum(int(b["amount"]) for b in room.get("bets", []))
+        oblig = max(0, worst_net_obligation(room.get("bets", [])))
+        if locked:
+            return discord.Embed(
+                title=f"# {dealer} TÀI XỈU NHÀ CÁI — ĐÃ KHÓA CƯỢC",
+                description=(
+                    f"Nhà cái <@{room['banker_id']}> đang mở bát "
+                    f"ván **{room['round']}**...\n"
+                    f"{chip} Quỹ **{room['pool']:,}** {gold} • "
+                    f"Tổng cược **{total_bet:,}** {gold}"),
+                color=RED)
+        left = int(room.get("deadline", 0))
+        desc = (
+            f"{table} Nhà cái **<@{room['banker_id']}>** ôm quỹ, "
+            f"cả kênh cược chống nhà cái!\n"
+            f"{chip} Quỹ còn **{room['pool']:,}** {gold} • "
+            f"Ván **{room['round']}** • Max cược/người "
+            f"**{room['max_bet']:,}** {gold}\n"
+            f"Tổng cược ván **{total_bet:,}** {gold} • Quỹ đang "
+            f"bảo chứng **{oblig:,}/{room['pool']:,}** {gold}\n"
+            f"⏳ Khóa cược <t:{left}:R> — chọn cửa bên dưới rồi "
+            f"nhập Gold.\n"
+            f"**Tài/Xỉu/Chẵn/Lẻ** thắng nhận **x2** • "
+            f"**Số cụ thể** thắng nhận **x11** (bão 3/18 Tài/Xỉu "
+            f"đều thua).")
+        if room.get("close_after"):
+            desc += ("\n🏁 Nhà cái đã báo **đóng sòng sau ván này**, "
+                     "cược ván cuối đi nhé!")
+        return discord.Embed(
+            title=f"# {dealer} TÀI XỈU NHÀ CÁI",
+            description=desc, color=GOLD)
+
+    def board_view(self, room, guild=None, disabled=False):
+        labels = {"xiu": "Xỉu", "tai": "Tài",
+                  "chan": "Chẵn", "le": "Lẻ"}
+        styles = {"xiu": discord.ButtonStyle.success,
+                  "tai": discord.ButtonStyle.success,
+                  "chan": discord.ButtonStyle.danger,
+                  "le": discord.ButtonStyle.danger}
+        grouped = [[] for _ in range(5)]
+        for choice in nk.TAIXIU_CHOICES:
+            row = 0 if choice in labels else 1 + (int(choice[2:]) - 3) // 4
+            grouped[row].append(BankerBetButton(
+                room["_id"], choice,
+                labels.get(choice) or f"Số {choice[2:]}",
+                styles.get(choice, discord.ButtonStyle.primary),
+                disabled=disabled))
+        has_bets = bool(room.get("bets"))
+        grouped.append([
+            BankerActionButton(
+                "roll", room["_id"], "Quay sớm",
+                discord.ButtonStyle.success,
+                emoji=self.em("yan13_dice", guild),
+                disabled=disabled or not has_bets),
+            BankerActionButton(
+                "close", room["_id"],
+                "Đóng sòng sau ván này" if has_bets else "Rút quỹ",
+                discord.ButtonStyle.danger,
+                emoji=self.em("yan23_chipstack", guild),
+                disabled=disabled),
+            CasinoBalButton(emoji=self.em("yan12_bag", guild)),
+        ])
+        return BoardView(timeout=None).set_board(
+            self.board_embed(room, guild, locked=disabled),
+            rows=grouped)
+
+    async def _send_round_board(self, channel, room, send=None):
+        send = send or channel.send
+        msg = await send(view=self.board_view(room, channel.guild))
+        roll = self.em("yan13_dice", channel.guild)
+        countdown = await channel.send(
+            f"Đếm ngược: {ROUND_SECONDS} giây")
+        dice_msg = await channel.send(f"{roll} {roll} {roll}")
+        room = self.store.get("nhacai_rooms", room["_id"]) or room
+        room.update(message_id=msg.id, countdown_id=countdown.id,
+                    dice_id=dice_msg.id)
+        self.store.put("nhacai_rooms", room["_id"], room)
+        return room
+
+    async def _edit_board(self, room, disabled=False):
+        channel = self.bot.get_channel(room["channel_id"])
+        if channel is None or not room.get("message_id"):
+            return None
+        try:
+            msg = await channel.fetch_message(room["message_id"])
+            await msg.edit(**board_kwargs(
+                self.board_view(room, channel.guild,
+                                disabled=disabled)))
+            return msg
+        except discord.HTTPException:
+            return None
+
+    # -- đặt cược -------------------------------------------------------
+    async def place_bet(self, interaction, room_id, choice, raw):
+        room = self.store.get("nhacai_rooms", room_id)
+        if not room or room.get("status") != "open" \
+                or time.time() >= room.get("deadline", 0):
+            return await interaction.response.send_message(
+                "Sòng này khóa cược rồi.", ephemeral=True)
+        if interaction.user.id == room["banker_id"]:
+            return await interaction.response.send_message(
+                "Nhà cái không tự cược phòng mình được.",
+                ephemeral=True)
+        amount = nk.parse_add_money_amount(raw)
+        if amount is None or amount <= 0:
+            return await interaction.response.send_message(
+                "Nhập số Gold nguyên nhé, vd `10000` hoặc `10k`.",
+                ephemeral=True)
+        mine = sum(int(b["amount"]) for b in room.get("bets", [])
+                   if b["user_id"] == interaction.user.id)
+        if mine + amount > room["max_bet"]:
+            return await interaction.response.send_message(
+                f"Ván này mỗi người cược tối đa "
+                f"**{room['max_bet']:,}** Gold, cậu đã cược "
+                f"**{mine:,}** rồi.", ephemeral=True)
+        cover = max_additional_bet(room.get("bets", []),
+                                   room["pool"], choice)
+        if amount > cover:
+            return await interaction.response.send_message(
+                f"Quỹ nhà cái không bảo chứng nổi cửa này: quỹ "
+                f"**{room['pool']:,}** Gold chỉ còn bảo chứng được "
+                f"**{cover:,}** Gold cho cửa "
+                f"**{nk.CHOICE_LABELS[choice]}**. Cược ít lại hoặc "
+                f"chọn cửa khác nhé, chưa trừ đồng nào.",
+                ephemeral=True)
+        user = self.store.user(interaction.user.id)
+        if nk.gold_of(user) < amount:
+            return await interaction.response.send_message(
+                f"Không đủ Gold: cậu có **{nk.gold_of(user):,}**.",
+                ephemeral=True)
+        nk.add_gold(user, -amount)
+        self.store.save_user(user)
+        bets = room.get("bets", [])
+        for bet in bets:
+            if bet["user_id"] == interaction.user.id \
+                    and bet["choice"] == choice:
+                bet["amount"] += amount
+                break
+        else:
+            bets.append({"user_id": interaction.user.id,
+                         "choice": choice, "amount": amount,
+                         "paid": False, "net": 0})
+        room["bets"] = bets
+        self.store.put("nhacai_rooms", room_id, room)
+        await interaction.response.send_message(
+            f"{self.em('yan10_tick', interaction.guild)} Đã cược "
+            f"**{amount:,}** {self._gold(interaction.guild)} vào "
+            f"**{nk.CHOICE_LABELS[choice]}** chống nhà cái "
+            f"<@{room['banker_id']}>. Số dư còn "
+            f"**{nk.gold_of(user):,}** Gold.", ephemeral=True)
+        await self._edit_board(room)
+
+    # -- nút nhà cái ------------------------------------------------------
+    async def action(self, interaction, action, room_id):
+        room = self.store.get("nhacai_rooms", room_id)
+        if not room or room.get("status") == "closed":
+            return await interaction.response.send_message(
+                "Sòng này đóng rồi.", ephemeral=True)
+        if interaction.user.id != room["banker_id"]:
+            return await interaction.response.send_message(
+                f"Nút này của nhà cái <@{room['banker_id']}> thôi "
+                f"nhé.", ephemeral=True)
+        if action == "roll":
+            if room.get("status") != "open" or not room.get("bets"):
+                return await interaction.response.send_message(
+                    "Có ít nhất 1 cược mới quay sớm được.",
+                    ephemeral=True)
+            room["deadline"] = time.time()
+            room["status"] = room["phase"] = "locked"
+            self.store.put("nhacai_rooms", room_id, room)
+            await ack_interaction(interaction)
+            self._schedule(room_id)
+            return
+        if action == "next":
+            if room.get("status") != "between":
+                return await interaction.response.send_message(
+                    "Ván đang chạy, chưa tới ván tiếp được.",
+                    ephemeral=True)
+            room["next_at"] = time.time()
+            self.store.put("nhacai_rooms", room_id, room)
+            await ack_interaction(interaction)
+            self._schedule(room_id)
+            return
+        # close
+        if room.get("status") == "open" and room.get("bets"):
+            room["close_after"] = True
+            self.store.put("nhacai_rooms", room_id, room)
+            await interaction.response.send_message(
+                "Đã báo đóng sòng sau ván này, chốt ván xong quỹ "
+                "còn lại tự hoàn về nhà cái.", ephemeral=True)
+            await self._edit_board(room)
+            return
+        if room.get("status") == "locked":
+            room["close_after"] = True
+            self.store.put("nhacai_rooms", room_id, room)
+            return await interaction.response.send_message(
+                "Đang chốt ván, xong ván này sòng tự đóng rút quỹ.",
+                ephemeral=True)
+        # open chưa cược / between: đóng rút quỹ ngay
+        await ack_interaction(interaction)
+        await self._close_room(room_id, reason="Nhà cái đóng sòng")
+
+    # -- vòng đời phòng ---------------------------------------------------
+    def _schedule(self, room_id):
+        task = self._tasks.get(room_id)
+        if task is None or task.done():
+            self._tasks[room_id] = asyncio.create_task(
+                self._watch(room_id))
+
+    async def _watch(self, room_id):
+        try:
+            while True:
+                room = self.store.get("nhacai_rooms", room_id)
+                if not room:
+                    return
+                status = room.get("status")
+                if status == "closed":
+                    if not room.get("refunded"):
+                        await self._close_room(
+                            room_id, reason=room.get("close_reason")
+                            or "Sòng đóng")
+                    return
+                if status == "open":
+                    await self._countdown(room)
+                    room = self.store.get("nhacai_rooms", room_id)
+                    if not room or room.get("status") == "closed":
+                        continue
+                    if room.get("status") == "open":
+                        room["status"] = room["phase"] = "locked"
+                        self.store.put("nhacai_rooms", room_id, room)
+                    await self._settle_round(room_id)
+                    continue
+                if status == "locked":
+                    await self._settle_round(room_id)
+                    continue
+                if status == "between":
+                    wait = room.get("next_at", 0) - time.time()
+                    if wait > 0:
+                        await asyncio.sleep(min(wait, 1))
+                        continue
+                    await self._open_next_round(room_id)
+                    continue
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[inky] Task nhà cái {room_id} chết: "
+                  f"{type(exc).__name__}: {exc}")
+
+    async def _countdown(self, room):
+        room_id = room["_id"]
+        channel = self.bot.get_channel(room["channel_id"])
+        countdown_msg = None
+        if channel is not None and room.get("countdown_id"):
+            try:
+                countdown_msg = await channel.fetch_message(
+                    room["countdown_id"])
+            except discord.HTTPException:
+                countdown_msg = None
+
+        async def tick(mark):
+            current = self.store.get("nhacai_rooms", room_id)
+            if not current or current.get("status") != "open":
+                return False
+            if countdown_msg is not None:
+                try:
+                    await countdown_msg.edit(
+                        content=f"Đếm ngược: {mark} giây")
+                except discord.HTTPException:
+                    pass
+            return True
+
+        # Poll deadline để Quay sớm/đóng rút quỹ ăn ngay, đồng thời
+        # sửa tin đếm ngược theo mốc chuẩn.
+        async def ticker():
+            await util.countdown_ticks(room["deadline"],
+                                       ROUND_SECONDS, tick)
+
+        task = asyncio.create_task(ticker())
+        try:
+            while True:
+                current = self.store.get("nhacai_rooms", room_id)
+                if not current or current.get("status") != "open":
+                    return
+                if time.time() >= current.get("deadline", 0):
+                    return
+                await asyncio.sleep(0.5)
+        finally:
+            task.cancel()
+
+    async def _open_next_round(self, room_id):
+        room = self.store.get("nhacai_rooms", room_id)
+        if not room or room.get("status") != "between":
+            return
+        channel = self.bot.get_channel(room["channel_id"])
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(
+                    room["channel_id"])
+            except discord.HTTPException:
+                await asyncio.sleep(5)
+                return
+        room.update(status="open", phase="open", bets=[],
+                    round=room["round"] + 1,
+                    deadline=time.time() + ROUND_SECONDS,
+                    dice=None, paid=False, pool_applied=False,
+                    summary_sent=False, summary_id=None)
+        self.store.put("nhacai_rooms", room_id, room)
+        await self._send_round_board(channel, room)
+
+    # -- chốt ván ---------------------------------------------------------
+    def settle_bets(self, room, dice):
+        """Trả tiền từng cược (cờ paid) + cập nhật quỹ một lần.
+
+        Trả (tổng cược, tổng trả, lãi nhà cái ván). Restart gọi lại
+        không trả đôi: cược paid bỏ qua, pool_applied chặn cộng quỹ
+        lần hai.
+        """
+        total = sum(dice)
+        stakes = sum(int(b["amount"]) for b in room.get("bets", []))
+        payouts = 0
+        for bet in room.get("bets", []):
+            amount = int(bet["amount"])
+            payout = amount * payout_mult(bet["choice"]) \
+                if choice_wins_total(bet["choice"], total) else 0
+            payouts += payout
+            if bet.get("paid"):
+                continue
+            if payout:
+                user = self.store.user(bet["user_id"])
+                nk.add_gold(user, payout)
+                self.store.save_user(user)
+            bet.update(paid=True, net=payout - amount)
+            self.store.put("nhacai_rooms", room["_id"], room)
+        if not room.get("pool_applied"):
+            room["pool"] = int(room["pool"]) + stakes - payouts
+            room["pool_applied"] = True
+            room["banker_net_round"] = stakes - payouts
+            self.store.put("nhacai_rooms", room["_id"], room)
+        return stakes, payouts, stakes - payouts
+
+    def summary_view(self, room, dice, guild=None):
+        total = sum(dice)
+        faces = " ".join(self.em(f"yan12_dice{d}", guild)
+                         for d in dice)
+        side = {"tai": "TÀI", "xiu": "XỈU"}.get(
+            nk.taixiu_side(dice), "BÃO")
+        parity = "CHẴN" if total % 2 == 0 else "LẺ"
+        trophy = self.em("yan21_trophy", guild)
+        gold = self._gold(guild)
+        board = casino_summary_embed(
+            title=f"# {trophy} TÀI XỈU NHÀ CÁI — {side} • {parity}",
+            result_line=(
+                f"## {faces}  `Tổng {total}`\n"
+                f"{self.em('yan23_dealer', guild)} Nhà cái "
+                f"<@{room['banker_id']}> • Ván **{room['round']}**"),
+            rows=casino_rows(room.get("bets"), nk.CHOICE_LABELS),
+            gold=gold,
+            crown=self.em("yan21_crown", guild),
+            confetti=self.em("yan21_confetti", guild),
+            cross=self.em("yan10_cross", guild),
+            empty_text="Không ai cược ván này.")
+        net = int(room.get("banker_net_round", 0))
+        session = int(room["pool"]) - int(room["initial_pool"])
+        board.add_field(
+            name=f"{self.em('yan23_chip', guild)} Nhà cái",
+            value=(
+                f"<@{room['banker_id']}> ván này "
+                f"{'lãi' if net >= 0 else 'lỗ'} "
+                f"**{net:+,}** {gold} • Quỹ còn "
+                f"**{room['pool']:,}** {gold}\n"
+                f"Cả phiên {'lãi' if session >= 0 else 'lỗ'} "
+                f"**{session:+,}** {gold} so quỹ đầu "
+                f"**{room['initial_pool']:,}** {gold}"),
+            inline=False)
+        rows = [[
+            BankerActionButton(
+                "next", room["_id"], "Ván tiếp ngay",
+                discord.ButtonStyle.success,
+                emoji=self.em("yan13_dice", guild)),
+            BankerActionButton(
+                "close", room["_id"], "Đóng sòng rút quỹ",
+                discord.ButtonStyle.danger,
+                emoji=self.em("yan23_chipstack", guild)),
+            CasinoBalButton(emoji=self.em("yan12_bag", guild)),
+        ]]
+        return BoardView(timeout=None).set_board(board, rows=rows)
+
+    async def _settle_round(self, room_id):
+        if room_id in self._settling:
+            return
+        self._settling.add(room_id)
+        try:
+            room = self.store.get("nhacai_rooms", room_id)
+            if not room or room.get("status") != "locked":
+                return
+            channel = self.bot.get_channel(room["channel_id"])
+            if channel is None:
+                try:
+                    channel = await self.bot.fetch_channel(
+                        room["channel_id"])
+                except discord.HTTPException:
+                    return
+            if not room.get("bets"):
+                # Ván trống: không quay, đếm AFK, tổng kết gọn.
+                room["empty_streak"] = \
+                    int(room.get("empty_streak", 0)) + 1
+                room["banker_net_round"] = 0
+                room["pool_applied"] = True
+                self.store.put("nhacai_rooms", room_id, room)
+                await self._edit_board(room, disabled=True)
+                if not room.get("summary_sent"):
+                    room["summary_sent"] = True
+                    self.store.put("nhacai_rooms", room_id, room)
+                    view = BoardView(timeout=None).set_board(
+                        text=(
+                            f"# {self.em('yan23_table', channel.guild)} "
+                            f"TÀI XỈU NHÀ CÁI — VÁN {room['round']} "
+                            f"TRỐNG\nKhông ai cược ván này "
+                            f"({room['empty_streak']}/2 ván trống). "
+                            f"Quỹ nhà cái <@{room['banker_id']}> còn "
+                            f"**{room['pool']:,}** "
+                            f"{self._gold(channel.guild)}."),
+                        accent=GREY,
+                        rows=[[
+                            BankerActionButton(
+                                "next", room_id, "Ván tiếp ngay",
+                                discord.ButtonStyle.success,
+                                emoji=self.em("yan13_dice",
+                                              channel.guild)),
+                            BankerActionButton(
+                                "close", room_id, "Đóng sòng rút quỹ",
+                                discord.ButtonStyle.danger,
+                                emoji=self.em("yan23_chipstack",
+                                              channel.guild)),
+                            CasinoBalButton(
+                                emoji=self.em("yan12_bag",
+                                              channel.guild)),
+                        ]])
+                    try:
+                        msg = await send_room_summary(
+                            channel, room.get("message_id"), view=view)
+                        room["summary_id"] = msg.id
+                    except Exception:
+                        room["summary_sent"] = False
+                        self.store.put("nhacai_rooms", room_id, room)
+                        raise
+                await self._after_round(room_id, empty=True)
+                return
+            room["empty_streak"] = 0
+            dice = room.get("dice") or [random.randint(1, 6)
+                                         for _ in range(3)]
+            room["dice"] = dice
+            self.store.put("nhacai_rooms", room_id, room)
+            await self._edit_board(room, disabled=True)
+            # Đếm ngược về 0 + xúc xắc lăn ngoài container, mở 1-2-3.
+            dice_msg = None
+            for key in ("countdown_id", "dice_id"):
+                if not room.get(key):
+                    continue
+                try:
+                    msg = await channel.fetch_message(room[key])
+                except discord.HTTPException:
+                    msg = None
+                if key == "countdown_id" and msg is not None:
+                    try:
+                        await msg.edit(content="Đếm ngược: 0 giây")
+                    except discord.HTTPException:
+                        pass
+                if key == "dice_id":
+                    dice_msg = msg
+            if dice_msg is None:
+                roll = self.em("yan13_dice", channel.guild)
+                dice_msg = await channel.send(f"{roll} {roll} {roll}")
+                room["dice_id"] = dice_msg.id
+                self.store.put("nhacai_rooms", room_id, room)
+            self.settle_bets(room, dice)
+            room = self.store.get("nhacai_rooms", room_id) or room
+            faces = [self.em(f"yan12_dice{d}", channel.guild)
+                     for d in dice]
+            roll = self.em("yan13_dice", channel.guild)
+            frames = util.reveal_frames(faces, roll,
+                                        f" = **{sum(dice)}**")
+            await util.reveal_steps(dice_msg, frames)
+            if not room.get("summary_sent"):
+                room["summary_sent"] = True
+                self.store.put("nhacai_rooms", room_id, room)
+                try:
+                    msg = await send_room_summary(
+                        channel, room.get("message_id"),
+                        view=self.summary_view(room, dice,
+                                               channel.guild))
+                    room["summary_id"] = msg.id
+                    self.store.put("nhacai_rooms", room_id, room)
+                except Exception:
+                    room["summary_sent"] = False
+                    self.store.put("nhacai_rooms", room_id, room)
+                    raise
+            await self._after_round(room_id, empty=False)
+        finally:
+            self._settling.discard(room_id)
+
+    async def _after_round(self, room_id, empty):
+        room = self.store.get("nhacai_rooms", room_id)
+        if not room:
+            return
+        if room.get("close_after"):
+            return await self._close_room(
+                room_id, reason="Nhà cái đóng sòng sau ván")
+        if int(room["pool"]) < POOL_MIN:
+            return await self._close_room(
+                room_id, reason="Quỹ cạn dưới mức chơi")
+        if empty and int(room.get("empty_streak", 0)) >= 2:
+            return await self._close_room(
+                room_id, reason="2 ván liên tiếp không ai cược")
+        room["status"] = room["phase"] = "between"
+        room["next_at"] = time.time() + NEXT_DELAY
+        self.store.put("nhacai_rooms", room_id, room)
+
+    async def _close_room(self, room_id, reason):
+        room = self.store.get("nhacai_rooms", room_id)
+        if not room:
+            return
+        if room.get("status") != "closed":
+            room["status"] = room["phase"] = "closed"
+            room["close_reason"] = reason
+            self.store.put("nhacai_rooms", room_id, room)
+        final_pool = int(room["pool"])
+        if not room.get("refunded"):
+            if final_pool > 0:
+                user = self.store.user(room["banker_id"])
+                nk.add_gold(user, final_pool)
+                self.store.save_user(user)
+            room["refunded"] = True
+            room["final_pool"] = final_pool
+            self.store.put("nhacai_rooms", room_id, room)
+        else:
+            final_pool = int(room.get("final_pool", final_pool))
+        channel = self.bot.get_channel(room["channel_id"])
+        session = final_pool - int(room["initial_pool"])
+        if channel is not None and not room.get("close_sent"):
+            room["close_sent"] = True
+            self.store.put("nhacai_rooms", room_id, room)
+            gold = self._gold(channel.guild)
+            view = BoardView(timeout=None).set_board(
+                text=(
+                    f"# {self.em('yan23_dealer', channel.guild)} "
+                    f"SÒNG NHÀ CÁI ĐÃ ĐÓNG\n"
+                    f"{reason}. Nhà cái <@{room['banker_id']}> rút "
+                    f"về **{final_pool:,}** {gold} sau "
+                    f"**{room['round']}** ván.\n"
+                    f"Cả phiên {'lãi' if session >= 0 else 'lỗ'} "
+                    f"**{session:+,}** {gold} so quỹ ban đầu "
+                    f"**{room['initial_pool']:,}** {gold}."),
+                accent=GREY,
+                rows=[[CasinoBalButton(
+                    emoji=self.em("yan12_bag", channel.guild))]])
+            try:
+                await send_room_summary(
+                    channel, room.get("summary_id")
+                    or room.get("message_id"), view=view)
+            except Exception:
+                room["close_sent"] = False
+                self.store.put("nhacai_rooms", room_id, room)
+                raise
+        self.store.delete("nhacai_rooms", room_id)
+        self._tasks.pop(room_id, None)

@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands
 
 from . import config
+from .cogs_banker import BANKER_DYNAMIC_ITEMS, Banker
 from .cogs_earn import EARN_DYNAMIC_ITEMS, Earn
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
@@ -47,6 +48,7 @@ HELP_HEADINGS = {
 HELP_CATEGORIES = [
     ("minigame", "Minigame & Casino", "Tài xỉu, blackjack, slot, lật xu...",
      "**`/taixiu`** · `iytaixiu` — Tài xỉu 45 giây, cược tối đa 250.000 Gold\n"
+     "**`iynhacai <quỹ> [max cược]`** · `/nhacai` — Làm nhà cái tài xỉu ôm quỹ 1.000-1.000.000, cả kênh cược chống bạn, quỹ bảo chứng mọi cửa\n"
      "**`/bj cuoc:<số>`** · `iybj <cược>` — Blackjack Hit/Stand, thắng x2, blackjack x2.5\n"
      "**`/xu-xi cuoc:<số>`** · `iyxuxi <cược>` — Xù xì kéo búa bao với bot, thắng x2\n"
      "**`iycf <số/all> [ngua/up]`** · `/cf` — Lật xu kiểu OwO, xu quay 10 giây\n"
@@ -229,6 +231,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(games)
         await self.add_cog(mini)
         await self.add_cog(Earn(self))
+        await self.add_cog(Banker(self))
         await self.add_cog(Stats(self))
         await self.add_cog(Extra(self))
         # View persistent để nút/select sống qua restart.
@@ -265,7 +268,8 @@ class InkyBot(commands.Bot):
         self.add_dynamic_items(*DYNAMIC_ITEMS,
                                *MINI_DYNAMIC_ITEMS,
                                *EARN_DYNAMIC_ITEMS,
-                               *CASINO_DYNAMIC_ITEMS)
+                               *CASINO_DYNAMIC_ITEMS,
+                               *BANKER_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
