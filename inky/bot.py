@@ -16,6 +16,7 @@ HELP_FIELDS = [
     ("Cộng đồng", "`/confess` • `/birthday` • `/birthdays`", True),
     ("Nối từ & Vua Tiếng Việt",
      "`/noitu start` • `/noitu english` • `stop!` đổi ván nối từ mới\n"
+     "Từ đúng +300 Gold • từ thắng tổng +1.600 Gold\n"
      "`start!` Vua Tiếng Việt • `stop!` dừng Vua", True),
     ("Gold & tài xỉu",
      "`/daily` • `/bal` • `/give @user <số>` • `/me` • `/taixiu` • `/goldtop`\nDự phòng: `iy daily` • `iy bal` • `iy give @user <số>` • `iy taixiu`", True),

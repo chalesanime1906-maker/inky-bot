@@ -11,8 +11,8 @@ from pathlib import Path
 
 from . import noi_tu
 
-MOVE_GOLD = 10            # mỗi từ nối đúng VN/EN
-WIN_GOLD = 850            # thưởng thắng ván nối từ (VN + EN), cộng thêm MOVE_GOLD
+MOVE_GOLD = 300           # mỗi từ nối đúng VN/EN
+WIN_GOLD = 1300           # thưởng thắng ván nối từ (VN + EN), cộng thêm MOVE_GOLD -> từ thắng tổng 1.600
 COOLDOWN_GAMES = 20       # từ đã dùng ở ván G, tới ván G+20 mới dùng lại được
 DAILY_BASE = 1000         # điểm danh /daily
 DAILY_STREAK_BONUS = 100  # cộng thêm mỗi ngày chuỗi, tối đa +1000

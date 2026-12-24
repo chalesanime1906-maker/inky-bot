@@ -204,7 +204,7 @@ def test_noitu_reaction_custom_tick_cross_retry_no_unicode():
 
 
 def test_noitu_each_correct_move_rewards_gold_no_self_farm():
-    """VN/EN: từ đúng +10 vào store; tự nối/lặp/sai không cộng."""
+    """VN/EN: từ đúng +300 vào store; tự nối/lặp/sai không cộng."""
     from inky.store import MemoryStore
     bot = _ready_bot(); neko = bot.get_cog("Neko")
     bot.store = neko.store = MemoryStore()  # cách ly dữ liệu local/Pika
@@ -227,23 +227,23 @@ def test_noitu_each_correct_move_rewards_gold_no_self_farm():
     bot.store.put("games", "910101", {
         "mode": "vn", "waiting": "loài", "used": ["chủng loài"],
         "last": None, "chain": 0})
-    asyncio.run(neko.on_message(msg(910101, 910001, "loài người")))   # đúng +10
+    asyncio.run(neko.on_message(msg(910101, 910001, "loài người")))   # đúng +300
     asyncio.run(neko.on_message(msg(910101, 910001, "người nhà")))   # tự nối, 0
-    asyncio.run(neko.on_message(msg(910101, 910002, "người nhà")))   # đúng +10
+    asyncio.run(neko.on_message(msg(910101, 910002, "người nhà")))   # đúng +300
     asyncio.run(neko.on_message(msg(910101, 910001, "nhà zzz")))      # từ lạ, 0
-    assert bot.store.user(910001)["gold"] == 10
-    assert bot.store.user(910002)["gold"] == 10
+    assert bot.store.user(910001)["gold"] == 300
+    assert bot.store.user(910002)["gold"] == 300
     assert bot.store.user(910001)["noitu_moves"] == 1
-    assert bot.store.user(910001)["noitu_gold_earned"] == 10
+    assert bot.store.user(910001)["noitu_gold_earned"] == 300
 
     bot.store.put("games", "910102", {
         "mode": "en", "waiting": "e", "used": ["apple"],
         "last": None, "chain": 0})
-    asyncio.run(neko.on_message(msg(910102, 910003, "egg")))         # đúng +10
+    asyncio.run(neko.on_message(msg(910102, 910003, "egg")))         # đúng +300
     asyncio.run(neko.on_message(msg(910102, 910003, "grape")))       # tự nối, 0
-    asyncio.run(neko.on_message(msg(910102, 910004, "grape")))       # đúng +10
-    assert bot.store.user(910003)["gold"] == 10
-    assert bot.store.user(910004)["gold"] == 10
+    asyncio.run(neko.on_message(msg(910102, 910004, "grape")))       # đúng +300
+    assert bot.store.user(910003)["gold"] == 300
+    assert bot.store.user(910004)["gold"] == 300
     # Tự nối (VN+EN): không X, bot nhắc đợi đối thủ đúng câu Neko;
     # chỉ từ lạ mới X. Âm chờ giữ nguyên nên người sau nối tiếp được.
     assert marks == [True, True, False, True, True]
@@ -299,12 +299,12 @@ def test_noitu_locked_word_message_no_cross_no_gold():
     assert marks == []  # không X, không tick
     assert bot.store.user(910011).get("gold", 0) == 0
     assert bot.store.get("games", "910201")["waiting"] == "loài"
-    # Ván 21 (đủ 20 ván sau): dùng lại được, +10 Gold, lịch sử cập nhật.
+    # Ván 21 (đủ 20 ván sau): dùng lại được, +300 Gold, lịch sử cập nhật.
     doc = bot.store.get("games", "910201"); doc["game_no"] = 21
     bot.store.put("games", "910201", doc)
     asyncio.run(neko.on_message(msg(910201, 910011, "loài người")))
     assert marks == [True]
-    assert bot.store.user(910011)["gold"] == 10
+    assert bot.store.user(910011)["gold"] == 300
     hist = bot.store.get("noitu_history", "910201:vn")
     assert hist["last_used"]["loài người"] == 21
     # Ván cũ không game_no/lịch sử: lặp từ đã dùng -> locked 20, không X.
@@ -752,6 +752,9 @@ def test_noitu_warnings_and_win_reply_to_player_message():
     finally:
         cn.nk.vn_move = real_move
     assert "thắng ván nối từ" in sent[-1][0]
+    assert "+300 từ đúng +1,300 thưởng thắng = +1,600" in sent[-1][0]
+    assert "(số dư 1,600)" in sent[-1][0]
+    assert bot.store.user(920006)["gold"] == 1600
     assert "Lượt mới:" in sent[-1][0]
     assert_reply(-1, 5004)
 

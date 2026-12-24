@@ -294,20 +294,20 @@ def test_noitu_move_and_win_gold_persists(tmp_path):
     nk.claim_daily(user, date(2026, 12, 23))
     store.save_user(user)
     assert nk.gold_of(store.user(42)) == 1000
-    # Chơi bình thường: mỗi từ đúng +10. Từ thắng +10 của nước đúng
-    # cộng +850 thắng ván, tất cả ghi bền qua restart.
+    # Chơi bình thường: mỗi từ đúng +300. Từ thắng +300 của nước đúng
+    # cộng +1.300 thưởng thắng = +1.600, ghi bền qua restart.
     user = store.user(42)
-    assert nk.reward_noitu_move(user) == 10
+    assert nk.reward_noitu_move(user) == 300
     store.save_user(user)
     user = store.user(42)
-    assert nk.reward_noitu_move(user, won=True) == 860
+    assert nk.reward_noitu_move(user, won=True) == 1600
     store.save_user(user)
     reopened = JsonFileStore(path).user(42)
-    assert nk.MOVE_GOLD == 10 and nk.WIN_GOLD == 850
-    assert nk.gold_of(reopened) == 1000 + 10 + 860
+    assert nk.MOVE_GOLD == 300 and nk.WIN_GOLD == 1300
+    assert nk.gold_of(reopened) == 1000 + 300 + 1600
     assert reopened["noitu_moves"] == 2
     assert reopened["noitu_wins"] == 1
-    assert reopened["noitu_gold_earned"] == 870
+    assert reopened["noitu_gold_earned"] == 1900
 
 
 def test_yan5_emoji_files():

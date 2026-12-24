@@ -587,7 +587,8 @@ class Neko(commands.Cog):
     async def noitu(self, ctx):
         await ctx.send("`/noitu start` nối từ tiếng Việt, `/noitu english` "
                        "nối từ tiếng Anh, gõ `stop!` đổi ván mới ngay, "
-                       "`/goiy <âm>` gợi ý.")
+                       "`/goiy <âm>` gợi ý. Mỗi từ đúng +300 Gold, "
+                       "từ thắng không ai nối lại được tổng +1.600 Gold.")
 
     @noitu.command(name="start", description="Bắt đầu ván nối từ tiếng Việt")
     async def noitu_start(self, ctx):
@@ -708,7 +709,7 @@ class Neko(commands.Cog):
         total = nk.reward_noitu_move(user, won=True)
         self._save(user)
         trophy = self.emoji.get("yan5_trophy", message.guild)
-        reward = (f"+{nk.WIN_GOLD:,} thắng ván +{nk.MOVE_GOLD:,} từ đúng "
+        reward = (f"+{nk.MOVE_GOLD:,} từ đúng +{nk.WIN_GOLD:,} thưởng thắng "
                   f"= +{total:,} {self._gold(message.guild)} "
                   f"(số dư {nk.gold_of(user):,})")
         # Từ thắng đã được ghi lịch sử ở ván vừa kết thúc trong on_message;
