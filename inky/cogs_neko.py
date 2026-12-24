@@ -202,18 +202,18 @@ class TaiXiuView(BoardView):
                   "tai": discord.ButtonStyle.success,
                   "chan": discord.ButtonStyle.danger,
                   "le": discord.ButtonStyle.danger}
-        labels = {"xiu": "Xỉu (3-10)", "tai": "Tài (11-18)",
+        # Khoảng Tài/Xỉu ghi trong nội dung bảng; nút rút gọn để
+        # hàng đầu 4 nút vừa mobile, số chia đều 4 nút/hàng.
+        labels = {"xiu": "Xỉu", "tai": "Tài",
                   "chan": "Chẵn", "le": "Lẻ"}
-        # Hàng cố định đúng Neko: 1) Xỉu/Tài/Chẵn/Lẻ 2) Số 3-7
-        # 3) Số 8-12 4) Số 13-17 5) Số 18.
+        # Hàng: 1) Xỉu/Tài/Chẵn/Lẻ 2) Số 3-6 3) Số 7-10
+        # 4) Số 11-14 5) Số 15-18 — không hàng lẻ rớt trên mobile.
         rows = {"xiu": 0, "tai": 0, "chan": 0, "le": 0,
-                **{f"so{n}": 1 + (n - 3) // 5 for n in range(3, 19)}}
+                **{f"so{n}": 1 + (n - 3) // 4 for n in range(3, 19)}}
         grouped = [[] for _ in range(5)]
         for choice in nk.TAIXIU_CHOICES:
-            # Nút số nhãn gọn "3".."18" vừa khung mobile (nhãn "Số 17"
-            # từng rớt hàng lẻ); modal/tổng kết vẫn "Số X" qua
-            # CHOICE_LABELS, nội dung bảng ghi chọn số cụ thể (3-18).
-            label = labels.get(choice) or choice.removeprefix("so")
+            label = labels.get(choice) or \
+                f"Số {choice.removeprefix('so')}"
             button = discord.ui.Button(
                 label=label,
                 style=styles.get(choice, discord.ButtonStyle.primary),

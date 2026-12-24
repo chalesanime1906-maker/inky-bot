@@ -73,9 +73,11 @@ def test_taixiu_view_20_buttons_and_no_params():
     cog = bot.get_cog("Neko")
     view = TaiXiuView(cog)
     labels = [b.label for b in view.items]
-    assert labels[:4] == ["Xỉu (3-10)", "Tài (11-18)", "Chẵn", "Lẻ"]
-    # Nhãn số gọn "3".."18" vừa khung mobile, không rớt hàng lẻ.
-    assert labels[4:] == [str(n) for n in range(3, 19)]
+    # Khoảng Tài/Xỉu ghi trong nội dung bảng, nút rút gọn vừa mobile.
+    assert labels[:4] == ["Xỉu", "Tài", "Chẵn", "Lẻ"]
+    assert labels[4:] == [f"Số {n}" for n in range(3, 19)]
+    assert [b.row for b in view.items] == [0] * 4 + [1] * 4 + \
+        [2] * 4 + [3] * 4 + [4] * 4
     assert len(view.items) == 20
     assert all(not b.disabled for b in view.items)
     assert all(b.disabled for b in TaiXiuView(cog, disabled=True).items)
@@ -108,7 +110,7 @@ def test_bet_buttons_open_modal_immediately():
         async def send_message(self, *a, **k):
             sent["msg"] = a
 
-    for view, label, mid in ((TaiXiuView(neko), "Tài (11-18)", 111),
+    for view, label, mid in ((TaiXiuView(neko), "Tài", 111),
                              (BauCuaView(games), "Cua", 222)):
         sent.clear()
         button = next(b for b in view.items if b.label == label)
@@ -181,13 +183,16 @@ def test_neko_layout_embeds_and_buttons():
     assert all(s == discord.ButtonStyle.primary for s in styles[4:])
     tx = TaiXiuView(neko).items
     rows = [b.row for b in tx]
-    assert rows == [0]*4 + [1]*5 + [2]*5 + [3]*5 + [4]
+    assert rows == [0]*4 + [1]*4 + [2]*4 + [3]*4 + [4]*4
     by_row = [[b.label for b in tx if b.row == r] for r in range(5)]
-    assert by_row == [["Xỉu (3-10)", "Tài (11-18)", "Chẵn", "Lẻ"],
-                      [str(n) for n in range(3, 8)],
-                      [str(n) for n in range(8, 13)],
-                      [str(n) for n in range(13, 18)],
-                      ["18"]]
+    assert by_row == [["Xỉu", "Tài", "Chẵn", "Lẻ"],
+                      [f"Số {n}" for n in range(3, 7)],
+                      [f"Số {n}" for n in range(7, 11)],
+                      [f"Số {n}" for n in range(11, 15)],
+                      [f"Số {n}" for n in range(15, 19)]]
+    # Khoảng Tài/Xỉu vẫn ghi trong nội dung bảng.
+    assert "Tài (11-18)" in e.description
+    assert "Xỉu (3-10)" in e.description
     bc = BauCuaView(games).items
     assert [b.label for b in bc] == ["Nai", "Bầu", "Gà", "Cá", "Cua", "Tôm"]
     assert [b.row for b in bc] == [0, 0, 0, 1, 1, 1]
@@ -1649,7 +1654,7 @@ def test_boards_are_components_v2_containers():
     boards = {
         "help": (HelpView(), [1]),
         "rank": (RankView(neko), [1]),
-        "taixiu": (TaiXiuView(neko), [4, 5, 5, 5, 1]),
+        "taixiu": (TaiXiuView(neko), [4, 4, 4, 4, 4]),
         "baucua": (BauCuaView(games), [3, 3]),
         "lobby_ek": (LobbyView(games, "ek",
                                {"host": 1, "players": [1]}), [2, 2]),
@@ -1893,6 +1898,47 @@ def test_monopoly_number_emoji_yan17_kimbe():
     src = _P("inky/cogs_games.py").read_text()
     mono = src[src.index("async def monopoly"):src.index("# -- Ăn xin")]
     assert "_num_faces" in mono and "0️⃣" not in mono
+    # Quay thấy rõ trên mobile: sửa tin đổi dãy số nhiều nhịp rồi
+    # mới chốt kết quả (GIF động nhẹ nhìn như tĩnh ở cỡ nhỏ).
+    import asyncio as _a
+    from inky import cogs_games as _cg
+    from inky.store import MemoryStore
+    bot.store = games.store = neko.store = MemoryStore()
+    user = bot.store.user(910777)
+    user.update(gold=10_000)
+    bot.store.save_user(user)
+    neko.emoji.app["yan8_gold"] = "<a:gold:99>"
+    edits, sleeps = [], []
+
+    class _Msg:
+        async def edit(self, content=None, **kw):
+            edits.append(content)
+
+    async def _send(text=None, **kw):
+        return _Msg()
+
+    async def _sleep(seconds):
+        sleeps.append(seconds)
+
+    ctx = SimpleNamespace(
+        author=SimpleNamespace(id=910777, mention="<@910777>"),
+        guild=None, send=_send)
+    real_sleep = _cg.asyncio.sleep
+    _cg.asyncio.sleep = _sleep
+    try:
+        _a.run(games.monopoly.callback(games, ctx, 100))
+    finally:
+        _cg.asyncio.sleep = real_sleep
+    assert sleeps == [_cg.MONOPOLY_SPIN_INTERVAL] * \
+        _cg.MONOPOLY_SPIN_FRAMES
+    assert _cg.MONOPOLY_SPIN_FRAMES >= 6
+    assert 1.8 <= _cg.MONOPOLY_SPIN_FRAMES * \
+        _cg.MONOPOLY_SPIN_INTERVAL <= 2.5
+    spin_edits, final = edits[:-1], edits[-1]
+    assert len(spin_edits) == _cg.MONOPOLY_SPIN_FRAMES
+    assert all(e.count("<a:num") == 6 for e in spin_edits)
+    assert all(a != b for a, b in zip(spin_edits, spin_edits[1:]))
+    assert "nhận **" in final and final.count("<a:num") == 6
 
 
 def test_lixi_claim_ephemeral_all_branches():

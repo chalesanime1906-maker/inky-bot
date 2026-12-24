@@ -22,6 +22,10 @@ PURPLE = discord.Color.from_rgb(155, 89, 182)
 ORANGE = discord.Color.from_rgb(230, 126, 34)
 YELLOW = discord.Color.from_rgb(241, 196, 15)
 CF_SPIN_SECONDS = 10  # xu quay kiểu OwO 10 giây trước khi sửa tin ra kết quả
+# Monopoly: sửa tin đổi dãy số nhiều nhịp ~2 giây cho thấy quay rõ
+# trên mobile (GIF số động nhẹ, nhìn như tĩnh ở cỡ nhỏ).
+MONOPOLY_SPIN_FRAMES = 7
+MONOPOLY_SPIN_INTERVAL = 0.3
 
 # Lobby party: tối thiểu/tối đa/tự đóng (giây) theo mẫu Neko/Kitsune.
 LOBBY_RULES = {
@@ -950,17 +954,24 @@ class Games(commands.Cog):
             return
         self._save(user)
         faces = self._num_faces(ctx.guild)
-        spin = " ".join(random.choice(faces) for _ in range(6))
         message = await ctx.send(
             f"{ctx.author.mention} đã cược **{amount:,}** để chơi Monopoly")
-        await asyncio.sleep(0.8)
-        try:
-            await message.edit(
-                content=f"{spin} {self.gold(ctx.guild)}")
-        except discord.HTTPException:
-            pass
-        await asyncio.sleep(1.2)
         payout = gl.monopoly_payout(amount)
+        # Quay: đổi dãy 6 số ngẫu nhiên mỗi nhịp, nhịp sau khác nhịp
+        # trước, rồi mới chốt dãy = tiền nhận ở edit cuối.
+        previous = None
+        for _ in range(MONOPOLY_SPIN_FRAMES):
+            await asyncio.sleep(MONOPOLY_SPIN_INTERVAL)
+            digits = [random.randrange(10) for _ in range(6)]
+            if digits == previous:
+                digits[0] = (digits[0] + 1) % 10
+            previous = digits
+            spin = " ".join(faces[d] for d in digits)
+            try:
+                await message.edit(
+                    content=f"{spin} {self.gold(ctx.guild)}")
+            except discord.HTTPException:
+                pass
         user = self._user(ctx.author.id)
         if payout:
             nk.add_gold(user, payout)
