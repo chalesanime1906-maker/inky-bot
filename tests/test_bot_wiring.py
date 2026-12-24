@@ -33,12 +33,13 @@ def test_bot_builds_with_all_commands():
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
     assert set(bot.cogs) == {"Moderation", "Community", "Stats", "Neko", "Games"}
     assert not (REMOVED_COMMANDS & names)
-    # Slash: mọi lệnh chính có mặt trong app command tree (guild sync khi chạy)
+    # Slash toàn cục: mọi server dùng được, không còn bản riêng guild (tránh trùng)
     import discord
-    guild = discord.Object(id=1584611519042162832)
-    slash = {c.name for c in bot.tree.get_commands(guild=guild)}
+    slash = {c.name for c in bot.tree.get_commands()}
     assert EXPECTED_COMMANDS <= slash, EXPECTED_COMMANDS - slash
     assert not (REMOVED_COMMANDS & slash)
+    guild = discord.Object(id=1584611519042162832)
+    assert bot.tree.get_commands(guild=guild) == []
 
 
 def test_prefix_is_iy():
@@ -65,10 +66,7 @@ def test_taixiu_view_20_buttons_and_no_params():
     assert all(not b.disabled for b in view.children)
     assert all(b.disabled for b in TaiXiuView(cog, disabled=True).children)
     # /taixiu không tham số
-    import discord
-    guild = discord.Object(id=1584611519042162832)
-    cmd = next(c for c in bot.tree.get_commands(guild=guild)
-               if c.name == "taixiu")
+    cmd = next(c for c in bot.tree.get_commands() if c.name == "taixiu")
     assert cmd.parameters == []
     assert bot.get_command("profile") is bot.get_command("me")
 
@@ -217,3 +215,18 @@ def test_noitu_each_correct_move_rewards_gold_no_self_farm():
     assert bot.store.user(910003)["gold"] == 10
     assert bot.store.user(910004)["gold"] == 10
     assert marks == [True, False, True, False, True, False, True]
+
+
+def test_setup_hook_syncs_global_and_clears_old_guild_commands():
+    """setup_hook: sync() toàn cục trước, rồi sync guild rỗng xoá bản cũ."""
+    bot = build_bot()
+    calls = []
+
+    async def fake_sync(guild=None):
+        calls.append(guild.id if guild else None)
+        return bot.tree.get_commands(guild=guild)
+
+    bot.tree.sync = fake_sync
+    asyncio.run(bot.setup_hook())
+    assert calls == [None, 1584611519042162832]
+    assert {c.name for c in bot.tree.get_commands()} >= EXPECTED_COMMANDS

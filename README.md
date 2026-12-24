@@ -31,7 +31,11 @@ token qua biến môi trường — không hard-code secret.
 
 Kênh chức năng: bot tự tìm theo tên (welcome, nhật, confession, ticket,
 pick, thông…) hoặc đặt ID trong env (xem `.env.example`).
-Slash đồng bộ riêng guild Động Yan (`GUILD_ID`) mỗi lần khởi động.
+Slash đồng bộ **toàn cục** mỗi lần khởi động: mọi server bot có mặt đều dùng
+được lệnh `/` (prefix `iy` vẫn dự phòng). Bot tự xoá bản lệnh riêng guild
+Động Yan cũ để không hiện trùng hai bộ lệnh. Lưu ý: server nào mời bot
+thiếu scope `applications.commands` thì slash không hiện — mời lại bằng link
+OAuth2 đủ scope `bot` + `applications.commands` (không cần kick bot ra).
 
 ## 1. Tạo Discord app (bằng Gmail mới)
 
@@ -46,7 +50,9 @@ Slash đồng bộ riêng guild Động Yan (`GUILD_ID`) mỗi lần khởi đ�
 4. Tab **OAuth2 → URL Generator**: scope `bot` + `applications.commands`, quyền: Manage Roles,
    Manage Channels, Kick Members, Moderate Members, Manage Messages,
    Send Messages, Embed Links, Attach Files, Read Message History,
-   Add Reactions, Connect. Mở link sinh ra, mời bot vào **Động Yan của Inky**.
+   Add Reactions, Connect. Mở link sinh ra, mời bot vào server bất kỳ
+   (Động Yan của Inky hoặc server khác) — thiếu scope
+   `applications.commands` là lệnh `/` không hiện ở server đó.
 5. Trong server: kéo role của bot lên trên role ping/sinh nhật để gắn
    được role. Cho bot xem kênh nhật・ký/confession/ticket.
 

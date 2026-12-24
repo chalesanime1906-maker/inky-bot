@@ -62,13 +62,14 @@ class InkyBot(commands.Bot):
         self.add_view(BauCuaView(games))
         self.add_view(LobbyView(games, "ww"))
         self.add_view(LobbyView(games, "spy"))
-        # Slash đồng bộ riêng guild Động Yan: hiện ngay, không chờ global.
-        guild = discord.Object(id=config.GUILD_ID)
-        self.tree.copy_global_to(guild=guild)
+        # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
+        # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
-            synced = await self.tree.sync(guild=guild)
-            print(f"[inky] Đã đồng bộ {len(synced)} lệnh slash cho guild "
-                  f"{config.GUILD_ID}.")
+            synced = await self.tree.sync()
+            print(f"[inky] Đã đồng bộ {len(synced)} lệnh slash toàn cục.")
+            guild = discord.Object(id=config.GUILD_ID)
+            self.tree.clear_commands(guild=guild)
+            await self.tree.sync(guild=guild)
         except Exception as exc:  # test offline / chưa login
             print(f"[inky] Chưa đồng bộ slash: {type(exc).__name__}: {exc}")
 
