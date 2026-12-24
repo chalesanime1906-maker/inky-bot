@@ -323,3 +323,23 @@ def test_noitu_repeat_self_and_wrong_syllable_rejected():
     assert nk.en_move(game, "grape", 2, words) == "ok"
     assert nk.en_move(game, "egg", 1, words) == "wrong"  # lặp từ
     assert game["waiting"] == "e" and game["chain"] == 2
+
+
+def test_noi_tu_case_and_unicode_nfd():
+    import unicodedata
+    from inky import neko_logic as nk
+    # Hoa đầu câu / hoa toàn bộ / NFD (dấu tổ hợp từ bàn phím điện thoại)
+    # đều phải khớp kho viết thường NFC.
+    for word in ["Đạc đẽo", "đạc đẽo", "ĐẠC ĐẼO", "Lắc lư", "LẮC LƯ",
+                 unicodedata.normalize("NFD", "Đạc đẽo"),
+                 unicodedata.normalize("NFD", "Lắc lư"),
+                 "  Đạc   đẽo  "]:
+        assert noi_tu.is_valid(word), word
+    assert noi_tu.is_valid("lắc nhắc")
+    assert noi_tu.is_valid("gọt bỏ")
+    # Mô phỏng ván: chứng mực -> mực thước -> thước đo -> đo đạc -> Đạc đẽo
+    game = {"waiting": "mực", "used": {"chứng mực"}, "last": 1, "chain": 0}
+    assert nk.vn_move(game, "mực thước", 2) == "ok"
+    assert nk.vn_move(game, "Thước đo", 1) == "ok"
+    assert nk.vn_move(game, "đo đạc", 2) == "ok"
+    assert nk.vn_move(game, unicodedata.normalize("NFD", "Đạc đẽo"), 1) in ("ok", "win")
