@@ -919,10 +919,26 @@ def test_help_board_neko_style():
         ("Invite", True), ("Hỗ trợ", True), ("Donate", True)]
     assert "client_id=1585208511174938647" in home.fields[0].value
     assert "scope=bot+applications.commands" in home.fields[0].value
-    view = HelpView(123)
-    assert view.timeout == 300
+    view = HelpView()
+    assert view.timeout is None  # persistent qua restart
     select = view.children[0]
+    assert select.custom_id == "inky_help_category"
     assert select.placeholder == "Chọn mục trợ giúp"
+    # Người khác bấm được; ack defer trước khi sửa embed (chống timeout)
+    events = []
+
+    class Resp:
+        async def defer(self):
+            events.append("defer")
+
+    async def edit_original_response(**kwargs):
+        events.append(("edit", kwargs["embed"].description.splitlines()[0]))
+
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=999), data={"values": ["gold"]},
+        response=Resp(), edit_original_response=edit_original_response)
+    asyncio.run(select.callback(interaction))
+    assert events == ["defer", ("edit", "# 🔮 Hướng dẫn kiếm Gold")]
     assert [o.label for o in select.options] == [
         "Minigame & Casino", "Chơi nối từ", "Vua Tiếng Việt",
         "Nối từ tiếng anh", "Kiếm Gold", "Game Bầu Cua", "Game Xù xi",
@@ -988,55 +1004,152 @@ def test_joined_iy_prefix_parse():
 
 def test_rank_board_neko_style():
     from inky.cogs_neko import RANK_BLUE, RankView, rank_embed
+    bot_user_id = 999000111222333444  # khác application/client ID
+    guild_a, guild_b = 1001, 1002
     users = [
-        # Chính bot Inky stats cao nhất cũng phải bị loại mọi bảng
-        {"_id": "1585208511174938647", "noitu_vn_wins": 99,
-         "noitu_vn_moves": 999, "wc_wins": 99, "wc_moves": 999,
-         "vua_round_wins": 99},
-        {"_id": "111", "noitu_vn_wins": 3, "noitu_vn_moves": 40,
-         "wc_wins": 1, "wc_moves": 9, "vua_round_wins": 7},
-        {"_id": "222", "noitu_wins": 5, "noitu_moves": 60,
-         "vua_wins": 2},  # dữ liệu cũ chưa tách -> tính VN
+        # Chính bot Inky (bot user ID thật) stats cao nhất bị loại mọi bảng
+        {"_id": str(bot_user_id), "rank_stats": {
+            str(guild_a): {"vn_wins": 99, "vn_moves": 999,
+                           "en_wins": 99, "en_moves": 999, "vua_wins": 99},
+            str(guild_b): {"vn_wins": 88, "vn_moves": 888}}},
+        # Application ID không tự bị coi là bot nếu không phải bot user ID
+        {"_id": "1585208511174938647", "rank_stats": {
+            str(guild_a): {"vn_wins": 50, "vn_moves": 500,
+                           "en_wins": 50, "en_moves": 500, "vua_wins": 50}}},
+        {"_id": "111", "rank_stats": {
+            str(guild_a): {"vn_wins": 3, "vn_moves": 40,
+                           "en_wins": 1, "en_moves": 9, "vua_wins": 7},
+            str(guild_b): {"vn_wins": 6, "vn_moves": 70, "vua_wins": 4}}},
+        {"_id": "222", "rank_stats": {
+            str(guild_a): {"vn_wins": 5, "vn_moves": 60, "vua_wins": 2}}},
         {"_id": "333", "gold": 100},  # chưa chơi -> không lên bảng
     ]
-    e = rank_embed(users, "vn")
+    e = rank_embed(users, "vn", guild_id=guild_a,
+                   exclude_ids={bot_user_id})
     assert e.title == "Ranking Nối Từ tiếng Việt"
     assert e.color == RANK_BLUE and e.timestamp is not None
     assert e.description.splitlines() == [
-        "1. <@222> - Wins: 5, Total: 60",
-        "2. <@111> - Wins: 3, Total: 40"]
-    en = rank_embed(users, "en")
+        "1. <@1585208511174938647> - Wins: 50, Total: 500",
+        "2. <@222> - Wins: 5, Total: 60",
+        "3. <@111> - Wins: 3, Total: 40"]
+    assert str(bot_user_id) not in e.description
+    # Server B bảng riêng, không lẫn dữ liệu server A
+    other = rank_embed(users, "vn", guild_id=guild_b,
+                       exclude_ids={bot_user_id})
+    assert other.description == "1. <@111> - Wins: 6, Total: 70"
+    en = rank_embed(users, "en", guild_id=guild_a,
+                    exclude_ids={bot_user_id})
     assert en.title == "Ranking Word Chain (tiếng Anh)"
-    assert en.description == "1. <@111> - Wins: 1, Total: 9"
-    vua = rank_embed(users, "vua")
+    assert en.description.splitlines() == [
+        "1. <@1585208511174938647> - Wins: 50, Total: 500",
+        "2. <@111> - Wins: 1, Total: 9"]
+    vua = rank_embed(users, "vua", guild_id=guild_a,
+                     exclude_ids={bot_user_id})
     assert vua.title == "Ranking Vua Tiếng Việt"
     assert vua.description.splitlines() == [
-        "1. <@111> - Wins: 7", "2. <@222> - Wins: 2"]
+        "1. <@1585208511174938647> - Wins: 50",
+        "2. <@111> - Wins: 7", "3. <@222> - Wins: 2"]
     assert "Total" not in vua.description
-    assert rank_embed([], "vn").description == "Chưa có dữ liệu xếp hạng."
-    for game in ("vn", "en", "vua"):
-        assert "1585208511174938647" not in rank_embed(users, game).description
-    # id bot truyền thêm (đổi app) cũng bị loại
-    assert "111" not in rank_embed(users, "vn", exclude_ids={111}).description
+    assert rank_embed([], "vn", guild_id=guild_a).description == \
+        "Chưa có dữ liệu xếp hạng."
+    assert rank_embed(users, "vn").description == \
+        "Chưa có dữ liệu xếp hạng."  # DM/không guild không hiện bảng gộp
     # Top 20, không huy chương/bold
-    many = [{"_id": str(1000 + i), "noitu_vn_wins": i,
-             "noitu_vn_moves": i} for i in range(1, 26)]
-    lines = rank_embed(many, "vn").description.splitlines()
+    many = [{"_id": str(1000 + i), "rank_stats": {
+        str(guild_a): {"vn_wins": i, "vn_moves": i}}}
+        for i in range(1, 26)]
+    lines = rank_embed(many, "vn", guild_id=guild_a).description.splitlines()
     assert len(lines) == 20 and lines[0].startswith("1. <@1025>")
     assert "**" not in "\n".join(lines)
-    view = RankView(SimpleNamespace(store=None), 123)
+    # Select persistent, người khác bấm được, ack defer trước khi đọc store
+    events = []
+
+    class RankStore:
+        def list_all(self, coll):
+            events.append(("store", coll))
+            return users
+
+    fake_cog = SimpleNamespace(
+        store=RankStore(),
+        bot=SimpleNamespace(user=SimpleNamespace(id=bot_user_id)))
+    view = RankView(fake_cog)
+    assert view.timeout is None
     select = view.children[0]
+    assert select.custom_id == "inky_rank_game"
     assert select.placeholder == "Chọn game ranking để hiển thị"
     assert [(o.label, o.value) for o in select.options] == [
         ("Nối Từ tiếng Việt", "vn"), ("Word Chain (tiếng Anh)", "en"),
         ("Vua Tiếng Việt", "vua")]
     assert all(o.description.startswith("Hiển thị bảng xếp hạng")
                for o in select.options)
-    # reward tách stats VN/EN cho rank
+
+    class Resp:
+        async def defer(self):
+            events.append("defer")
+
+    async def edit_original_response(**kwargs):
+        events.append(("edit", kwargs["embed"].description))
+
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=111), guild_id=guild_b,
+        data={"values": ["vua"]}, response=Resp(),
+        client=SimpleNamespace(user=SimpleNamespace(id=bot_user_id)),
+        edit_original_response=edit_original_response)
+    asyncio.run(select.callback(interaction))
+    assert events[0] == "defer" and events[1] == ("store", "users")
+    assert events[2] == ("edit", "1. <@111> - Wins: 4")
+    # Lệnh rank: DM báo dùng trong server; trong guild hiện đúng bảng guild
+    # và loại bot user ID thật lấy từ ctx.me.
+    from inky.cogs_neko import Neko
+    sent = []
+
+    async def fake_send(*args, **kwargs):
+        sent.append((args, kwargs))
+
+    fake_self = SimpleNamespace(store=RankStore(), bot=fake_cog.bot)
+    dm_ctx = SimpleNamespace(guild=None, me=SimpleNamespace(id=bot_user_id),
+                             bot=fake_cog.bot, send=fake_send)
+    asyncio.run(Neko.rank.callback(fake_self, dm_ctx))
+    assert "trong server" in sent[-1][0][0]
+    guild_ctx = SimpleNamespace(
+        guild=SimpleNamespace(id=guild_a),
+        me=SimpleNamespace(id=bot_user_id), bot=fake_cog.bot,
+        send=fake_send)
+    asyncio.run(Neko.rank.callback(fake_self, guild_ctx))
+    rank_kwargs = sent[-1][1]
+    assert str(bot_user_id) not in rank_kwargs["embed"].description
+    assert "<@222> - Wins: 5" in rank_kwargs["embed"].description
+    assert isinstance(rank_kwargs["view"], RankView)
+    # Reward cộng ranking đúng guild + mode, tổng cá nhân /me cộng chung
     from inky import neko_logic as nk
     u = {}
-    nk.reward_noitu_move(u, won=True, mode="en")
-    nk.reward_noitu_move(u, mode="vn")
-    assert (u["wc_wins"], u["wc_moves"]) == (1, 1)
-    assert (u.get("noitu_vn_wins", 0), u["noitu_vn_moves"]) == (0, 1)
+    nk.reward_noitu_move(u, won=True, mode="en", guild_id=guild_a)
+    nk.reward_noitu_move(u, mode="vn", guild_id=guild_b)
+    nk.record_vua_rank_win(u, guild_id=guild_b)
+    assert u["rank_stats"][str(guild_a)] == {"en_moves": 1, "en_wins": 1}
+    assert u["rank_stats"][str(guild_b)] == {"vn_moves": 1, "vua_wins": 1}
     assert u["noitu_wins"] == 1 and u["noitu_moves"] == 2
+    # Migration reset ranking cũ một lần, giữ Gold/ticket/farm/tổng cá nhân
+    from inky.store import MemoryStore
+    store = MemoryStore()
+    store.put("users", "111", {
+        "gold": 12345, "ticket_neko": 3, "farm": {"plots": 4},
+        "noitu_wins": 9, "noitu_moves": 90, "vua_round_wins": 8,
+        "vua_wins": 2, "noitu_vn_wins": 9, "noitu_vn_moves": 90,
+        "wc_wins": 4, "wc_moves": 40,
+        "rank_stats": {str(guild_a): {"vn_wins": 9, "vn_moves": 90}}})
+    assert nk.migrate_ranking_reset(store) is True
+    migrated = store.user(111)
+    assert migrated["gold"] == 12345 and migrated["ticket_neko"] == 3
+    assert migrated["farm"] == {"plots": 4}
+    assert (migrated["noitu_wins"], migrated["noitu_moves"]) == (9, 90)
+    assert (migrated["vua_round_wins"], migrated["vua_wins"]) == (8, 2)
+    assert migrated["rank_stats"] == {}
+    assert not any(k in migrated for k in
+                   ("noitu_vn_wins", "noitu_vn_moves", "wc_wins", "wc_moves"))
+    # Dữ liệu mới sau reset không bị reset lại khi restart/migration chạy lại
+    nk.reward_noitu_move(migrated, won=True, mode="vn", guild_id=guild_a)
+    store.save_user(migrated)
+    assert nk.migrate_ranking_reset(store) is False
+    assert store.user(111)["rank_stats"][str(guild_a)] == {
+        "vn_moves": 1, "vn_wins": 1}

@@ -79,17 +79,45 @@ RANK_GAMES = [
 ]
 
 
-def rank_embed(users, game: str = "vn", exclude_ids=()) -> discord.Embed:
+def _actual_bot_ids(*sources) -> set[int]:
+    """ID user thật của bot từ client/ctx/cog, không dùng application ID.
+
+    Application ID (client_id mời bot) có thể khác bot user ID trong
+    store, nên mọi đường rank phải lấy `bot.user.id`/`ctx.me.id` lúc
+    chạy. Nhận nhiều nguồn dự phòng: user, me, bot.user, client.user.
+    """
+    ids = set()
+    for source in sources:
+        if source is None:
+            continue
+        # Không lấy source.user: với interaction đó là người bấm select,
+        # lấy nhầm sẽ loại chính người chơi khỏi bảng.
+        candidates = [getattr(source, "me", None)]
+        for attr in ("bot", "client"):
+            owner = getattr(source, attr, None)
+            candidates += [getattr(owner, "user", None),
+                           getattr(owner, "me", None)]
+        for candidate in candidates:
+            uid = getattr(candidate, "id", None)
+            if isinstance(uid, int):
+                ids.add(uid)
+    return ids
+
+
+def rank_embed(users, game: str = "vn", guild_id=None,
+               exclude_ids=()) -> discord.Embed:
     """Bảng rank kiểu nrank Neko: top 20, dòng '1. <@id> - Wins: X, Total: Y'.
 
     Không huy chương/bold/phân trang; Vua chỉ Wins không Total;
     chưa có dữ liệu thì danh sách trống gọn. Footer là timestamp.
-    Luôn loại chính bot Inky (BOT_USER_ID + id truyền thêm) khỏi bảng.
+    `exclude_ids` phải là bot user ID thật truyền từ caller, không
+    tự suy từ application ID/config.
     """
-    exclude_ids = {config.BOT_USER_ID, *exclude_ids}
     label = next(lbl for key, lbl, _d in RANK_GAMES if key == game)
     lines = []
-    for i, (uid, wins, total) in enumerate(nk.ranking_rows(users, game, exclude_ids=exclude_ids), 1):
+    rows = nk.ranking_rows(users, game, guild_id=guild_id,
+                           exclude_ids=exclude_ids)
+    for i, (uid, wins, total) in enumerate(rows, 1):
         line = f"{i}. <@{uid}> - Wins: {wins}"
         if total is not None:
             line += f", Total: {total}"
@@ -101,12 +129,18 @@ def rank_embed(users, game: str = "vn", exclude_ids=()) -> discord.Embed:
 
 
 class RankView(discord.ui.View):
-    """Select 3 game ranking kiểu Neko, chọn sửa embed tại chỗ."""
+    """Select 3 game ranking kiểu Neko, persistent qua restart.
 
-    def __init__(self, cog, author_id: int):
-        super().__init__(timeout=300)
+    custom_id cố định + đăng ký trong setup_hook để select ở tin cũ
+    vẫn bấm được sau restart; ai cũng bấm được. Ack defer ngay trước
+    khi đọc store/sửa embed để store chậm không gây timeout 3 giây.
+    """
+
+    def __init__(self, cog, author_id: int | None = None):
+        super().__init__(timeout=None)
         self.cog, self.author_id = cog, author_id
         select = discord.ui.Select(
+            custom_id="inky_rank_game",
             placeholder="Chọn game ranking để hiển thị",
             options=[discord.SelectOption(label=label, description=desc,
                                           value=key)
@@ -115,14 +149,18 @@ class RankView(discord.ui.View):
         self.add_item(select)
 
     async def _on_select(self, interaction: discord.Interaction):
-        if interaction.user.id != self.author_id:
-            return await interaction.response.send_message(
-                "Bảng rank này của người khác, cậu gõ `iyrank` mở bảng riêng nhé.",
-                ephemeral=True)
+        await interaction.response.defer()
+        if interaction.guild_id is None:
+            return await interaction.edit_original_response(
+                content="Bảng rank tính riêng từng server, "
+                        "cậu dùng `iyrank` trong server nhé.",
+                embed=None, view=None)
         game = interaction.data["values"][0]
-        await interaction.response.edit_message(
+        bot_ids = _actual_bot_ids(interaction, self.cog)
+        await interaction.edit_original_response(
             embed=rank_embed(self.cog.store.list_all("users"), game,
-                             exclude_ids={self.cog.bot.user.id} if self.cog.bot.user else ()),
+                             guild_id=interaction.guild_id,
+                             exclude_ids=bot_ids),
             view=self)
 
 
@@ -185,6 +223,9 @@ class Neko(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.store = bot.store
+        # Reset ranking gộp cũ -> tách theo guild, đúng một lần có cờ.
+        if nk.migrate_ranking_reset(self.store):
+            print("[inky] Đã reset bảng rank cũ, từ nay rank riêng từng server.")
         self.emoji = Emoji(bot)
         self._vua: dict[int, dict] = {}
         self._rooms: dict[str, asyncio.Task] = {}
@@ -316,10 +357,18 @@ class Neko(commands.Cog):
     @commands.hybrid_command(name="rank",
                              description="Bảng xếp hạng nối từ / Vua Tiếng Việt")
     async def rank(self, ctx):
+        # /rank, iy rank, iyrank đều qua đây: bảng riêng server hiện
+        # tại, loại bot user ID thật từ ctx.me/bot.user (không dựa
+        # application ID). DM không có guild thì báo dùng trong server.
+        if ctx.guild is None:
+            return await ctx.send(
+                "Bảng rank tính riêng từng server, "
+                "cậu dùng `iyrank` trong server nhé.")
         await ctx.send(
             embed=rank_embed(self.store.list_all("users"), "vn",
-                             exclude_ids={self.bot.user.id} if self.bot.user else ()),
-            view=RankView(self, ctx.author.id))
+                             guild_id=ctx.guild.id,
+                             exclude_ids=_actual_bot_ids(ctx, self)),
+            view=RankView(self))
 
     @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
     async def goldtop(self, ctx):
@@ -778,7 +827,9 @@ class Neko(commands.Cog):
 
     async def _win(self, message, word, mode):
         user = self._user(message.author.id)
-        total = nk.reward_noitu_move(user, won=True, mode=mode)
+        total = nk.reward_noitu_move(
+            user, won=True, mode=mode,
+            guild_id=getattr(message.guild, "id", None))
         self._save(user)
         # Tin thắng thường đúng mẫu Neko: username plain không mention,
         # không số dư/breakdown, ngăn nghìn dấu phẩy (1,600).
@@ -893,6 +944,7 @@ class Neko(commands.Cog):
                 nk.add_gold(user, nk.VUA_ROUND_GOLD)
                 user["vua_round_wins"] = \
                     int(user.get("vua_round_wins", 0)) + 1
+                nk.record_vua_rank_win(user, guild_id=getattr(message.guild, "id", None))
                 self._save(user)
                 await self._react(message, "yan10_tick")
                 await message.channel.send(
@@ -986,6 +1038,7 @@ class Neko(commands.Cog):
                 "used": sorted(game["used"]), "last": game["last"],
                 "chain": game["chain"]})
             user = self._user(message.author.id)
-            nk.reward_noitu_move(user, mode=doc["mode"])
+            nk.reward_noitu_move(user, mode=doc["mode"],
+                                 guild_id=getattr(message.guild, "id", None))
             self._save(user)
             await self._react_mark(message, ok=True)

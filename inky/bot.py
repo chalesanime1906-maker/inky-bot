@@ -8,7 +8,7 @@ from . import config
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
 from .cogs_games import BauCuaView, Games, LobbyView
-from .cogs_neko import Neko, TaiXiuView
+from .cogs_neko import Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
 from .common import InkyContext
 from .store import make_store
@@ -58,7 +58,7 @@ HELP_CATEGORIES = [
      "**`/noitu start`** · `iynoitu start` — Mở ván nối từ tiếng Việt\n"
      "**`stop!`** — Đổi sang ván mới ngay\n"
      "**`/goiy <âm>`** · `iygoiy <âm>` — Gợi ý từ nối\n"
-     "**`/rank`** · `iyrank` — Bảng xếp hạng nối từ / Word Chain / Vua Tiếng Việt"),
+     "**`/rank`** · `iyrank` — Bảng xếp hạng riêng server này: nối từ / Word Chain / Vua"),
     ("vua", "Vua Tiếng Việt", "Sắp xếp chữ cái thành từ đúng",
      "**`start!`** — Bắt đầu Vua Tiếng Việt, nhìn hình sắp xếp chữ thành từ có nghĩa\n"
      "Đoán đúng mỗi vòng **+500 Gold**, 60 giây/vòng\n"
@@ -127,12 +127,18 @@ def help_category_embed(value: str) -> discord.Embed:
 
 
 class HelpView(discord.ui.View):
-    """Select 9 mục help kiểu Neko, sửa embed tại chỗ, timeout 5 phút."""
+    """Select 9 mục help kiểu Neko, persistent qua restart.
 
-    def __init__(self, author_id: int):
-        super().__init__(timeout=300)
-        self.author_id = author_id
+    custom_id cố định + đăng ký trong setup_hook để select ở tin cũ
+    vẫn bấm được sau restart; ai cũng bấm được, ack ngay bằng defer
+    trước khi sửa embed để không bị 'không phản hồi kịp thời'.
+    """
+
+    def __init__(self, author_id: int | None = None):
+        super().__init__(timeout=None)
+        self.author_id = author_id  # giữ tương thích, không khóa người bấm
         select = discord.ui.Select(
+            custom_id="inky_help_category",
             placeholder="Chọn mục trợ giúp",
             options=[discord.SelectOption(label=label, description=desc,
                                           value=key)
@@ -141,12 +147,9 @@ class HelpView(discord.ui.View):
         self.add_item(select)
 
     async def _on_select(self, interaction: discord.Interaction):
-        if interaction.user.id != self.author_id:
-            return await interaction.response.send_message(
-                "Bảng help này của người khác, cậu gõ `/help` mở bảng riêng nhé.",
-                ephemeral=True)
+        await interaction.response.defer()
         value = interaction.data["values"][0]
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             embed=help_category_embed(value), view=self)
 
 
@@ -204,6 +207,8 @@ class InkyBot(commands.Bot):
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
         self.add_view(CloseTicketView(community))
+        self.add_view(HelpView())
+        self.add_view(RankView(neko))
         self.add_view(TaiXiuView(neko))
         self.add_view(BauCuaView(games))
         self.add_view(LobbyView(games, "ww"))
@@ -253,7 +258,7 @@ def build_bot() -> InkyBot:
 
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
-        await ctx.send(embed=help_home_embed(), view=HelpView(ctx.author.id))
+        await ctx.send(embed=help_home_embed(), view=HelpView())
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):

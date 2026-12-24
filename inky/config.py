@@ -4,7 +4,6 @@ import os
 PREFIX = os.environ.get("BOT_PREFIX", "iy")
 GUILD_ID = int(os.environ.get("GUILD_ID", "1584611519042162832"))  # Động Yan của Inky
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Ho_Chi_Minh")
-BOT_USER_ID = int(os.environ.get("BOT_USER_ID", "1585208511174938647"))  # Inky#9958
 YOUTUBE_CHANNEL_ID = os.environ.get("YOUTUBE_CHANNEL_ID", "UC40WX8ysc_Szi-439c8poDw")
 
 

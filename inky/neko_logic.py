@@ -38,12 +38,62 @@ def add_gold(user: dict, amount: int) -> int:
     return user["gold"]
 
 
-def reward_noitu_move(user: dict, won: bool = False, mode: str = "vn") -> int:
+RANKING_RESET_KEY = "ranking_guild_reset_v1"
+_LEGACY_RANK_FIELDS = ("noitu_vn_wins", "noitu_vn_moves",
+                       "wc_wins", "wc_moves")
+
+
+def _guild_rank_stats(user: dict, guild_id) -> dict | None:
+    """Stats ranking riêng một server trong user record.
+
+    Cấu trúc: ``rank_stats[str(guild_id)] = {vn_wins, vn_moves,
+    en_wins, en_moves, vua_wins}``. Không có guild (DM) thì None,
+    không cộng ranking.
+    """
+    if guild_id is None:
+        return None
+    all_stats = user.get("rank_stats")
+    if not isinstance(all_stats, dict):
+        all_stats = user["rank_stats"] = {}
+    stats = all_stats.get(str(guild_id))
+    if not isinstance(stats, dict):
+        stats = all_stats[str(guild_id)] = {}
+    return stats
+
+
+def migrate_ranking_reset(store) -> bool:
+    """Reset Wins/Total ranking cũ về 0 đúng một lần, có cờ bền.
+
+    Bảng rank từ nay tách theo guild nên dữ liệu gộp cũ không dùng nữa:
+    xóa field ranking cũ + ``rank_stats`` hiện có. Giữ nguyên Gold,
+    ticket, farm, goldtop và tổng cá nhân cho /me (``noitu_wins``,
+    ``noitu_moves``, ``vua_round_wins``, ``vua_wins``). Cờ ghi sau
+    cùng trong ``meta`` để restart không reset dữ liệu mới.
+    Trả True nếu vừa chạy migration.
+    """
+    if store.get("meta", RANKING_RESET_KEY):
+        return False
+    for user in store.list_all("users"):
+        changed = bool(user.get("rank_stats")) or any(
+            field in user for field in _LEGACY_RANK_FIELDS)
+        if not changed:
+            continue
+        for field in _LEGACY_RANK_FIELDS:
+            user.pop(field, None)
+        user["rank_stats"] = {}
+        store.save_user(user)
+    store.put("meta", RANKING_RESET_KEY, {"done": True})
+    return True
+
+
+def reward_noitu_move(user: dict, won: bool = False, mode: str = "vn",
+                      guild_id=None) -> int:
     """Cộng xu cho một nước nối đã được chấm đúng; trả tổng xu nhận.
 
     Chỉ gọi sau khi vn_move/en_move trả ok/win: nước sai, lặp từ và tự nối
     liên tiếp đều wrong nên không farm được. Từ thắng nhận MOVE_GOLD của
-    nước đúng cộng WIN_GOLD thắng ván.
+    nước đúng cộng WIN_GOLD thắng ván. Tổng cá nhân ``noitu_*`` cho /me
+    cộng mọi server; ranking chỉ cộng vào ``rank_stats[guild_id]``.
     """
     reward = MOVE_GOLD + (WIN_GOLD if won else 0)
     add_gold(user, reward)
@@ -52,37 +102,52 @@ def reward_noitu_move(user: dict, won: bool = False, mode: str = "vn") -> int:
         int(user.get("noitu_gold_earned", 0)) + reward
     if won:
         user["noitu_wins"] = int(user.get("noitu_wins", 0)) + 1
-    # Stats riêng VN/EN cho bảng rank; tổng cũ noitu_* giữ để /me không đổi.
-    prefix = "wc" if mode == "en" else "noitu_vn"
-    user[f"{prefix}_moves"] = int(user.get(f"{prefix}_moves", 0)) + 1
-    if won:
-        user[f"{prefix}_wins"] = int(user.get(f"{prefix}_wins", 0)) + 1
+    stats = _guild_rank_stats(user, guild_id)
+    if stats is not None:
+        key = "en" if mode == "en" else "vn"
+        stats[f"{key}_moves"] = int(stats.get(f"{key}_moves", 0)) + 1
+        if won:
+            stats[f"{key}_wins"] = int(stats.get(f"{key}_wins", 0)) + 1
     return reward
 
 
-def ranking_rows(users, game: str, limit: int = 20, exclude_ids=()):
-    """Top người chơi một game: [(user_id, wins, total|None)] xếp theo Wins.
+def record_vua_rank_win(user: dict, guild_id=None) -> None:
+    """Cộng 1 hiệp Vua đúng vào ranking của đúng server."""
+    stats = _guild_rank_stats(user, guild_id)
+    if stats is not None:
+        stats["vua_wins"] = int(stats.get("vua_wins", 0)) + 1
 
-    game: "vn" nối từ Việt, "en" Word Chain, "vua" Vua Tiếng Việt
-    (chỉ Wins, total None). Dữ liệu cũ chưa tách VN/EN tính vào VN.
-    Chỉ lấy người có Wins hoặc Total > 0. `exclude_ids` loại chính bot
-    Inky khỏi mọi bảng (bot có thể có stats do test/chơi hộ).
+
+def ranking_rows(users, game: str, guild_id=None, limit: int = 20,
+                 exclude_ids=()):
+    """Top người chơi một game trong một server, xếp theo Wins.
+
+    Trả [(user_id, wins, total|None)]; game "vn"/"en"/"vua" (Vua chỉ
+    Wins). Chỉ đọc ``rank_stats[str(guild_id)]`` nên mỗi server một
+    bảng riêng; không guild thì rỗng. `exclude_ids` loại chính bot.
     """
+    if guild_id is None:
+        return []
     excluded = {str(i) for i in exclude_ids}
     rows = []
     for u in users:
         uid = str(u.get("_id", ""))
         if not uid.isdigit() or uid in excluded:
             continue
+        all_stats = u.get("rank_stats")
+        stats = all_stats.get(str(guild_id)) \
+            if isinstance(all_stats, dict) else None
+        if not isinstance(stats, dict):
+            continue
         if game == "vua":
-            wins = int(u.get("vua_round_wins", 0) or u.get("vua_wins", 0))
+            wins = int(stats.get("vua_wins", 0))
             total = None
         elif game == "en":
-            wins = int(u.get("wc_wins", 0))
-            total = int(u.get("wc_moves", 0))
+            wins = int(stats.get("en_wins", 0))
+            total = int(stats.get("en_moves", 0))
         else:
-            wins = int(u.get("noitu_vn_wins", u.get("noitu_wins", 0)))
-            total = int(u.get("noitu_vn_moves", u.get("noitu_moves", 0)))
+            wins = int(stats.get("vn_wins", 0))
+            total = int(stats.get("vn_moves", 0))
         if wins > 0 or (total or 0) > 0:
             rows.append((uid, wins, total))
     rows.sort(key=lambda r: (-r[1], -(r[2] or 0)))
