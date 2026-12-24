@@ -13,7 +13,7 @@ from .cogs_games import (BauCuaView, BlackjackView, DYNAMIC_ITEMS, EkSurrenderVi
                          SpyView, XuxiView)
 from .cogs_neko import Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
-from .common import InkyContext
+from .common import BoardView, InkyContext, board_kwargs
 from .store import make_store
 
 # Bảng help copy kiểu Neko: embed viền đỏ + select 9 mục (không emoji),
@@ -129,15 +129,15 @@ def help_category_embed(value: str) -> discord.Embed:
     return help_home_embed()
 
 
-class HelpView(discord.ui.View):
-    """Select 9 mục help kiểu Neko, persistent qua restart.
+class HelpView(BoardView):
+    """Select 9 mục help TRONG Container viền đỏ, persistent.
 
     custom_id cố định + đăng ký trong setup_hook để select ở tin cũ
     vẫn bấm được sau restart; ai cũng bấm được, ack ngay bằng defer
-    trước khi sửa embed để không bị 'không phản hồi kịp thời'.
+    trước khi sửa bảng để không bị 'không phản hồi kịp thời'.
     """
 
-    def __init__(self, author_id: int | None = None):
+    def __init__(self, author_id: int | None = None, board=None):
         super().__init__(timeout=None)
         self.author_id = author_id  # giữ tương thích, không khóa người bấm
         select = discord.ui.Select(
@@ -147,13 +147,13 @@ class HelpView(discord.ui.View):
                                           value=key)
                      for key, label, desc, _body in HELP_CATEGORIES])
         select.callback = self._on_select
-        self.add_item(select)
+        self.set_board(board or help_home_embed(), rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
         await interaction.response.defer()
         value = interaction.data["values"][0]
-        await interaction.edit_original_response(
-            embed=help_category_embed(value), view=self)
+        self.set_board(help_category_embed(value))
+        await interaction.edit_original_response(**board_kwargs(self))
 
 
 class InkyBot(commands.Bot):
@@ -278,7 +278,7 @@ def build_bot() -> InkyBot:
 
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
-        await ctx.send(embed=help_home_embed(), view=HelpView())
+        await ctx.send(view=HelpView())
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):

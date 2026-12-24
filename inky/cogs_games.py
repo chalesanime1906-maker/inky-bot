@@ -12,9 +12,10 @@ import discord
 from discord.ext import commands
 
 from . import games_logic as gl, neko_logic as nk, util
-from .common import embed, send_room_summary
+from .common import BoardView, board_kwargs, embed, send_room_summary, text_board
 
 BLUE = discord.Color.from_rgb(125, 211, 252)
+TX_BLUE = discord.Color.from_rgb(0, 168, 255)  # accent container xanh dương
 GREEN = discord.Color.from_rgb(46, 204, 113)
 RED = discord.Color.from_rgb(231, 76, 60)
 PURPLE = discord.Color.from_rgb(155, 89, 182)
@@ -146,6 +147,10 @@ class Games(commands.Cog):
             await interaction.response.defer()
 
     async def _ephemeral(self, interaction, text, view=None):
+        # Bảng container (LayoutView) không gửi kèm content được:
+        # chữ đã nằm trong container, chỉ gửi view.
+        if isinstance(view, discord.ui.LayoutView):
+            text = None
         if interaction.response.is_done():
             await interaction.followup.send(text, ephemeral=True,
                                             view=view)
@@ -171,9 +176,12 @@ class Games(commands.Cog):
         return self.em("yan8_gold", guild)
 
     def _baucua_shake(self, guild=None, offset=0):
-        """3 GIF chạy qua 6 con bầu cua gốc Neko lúc đếm ngược."""
-        roll = self.em("yan14_baucua_roll", guild)
-        return f"{roll} {roll} {roll}"
+        """3 GIF bầu cua gốc bc_nk/bc1_nk xen kẽ lúc đếm ngược
+        (tin jumbo ngoài container); offset lật cặp mỗi nhịp."""
+        bc = self.em("yan16_bc", guild) or self.em("yan14_baucua_roll", guild)
+        bc1 = self.em("yan16_bc1", guild) or bc
+        trio = [bc, bc1, bc] if offset % 2 == 0 else [bc1, bc, bc1]
+        return " ".join(trio)
 
     def _user(self, uid):
         return self.store.user(uid)
@@ -287,53 +295,45 @@ class Games(commands.Cog):
         room = {"channel_id": ctx.channel.id, "status": "open",
                 "deadline": time.time() + gl.BAUCUA_SECONDS, "bets": []}
         self.store.put("baucua_rooms", room_id, room)
-        # Đếm ngược + 3 GIF lăn nằm trong embed phòng, không tin rời.
-        msg = await ctx.send(
-            embed=self.baucua_embed(room, ctx.guild,
-                                    left=gl.BAUCUA_SECONDS),
-            view=BauCuaView(self, ctx.guild))
-        room.update(message_id=msg.id)
-        room.pop("countdown_id", None)
-        room.pop("dice_id", None)
+        # Mẫu Neko: nút 6 con TRONG container; đếm ngược + 3 GIF
+        # bc/bc1 jumbo ở tin riêng NGOÀI bảng.
+        msg = await ctx.send(view=BauCuaView(
+            self, ctx.guild, board=self.baucua_embed(room, ctx.guild)))
+        countdown = await ctx.channel.send(
+            f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
+        dice_msg = await ctx.channel.send(self._baucua_shake(ctx.guild))
+        room.update(message_id=msg.id, countdown_id=countdown.id,
+                    dice_id=dice_msg.id)
         self.store.put("baucua_rooms", room_id, room)
         self._schedule(f"bc:{room_id}", self._baucua_countdown(room_id))
 
-    def baucua_embed(self, room, guild=None, locked=False,
-                     left=None, reveal=None):
+    def baucua_embed(self, room, guild=None, locked=False):
+        """Nội dung container bầu cua (nút 6 con trong khung).
+
+        Đếm ngược + GIF bc/bc1 KHÔNG ở đây: tin riêng jumbo ngoài
+        bảng như Neko gốc.
+        """
         cua = self.em("yan12_cua", guild)
+        cua = f"{cua} " if cua else ""
         if locked:
             e = discord.Embed(
-                title=f"{cua} Bầu Cua Inky · Đã khóa cược",
+                title=f"# {cua}Bầu Cua Inky - Đã khóa cược!",
                 description="Đã hết thời gian đặt cược. Đang lắc "
                             "bầu cua...",
-                color=discord.Color.from_rgb(196, 181, 253))
-            e.add_field(
-                name="⏳ Đếm ngược",
-                value="**0 giây** — đã khóa cược\n"
-                      + (reveal or self._baucua_shake(guild)),
-                inline=False)
+                color=TX_BLUE)
             e.set_footer(text="Chờ mở từng con 1-2-3 • Bầu Cua")
             return e
-        if left is None:
-            left = int(room.get("deadline", 0) - time.time())
-        left = max(0, min(gl.BAUCUA_SECONDS, left))
         faces = " ".join(
             f"{self.em('yan12_' + c, guild)} **{gl.BAUCUA_LABELS[c]}**"
             for c in gl.BAUCUA)
         e = discord.Embed(
-            title=f"{cua} Bầu Cua Inky ✿ Nhà cái Việt Nam",
-            description="Chọn con bên dưới rồi nhập số Gold muốn cược!",
-            color=BLUE)
+            title=f"# {cua}Bầu Cua Inky - Nhà cái Việt Nam",
+            description="Chọn con bên dưới rồi nhập số Gold muốn "
+                        "cược!\n"
+                        f"Tối đa **{gl.BAUCUA_MAX_BET:,}** "
+                        f"{self.gold(guild)} / con.",
+            color=TX_BLUE)
         e.add_field(name="🎲 Sáu con", value=faces, inline=False)
-        e.add_field(
-            name="💰 Mức cược",
-            value=f"Tối đa **{gl.BAUCUA_MAX_BET:,}** {self.gold(guild)}"
-                  " / con",
-            inline=True)
-        e.add_field(
-            name="⏳ Đếm ngược",
-            value=f"**{left} giây**\n{self._baucua_shake(guild)}",
-            inline=True)
         e.add_field(
             name="🏆 Trả thưởng",
             value="Trúng **1/2/3** con nhận lại tiền cược "
@@ -342,10 +342,10 @@ class Games(commands.Cog):
         e.add_field(
             name="⚠️ Lưu ý",
             value="Không spam bấm nút để tránh lập form làm độn "
-                  "tiền cược! Bot đứng thì gõ lại `iybaucua` "
-                  "(không cược) để tiếp tục ván.",
+                  "tiền cược!",
             inline=False)
-        e.set_footer(text="10 giây cuối đếm từng số • Bầu Cua Inky")
+        e.set_footer(text="30 giây đặt cược • 10 giây cuối đếm từng "
+                          "số ở tin dưới • Bầu Cua Inky")
         return e
 
     def baucua_room_by_message(self, message_id):
@@ -385,47 +385,64 @@ class Games(commands.Cog):
             f"{self.em('yan12_' + choice, interaction.guild)} "
             f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
 
-    async def _delete_legacy_baucua_msgs(self, room, channel):
-        """Phòng cũ còn tin đếm ngược/GIF rời ngoài embed: xóa đi,
-        từ nay mọi thứ nằm trong embed phòng."""
+    async def _ensure_baucua_msgs(self, room, channel):
+        """Đảm bảo đủ 2 tin ngoài bảng: đếm ngược + GIF bc/bc1 jumbo.
+
+        Phòng bản cũ chưa có 2 tin này hoặc tin bị xóa thì gửi bù
+        và lưu ID; restart giữa ván đếm/lộ tiếp đúng tin cũ.
+        """
+        found = {}
         for key in ("countdown_id", "dice_id"):
+            msg = None
             if room.get(key):
                 try:
-                    old = await channel.fetch_message(room[key])
-                    await old.delete()
+                    msg = await channel.fetch_message(room[key])
                 except discord.HTTPException:
-                    pass
-                room.pop(key, None)
+                    msg = None
+            found[key] = msg
+        left = max(0, int(room.get("deadline", 0) - time.time()))
+        if found["countdown_id"] is None:
+            found["countdown_id"] = await channel.send(
+                f"Đếm ngược: {left} giây")
+            room["countdown_id"] = found["countdown_id"].id
+        if found["dice_id"] is None:
+            found["dice_id"] = await channel.send(
+                self._baucua_shake(channel.guild, offset=left))
+            room["dice_id"] = found["dice_id"].id
+        return found["countdown_id"], found["dice_id"]
 
     async def _baucua_countdown(self, room_id):
         room = self.store.get("baucua_rooms", room_id)
         if not room or room.get("status") != "open":
             return
         channel = self.bot.get_channel(room["channel_id"])
-        if channel is not None and (room.get("countdown_id")
-                                    or room.get("dice_id")):
-            await self._delete_legacy_baucua_msgs(room, channel)
+        countdown_msg = dice_msg = None
+        if channel is not None:
+            countdown_msg, dice_msg = await self._ensure_baucua_msgs(
+                room, channel)
             self.store.put("baucua_rooms", room_id, room)
-        room_msg = None
 
         async def tick(mark):
-            # Sửa field đếm ngược ngay trong embed phòng; 3 GIF lăn
-            # trong embed giữ nguyên, không đụng tin nào khác.
-            nonlocal room_msg
+            # Sửa tin "Đếm ngược: N giây" NGOÀI container và lật cặp
+            # GIF bc/bc1 ở tin jumbo; không đụng container nút cược.
+            nonlocal countdown_msg, dice_msg
             current = self.store.get("baucua_rooms", room_id)
             if not current or current.get("status") != "open":
                 return False
             channel = self.bot.get_channel(current["channel_id"])
-            if not channel or not current.get("message_id"):
+            if not channel:
                 return True
             try:
-                if room_msg is None:
-                    room_msg = await channel.fetch_message(
-                        current["message_id"])
-                await room_msg.edit(embed=self.baucua_embed(
-                    current, channel.guild, left=mark))
+                if countdown_msg is None or dice_msg is None:
+                    countdown_msg, dice_msg = \
+                        await self._ensure_baucua_msgs(current, channel)
+                    self.store.put("baucua_rooms", room_id, current)
+                await countdown_msg.edit(
+                    content=f"Đếm ngược: {mark} giây")
+                await dice_msg.edit(content=self._baucua_shake(
+                    channel.guild, offset=mark))
             except discord.HTTPException:
-                room_msg = None  # bỏ nhịp này, mốc sau thử lại
+                countdown_msg = dice_msg = None  # bỏ nhịp, mốc sau thử lại
             return True
 
         # 5 giây/mốc tới 15, rồi 10, 9, ..., 1 từng giây.
@@ -448,29 +465,34 @@ class Games(commands.Cog):
         channel = self.bot.get_channel(room["channel_id"])
         if channel is None:
             return
-        await self._delete_legacy_baucua_msgs(room, channel)
-        # Khóa cược sửa embed phòng + disable nút; mở từng con 1-2-3
-        # ngay trong embed đó, không tin GIF rời nữa.
-        msg = None
+        # Khóa cược: container đổi tiêu đề + disable nút trong khung;
+        # đếm ngược về 0, mở từng con 1-2-3 ở tin GIF jumbo NGOÀI
+        # bảng, mặt con gốc yan12_*.
         if room.get("message_id"):
             try:
                 msg = await channel.fetch_message(room["message_id"])
-                await msg.edit(
-                    embed=self.baucua_embed(room, channel.guild,
-                                            locked=True),
-                    view=BauCuaView(self, channel.guild, disabled=True))
+                await msg.edit(**board_kwargs(BauCuaView(
+                    self, channel.guild, disabled=True,
+                    board=self.baucua_embed(room, channel.guild,
+                                            locked=True))))
             except discord.HTTPException:
-                msg = None
+                pass
+        countdown_msg, dice_msg = await self._ensure_baucua_msgs(
+            room, channel)
+        try:
+            await countdown_msg.edit(content="Đếm ngược: 0 giây")
+        except discord.HTTPException:
+            pass
         await asyncio.sleep(1)
         dice = [random.choice(gl.BAUCUA) for _ in range(3)]
         faces = [self.em("yan12_" + d, channel.guild) for d in dice]
         result = self.baucua_result(room, dice, channel.guild)
-        roll = self.em("yan14_baucua_roll", channel.guild)
-        frames = [self.baucua_embed(room, channel.guild, locked=True,
-                                     reveal=frame)
-                  for frame in util.reveal_frames(faces, roll)]
-        if msg is not None and await util.reveal_steps(msg, frames):
-            # Tổng kết reply vào tin embed phòng bầu cua ở trên.
+        roll = self.em("yan16_bc", channel.guild) or \
+            self.em("yan14_baucua_roll", channel.guild)
+        frames = util.reveal_frames(faces, roll)
+        if dice_msg is not None and await util.reveal_steps(
+                dice_msg, frames):
+            # Tổng kết reply vào tin container phòng bầu cua ở trên.
             await send_room_summary(
                 channel, room.get("message_id"),
                 "\n".join(result.split("\n")[1:]))
@@ -645,7 +667,7 @@ class Games(commands.Cog):
                               "**Búa / Kéo / Bao** bên dưới!",
                         inline=False)
             e.set_footer(text="Thắng x2 • Hòa hoàn vốn • Xù Xì Inky")
-            view = XuxiView(self, ctx.author.id, cuoc)
+            view = XuxiView(self, ctx.author.id, cuoc, board=e)
             seconds = gl.XUXI_SECONDS
         else:
             e = discord.Embed(
@@ -658,9 +680,9 @@ class Games(commands.Cog):
                               "Không cược Gold.",
                         inline=False)
             e.set_footer(text="Hết 2 phút không ai đấu thì hủy • Xù Xì")
-            view = XuxiView(self, ctx.author.id, 0)
+            view = XuxiView(self, ctx.author.id, 0, board=e)
             seconds = 120
-        view.message = await ctx.send(embed=e, view=view)
+        view.message = await ctx.send(view=view)
         # Lưu bền theo tin: restart xong nút cũ vẫn bấm được, hết hạn
         # thì timer khôi phục hoàn cược/hủy ván.
         self.store.put("xuxi_games", str(view.message.id), {
@@ -690,9 +712,8 @@ class Games(commands.Cog):
             try:
                 msg = await channel.fetch_message(int(message_id))
                 view = XuxiView(self, record["owner"], record["bet"])
-                for child in view.children:
-                    child.disabled = True
-                await msg.edit(content=text, embed=None, view=view)
+                view.set_board(text=text, accent=YELLOW)
+                await msg.edit(**board_kwargs(view.disable_all()))
             except discord.HTTPException:
                 pass
 
@@ -747,10 +768,9 @@ class Games(commands.Cog):
             e.add_field(name="💰 Mức cược", value=f"**{bet:,}**",
                         inline=True)
             e.set_footer(text="Xù Xì 1vs1 với Bot • Inky")
-            done_view = XuxiView(self, owner, bet)
-            for child in done_view.children:
-                child.disabled = True
-            return await self._edit(interaction, embed=e, view=done_view)
+            done_view = XuxiView(self, owner, bet, board=e)
+            return await self._edit(
+                interaction, **board_kwargs(done_view.disable_all()))
         # Đấu người không cược: chủ phòng chọn trước, người khác chọn sau.
         if record.get("first") is None:
             if uid != owner:
@@ -787,10 +807,9 @@ class Games(commands.Cog):
                     value=f"{gl.XUXI_EMOJI[choice]} "
                           f"**{gl.XUXI_LABELS[choice]}**", inline=True)
         e.set_footer(text="Xù Xì đấu người • Inky")
-        done_view = XuxiView(self, owner, 0)
-        for child in done_view.children:
-            child.disabled = True
-        await self._edit(interaction, embed=e, view=done_view)
+        done_view = XuxiView(self, owner, 0, board=e)
+        await self._edit(interaction,
+                         **board_kwargs(done_view.disable_all()))
 
     # -- Blackjack -------------------------------------------------------------------
     @commands.hybrid_command(
@@ -810,14 +829,13 @@ class Games(commands.Cog):
         # Blackjack tự nhiên (hoặc dealer blackjack) chốt luôn không chờ nút.
         if gl.bj_is_blackjack(game["player"]) \
                 or gl.bj_is_blackjack(game["dealer"]):
-            view.message = await ctx.send(
-                embed=self.bj_embed(ctx.author.id, game, ctx.guild,
-                                    reveal=True),
-                view=None)
+            view.set_board(self.bj_embed(ctx.author.id, game,
+                                         ctx.guild, reveal=True))
+            view.message = await ctx.send(view=view.disable_all())
             return await self.bj_finish(view, message=view.message,
                                         already_shown=True)
-        view.message = await ctx.send(
-            embed=self.bj_embed(ctx.author.id, game, ctx.guild), view=view)
+        view.set_board(self.bj_embed(ctx.author.id, game, ctx.guild))
+        view.message = await ctx.send(view=view)
         self.store.put("bj_games", str(view.message.id), {
             "owner": ctx.author.id, "game": game,
             "channel_id": ctx.channel.id,
@@ -831,7 +849,8 @@ class Games(commands.Cog):
             dealer_text = (f"{' '.join(dealer)}\nTổng "
                            f"**{gl.bj_value(dealer)}**")
         else:
-            dealer_text = f"🂠 {dealer[1]}\nTổng **?** (1 lá úp)"
+            back = self.em("yan16_back_card", guild) or "🂠"
+            dealer_text = f"{back} {dealer[1]}\nTổng **?** (1 lá úp)"
         e = discord.Embed(
             title="🂡 Blackjack Inky",
             description=result or ("Rút thêm (**Hit**) hay dằn bài "
@@ -894,10 +913,10 @@ class Games(commands.Cog):
                     self._schedule(
                         f"bj:{interaction.message.id}",
                         self._bj_timeout(str(interaction.message.id), 60))
-                return await self._edit(
-                    interaction,
-                    embed=self.bj_embed(owner, game, interaction.guild),
-                    view=live_view)
+                live_view.set_board(self.bj_embed(
+                    owner, game, interaction.guild))
+                return await self._edit(interaction,
+                                        **board_kwargs(live_view))
             # Bust hoặc đúng 21: chốt ván luôn.
             return await self.bj_finish(live_view,
                                         message=interaction.message)
@@ -938,10 +957,11 @@ class Games(commands.Cog):
         result += f" Số dư: **{nk.gold_of(user):,}** Gold."
         if message is not None:
             try:
-                await message.edit(
-                    embed=self.bj_embed(view.owner, game, message.guild,
-                                        reveal=True, result=result),
-                    view=None)
+                done = BlackjackView(
+                    self, view.owner, game,
+                    board=self.bj_embed(view.owner, game, message.guild,
+                                        reveal=True, result=result))
+                await message.edit(**board_kwargs(done.disable_all()))
             except discord.HTTPException:
                 pass
 
@@ -1124,17 +1144,15 @@ class Games(commands.Cog):
         state["host"] = host if host is not None else players[0]
         state["channel_id"] = channel.id
         self._ek[channel.id] = state
-        msg = await channel.send(
-            embed=self.ek_embed(channel.id, channel.guild),
-            view=EkView(self, channel.id, state))
+        msg = await channel.send(view=EkView(
+            self, channel.id, state,
+            board=self.ek_embed(channel.id, channel.guild)))
         state["message_id"] = msg.id
         self._save_state("ek", channel.id, state)
         self._ek_schedule_turn(channel.id)
 
     async def _ek_edit_board(self, channel, state, stopped=False):
         """Sửa embed bàn tại chỗ; tin bị xóa thì gửi bàn mới."""
-        view = None if (stopped or state.get("winner") is not None) \
-            else EkView(self, channel.id, state)
         if channel.id in self._ek:
             embed = self.ek_embed(channel.id, channel.guild,
                                   stopped=stopped)
@@ -1142,11 +1160,14 @@ class Games(commands.Cog):
             dict.__setitem__(self._ek, channel.id, state)
             embed = self.ek_embed(channel.id, channel.guild, stopped=True)
             dict.pop(self._ek, channel.id, None)
+        view = EkView(self, channel.id, state, board=embed)
+        if stopped or state.get("winner") is not None:
+            view.disable_all()
         try:
             msg = await channel.fetch_message(state["message_id"])
-            await msg.edit(content=None, embed=embed, view=view)
+            await msg.edit(**board_kwargs(view))
         except (discord.HTTPException, KeyError):
-            msg = await channel.send(embed=embed, view=view)
+            msg = await channel.send(view=view)
             state["message_id"] = msg.id
         if not stopped and state.get("winner") is None:
             self._save_state("ek", channel.id, state)
@@ -1251,15 +1272,15 @@ class Games(commands.Cog):
             return
         if note:
             gl._ek_log(state, note)
-        view = None if state.get("winner") is not None \
-            else EkView(self, interaction.channel.id, state)
-        if state.get("winner") is None:
+        view = EkView(
+            self, interaction.channel.id, state,
+            board=self.ek_embed(interaction.channel.id,
+                                interaction.guild))
+        if state.get("winner") is not None:
+            view.disable_all()
+        else:
             self._save_state("ek", interaction.channel.id, state)
-        await self._edit(
-            interaction, content=None,
-            embed=self.ek_embed(interaction.channel.id,
-                                interaction.guild),
-            view=view)
+        await self._edit(interaction, **board_kwargs(view))
         if state.get("winner") is not None:
             if not state.get("stats_recorded"):
                 state["stats_recorded"] = True
@@ -1328,11 +1349,13 @@ class Games(commands.Cog):
                 return await self._ephemeral(
                     interaction, "Cậu không còn trong ván.")
             return await self._ephemeral(
-                interaction,
-                f"🏳️ Bỏ cuộc bị phạt **{gl.EK_SURRENDER_PENALTY:,}** "
-                f"{self.gold(interaction.guild)} và cấm chơi Mèo Nổ "
-                "5 phút. Chắc chưa?",
-                view=EkSurrenderView(self, channel_id, uid))
+                interaction, "",
+                view=EkSurrenderView(
+                    self, channel_id, uid,
+                    text=f"🏳️ Bỏ cuộc bị phạt "
+                         f"**{gl.EK_SURRENDER_PENALTY:,}** "
+                         f"{self.gold(interaction.guild)} và cấm "
+                         "chơi Mèo Nổ 5 phút. Chắc chưa?"))
         if action == "draw":
             error, event = gl.ek_draw(state, uid)
             if error:
@@ -1955,8 +1978,9 @@ class Games(commands.Cog):
                  "mode": "classic", "self_pick": False,
                  "show_roles": False}
         self.store.put("lobbies", f"{kind}:{ctx.channel.id}", lobby)
-        msg = await ctx.send(embed=self.lobby_embed(kind, lobby, ctx.guild),
-                             view=LobbyView(self, kind, lobby))
+        msg = await ctx.send(view=LobbyView(
+            self, kind, lobby,
+            board=self.lobby_embed(kind, lobby, ctx.guild)))
         lobby["message_id"] = msg.id
         self.store.put("lobbies", f"{kind}:{ctx.channel.id}", lobby)
         self._schedule(f"lobby:{kind}:{ctx.channel.id}",
@@ -1991,7 +2015,9 @@ class Games(commands.Cog):
                     f"{minutes} phút.")
         try:
             msg = await channel.fetch_message(lobby["message_id"])
-            await msg.edit(content=text, embed=None, view=None)
+            await msg.edit(**board_kwargs(text_board(
+                text, accent={"ww": PURPLE, "spy": PURPLE,
+                              "ek": ORANGE}[kind])))
         except (discord.HTTPException, KeyError):
             await channel.send(text)
 
@@ -2009,9 +2035,9 @@ class Games(commands.Cog):
                     f"**{'BẬT' if lobby.get('show_roles') else 'TẮT'}**")])
 
     async def _lobby_refresh(self, interaction, kind, lobby):
-        await self._edit(interaction, 
-            embed=self.lobby_embed(kind, lobby, interaction.guild),
-            view=LobbyView(self, kind, lobby))
+        await self._edit(interaction, **board_kwargs(LobbyView(
+            self, kind, lobby,
+            board=self.lobby_embed(kind, lobby, interaction.guild))))
 
     async def lobby_join(self, interaction, kind):
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
@@ -2063,8 +2089,9 @@ class Games(commands.Cog):
         text = {"ww": "Lobby Ma Sói đã bị hủy!",
                 "spy": "🛑 Phòng chờ Spyfall đã bị hủy!",
                 "ek": "Phòng Mèo Nổ đã bị hủy!"}[kind]
-        await self._edit(interaction, 
-            content=text, embed=None, view=None)
+        await self._edit(interaction, **board_kwargs(text_board(
+            text, accent={"ww": PURPLE, "spy": PURPLE,
+                          "ek": ORANGE}[kind])))
 
     async def lobby_option(self, interaction, kind, action):
         """Nút phụ: chế độ Spyfall (chủ phòng), toggle/hiện role/shop ma sói."""
@@ -2134,8 +2161,9 @@ class Games(commands.Cog):
             return await self._ephemeral(interaction, 
                 f"Cần ít nhất {minimum} người.")
         self.store.delete("lobbies", f"{kind}:{interaction.channel.id}")
-        await self._edit(interaction, 
-            content="Game bắt đầu!", embed=None, view=None)
+        await self._edit(interaction, **board_kwargs(text_board(
+            "🎮 **Game bắt đầu!**",
+            accent={"ww": PURPLE, "spy": PURPLE, "ek": ORANGE}[kind])))
         if kind == "ww":
             await self._ww_begin(interaction.channel, lobby["players"],
                                  self_pick=bool(lobby.get("self_pick")))
@@ -2476,11 +2504,11 @@ class Games(commands.Cog):
                      f"Hỏi đáp **{cfg['discuss'] // 60} phút**, sau đó "
                      "vote 1 phút. Gián điệp đoán đúng địa điểm bằng "
                      "nút **Đoán địa điểm** là thắng.")
-        await channel.send(
-            f"{self.em('yan5_spy', channel.guild)} **Spyfall "
-            f"{cfg['label']} bắt đầu!** {intro}",
-            view=SpyView(self, channel.id, players, guild=channel.guild,
-                         show_guess=(mode != "csbd1")))
+        await channel.send(view=SpyView(
+            self, channel.id, players, guild=channel.guild,
+            show_guess=(mode != "csbd1"),
+            text=f"## {self.em('yan5_spy', channel.guild)} Spyfall "
+                 f"{cfg['label']} bắt đầu!\n{intro}"))
         self._schedule(f"spy:{channel.id}",
                        self._spy_run(channel, game["token"]))
 
@@ -2541,11 +2569,9 @@ class Games(commands.Cog):
                                      for uid in game["alive"]),
                     inline=False)
         e.set_footer(text=f"Vote {game['vote_seconds']} giây • Spyfall")
-        await channel.send(
-            embed=e,
-            view=SpyView(self, channel.id, game["alive"],
-                         guild=channel.guild,
-                         show_guess=(game["mode"] != "csbd1")))
+        await channel.send(view=SpyView(
+            self, channel.id, game["alive"], guild=channel.guild,
+            show_guess=(game["mode"] != "csbd1"), board=e))
 
     async def _spy_resolve_round(self, channel, game, decided) -> bool:
         """Chốt 1 vòng vote. True = ván kết thúc."""
@@ -2795,12 +2821,13 @@ class BauCuaModal(discord.ui.Modal):
                                         self.choice, self.amount.value)
 
 
-class BauCuaView(discord.ui.View):
-    """6 nút Nai Bầu Gà Cá Cua Tôm, persistent qua restart."""
+class BauCuaView(BoardView):
+    """6 nút Nai Bầu Gà Cá Cua Tôm TRONG Container, persistent."""
 
-    def __init__(self, cog, guild=None, disabled=False):
+    def __init__(self, cog, guild=None, disabled=False, board=None):
         super().__init__(timeout=None)
         self.cog = cog
+        grouped = [[], []]
         for i, choice in enumerate(gl.BAUCUA):
             raw = cog.em("yan12_" + choice, guild)
             emoji = discord.PartialEmoji.from_str(raw) \
@@ -2811,7 +2838,10 @@ class BauCuaView(discord.ui.View):
                 custom_id=f"yan5_baucua:{choice}",
                 row=i // 3, disabled=disabled)
             button.callback = self._make(choice)
-            self.add_item(button)
+            grouped[i // 3].append(button)
+        self.set_board(board, text=None if board else
+                       "# 🦀 Bầu Cua Inky - Nhà cái Việt Nam",
+                       accent=TX_BLUE, rows=grouped)
 
     def _make(self, choice):
         async def callback(interaction):
@@ -2825,7 +2855,7 @@ class BauCuaView(discord.ui.View):
         return callback
 
 
-class LobbyView(discord.ui.View):
+class LobbyView(BoardView):
     """Lobby party nút 2 cột kiểu Kitsune: Tham Gia | Rời Phòng /
     Bắt Đầu | Hủy Phòng (+ hàng phụ theo game).
 
@@ -2834,9 +2864,10 @@ class LobbyView(discord.ui.View):
     lobby từ store và ack defer ngay.
     """
 
-    def __init__(self, cog, kind, lobby=None):
+    def __init__(self, cog, kind, lobby=None, board=None):
         super().__init__(timeout=None)
         self.cog, self.kind = cog, kind
+        self._btns = []
         players = lobby["players"] if lobby else []
         enough = len(players) >= LOBBY_RULES[kind]["min"]
 
@@ -2845,7 +2876,7 @@ class LobbyView(discord.ui.View):
                 label=label, style=style, row=row, disabled=disabled,
                 custom_id=f"inky_lobby_{kind}:{action}")
             b.callback = self._make(action)
-            self.add_item(b)
+            self._btns.append(b)
 
         if kind == "ww":
             btn(f"🎮 Tham gia ({len(players)}/35)",
@@ -2892,6 +2923,14 @@ class LobbyView(discord.ui.View):
                 row=1, disabled=not enough)
             btn("❌ Hủy Phòng", discord.ButtonStyle.danger, "cancel",
                 row=1)
+        grouped = {}
+        for b in self._btns:
+            grouped.setdefault(b.row or 0, []).append(b)
+        accent = {"ww": PURPLE, "spy": PURPLE, "ek": ORANGE}[kind]
+        self.set_board(board, text=None if board else
+                       f"## Phòng chờ {LOBBY_RULES[kind]['label']}",
+                       accent=accent,
+                       rows=[grouped[r] for r in sorted(grouped)])
 
     def _make(self, action):
         async def callback(interaction):
@@ -2968,13 +3007,14 @@ class SpyGuessModal(discord.ui.Modal):
                                  self.guess.value)
 
 
-class SpyView(discord.ui.View):
+class SpyView(BoardView):
     """Nút tố cáo từng người còn sống + đoán địa điểm (gián điệp)."""
 
     def __init__(self, cog, channel_id, players, guild=None,
-                 show_guess=True):
+                 show_guess=True, board=None, text=None):
         super().__init__(timeout=None)
         self.cog, self.channel_id = cog, channel_id
+        grouped = {}
         for i, uid in enumerate(players[:20]):
             member = guild.get_member(uid) if guild else None
             name = member.display_name if member else str(uid)
@@ -2983,14 +3023,17 @@ class SpyView(discord.ui.View):
                 style=discord.ButtonStyle.danger,
                 custom_id=f"yan5_spy:vote:{uid}", row=i // 4)
             button.callback = self._make_vote(uid)
-            self.add_item(button)
+            grouped.setdefault(i // 4, []).append(button)
         if show_guess:
             guess = discord.ui.Button(
                 label="Đoán địa điểm (gián điệp)",
                 style=discord.ButtonStyle.primary,
                 custom_id="yan5_spy:guess", row=4)
             guess.callback = self._guess
-            self.add_item(guess)
+            grouped.setdefault(4, []).append(guess)
+        self.set_board(board, text=text if board is None else None,
+                       accent=PURPLE,
+                       rows=[grouped[r] for r in sorted(grouped)])
 
     def _make_vote(self, target):
         async def callback(interaction):
@@ -3002,23 +3045,26 @@ class SpyView(discord.ui.View):
             SpyGuessModal(self.cog, self.channel_id))
 
 
-class XuxiView(discord.ui.View):
+class XuxiView(BoardView):
     """3 nút Búa/Kéo/Bao một hàng. Persistent: trạng thái + deadline
     lưu store theo message_id, cog hẹn timer hoàn cược/hủy ván."""
 
-    def __init__(self, cog, owner, bet):
+    def __init__(self, cog, owner, bet, board=None):
         super().__init__(timeout=None)
         self.cog, self.owner, self.bet = cog, owner, bet
         self.done = False
         self.first = None
         self.message = None
+        btns = []
         for choice in gl.XUXI:
             button = discord.ui.Button(
                 label=f"{gl.XUXI_EMOJI[choice]} {gl.XUXI_LABELS[choice].title()}",
                 style=discord.ButtonStyle.primary, row=0,
                 custom_id=f"inky_xuxi:{choice}")
             button.callback = self._make(choice)
-            self.add_item(button)
+            btns.append(button)
+        self.set_board(board, text=None if board else "## ✌️ Xù Xì Inky",
+                       accent=YELLOW, rows=[btns])
 
     def _make(self, choice):
         async def callback(interaction):
@@ -3026,13 +3072,14 @@ class XuxiView(discord.ui.View):
         return callback
 
 
-class EkView(discord.ui.View):
+class EkView(BoardView):
     """Nút bàn Mèo Nổ: Xem bài/Đánh bài (ephemeral), Rút bài, Nope,
     Bỏ cuộc. Nhãn Rút bài hiện số lượt rút còn nợ."""
 
-    def __init__(self, cog, channel_id, state=None):
+    def __init__(self, cog, channel_id, state=None, board=None):
         super().__init__(timeout=None)
         self.cog, self.channel_id = cog, channel_id
+        grouped = {}
         left = state["turns_left"] if state else 1
         pending = bool(state and state.get("pending"))
         buttons = (
@@ -3049,7 +3096,10 @@ class EkView(discord.ui.View):
                 label=label, style=style, row=row, disabled=disabled,
                 custom_id=f"inky_ek:{action}")
             button.callback = self._make(action)
-            self.add_item(button)
+            grouped.setdefault(row, []).append(button)
+        self.set_board(board, text=None if board else "## 💣 Mèo Nổ",
+                       accent=ORANGE,
+                       rows=[grouped[r] for r in sorted(grouped)])
 
     def _make(self, action):
         async def callback(interaction):
@@ -3118,10 +3168,10 @@ class EkTargetView(discord.ui.View):
             target=int(interaction.data["values"][0]))
 
 
-class EkSurrenderView(discord.ui.View):
+class EkSurrenderView(BoardView):
     """Xác nhận bỏ cuộc Mèo Nổ (phạt Gold + cấm 5 phút)."""
 
-    def __init__(self, cog, channel_id, uid):
+    def __init__(self, cog, channel_id, uid, text=None):
         super().__init__(timeout=None)
         self.cog, self.channel_id, self.uid = cog, channel_id, uid
         button = discord.ui.Button(
@@ -3129,7 +3179,8 @@ class EkSurrenderView(discord.ui.View):
             style=discord.ButtonStyle.danger,
             custom_id="inky_ek_surrender_confirm")
         button.callback = self._confirm
-        self.add_item(button)
+        self.set_board(text=text or "🏳️ Chắc chắn bỏ cuộc?",
+                       accent=ORANGE, rows=[[button]])
 
     async def _confirm(self, interaction):
         if self.uid and interaction.user.id != self.uid:
@@ -3138,14 +3189,15 @@ class EkSurrenderView(discord.ui.View):
         await self.cog.ek_surrender_confirm(interaction)
 
 
-class BlackjackView(discord.ui.View):
+class BlackjackView(BoardView):
     """Nút Hit/Stand Blackjack, chỉ chủ ván bấm. Persistent: ván lưu
     store theo message_id, cog hẹn 60s tự Stand."""
 
-    def __init__(self, cog, owner, game=None):
+    def __init__(self, cog, owner, game=None, board=None):
         super().__init__(timeout=None)
         self.cog, self.owner, self.game = cog, owner, game
         self.message = None
+        btns = []
         for label, style, action in (
                 ("🃏 Rút thêm (Hit)", discord.ButtonStyle.success, "hit"),
                 ("✋ Dằn bài (Stand)", discord.ButtonStyle.primary,
@@ -3153,7 +3205,10 @@ class BlackjackView(discord.ui.View):
             button = discord.ui.Button(
                 label=label, style=style, custom_id=f"inky_bj:{action}")
             button.callback = self._make(action)
-            self.add_item(button)
+            btns.append(button)
+        self.set_board(board, text=None if board else
+                       "## 🂡 Blackjack Inky",
+                       accent=TX_BLUE, rows=[btns])
 
     def _make(self, action):
         async def callback(interaction):

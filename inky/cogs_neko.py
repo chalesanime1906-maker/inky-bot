@@ -18,13 +18,17 @@ import discord
 from discord.ext import commands
 
 from . import cards, config, neko_logic as nk, noi_tu, util
-from .common import embed, find_channel, send_room_summary
+from .common import (BoardView, board_kwargs, embed, find_channel,
+                     send_room_summary, text_board)
 
 EMOJI_FALLBACK = {name: "" for name in (
-    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_head", "yan15_coin_tail", "yan15_coin_spin", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
+    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_head", "yan15_coin_tail", "yan15_coin_spin", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun",
+    "yan16_lixi", "yan16_nohu", "yan16_bc", "yan16_bc1",
+    "yan16_back_card")}
 EMOJI_FALLBACK.update({f"yan12_dice{i}": "" for i in range(1, 7)})
 ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
-                  "yan10_tick", "yan10_cross", "yan5_coin"}
+                  "yan10_tick", "yan10_cross", "yan5_coin",
+                  "yan16_bc", "yan16_bc1"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel
@@ -71,6 +75,7 @@ class Emoji:
 
 
 RANK_BLUE = discord.Color.from_rgb(0, 168, 255)  # xanh dương sáng kiểu Neko
+TX_BLUE = RANK_BLUE  # accent container tài xỉu/bầu cua xanh dương
 RANK_GAMES = [
     ("vn", "Nối Từ tiếng Việt", "Hiển thị bảng xếp hạng Nối Từ tiếng Việt"),
     ("en", "Word Chain (tiếng Anh)",
@@ -128,15 +133,15 @@ def rank_embed(users, game: str = "vn", guild_id=None,
         color=RANK_BLUE, timestamp=datetime.now(timezone.utc))
 
 
-class RankView(discord.ui.View):
-    """Select 3 game ranking kiểu Neko, persistent qua restart.
+class RankView(BoardView):
+    """Select 3 game ranking trong Container, persistent qua restart.
 
     custom_id cố định + đăng ký trong setup_hook để select ở tin cũ
     vẫn bấm được sau restart; ai cũng bấm được. Ack defer ngay trước
-    khi đọc store/sửa embed để store chậm không gây timeout 3 giây.
+    khi đọc store/sửa bảng để store chậm không gây timeout 3 giây.
     """
 
-    def __init__(self, cog, author_id: int | None = None):
+    def __init__(self, cog, author_id: int | None = None, board=None):
         super().__init__(timeout=None)
         self.cog, self.author_id = cog, author_id
         select = discord.ui.Select(
@@ -146,22 +151,24 @@ class RankView(discord.ui.View):
                                           value=key)
                      for key, label, desc in RANK_GAMES])
         select.callback = self._on_select
-        self.add_item(select)
+        self.set_board(board, text=None if board else
+                       "## Ranking Nối Từ tiếng Việt",
+                       accent=RANK_BLUE, rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
         await interaction.response.defer()
         if interaction.guild_id is None:
             return await interaction.edit_original_response(
-                content="Bảng rank tính riêng từng server, "
-                        "cậu dùng `iyrank` trong server nhé.",
-                embed=None, view=None)
+                **board_kwargs(text_board(
+                    "Bảng rank tính riêng từng server, "
+                    "cậu dùng `iyrank` trong server nhé.",
+                    accent=RANK_BLUE)))
         game = interaction.data["values"][0]
         bot_ids = _actual_bot_ids(interaction, self.cog)
-        await interaction.edit_original_response(
-            embed=rank_embed(self.cog.store.list_all("users"), game,
-                             guild_id=interaction.guild_id,
-                             exclude_ids=bot_ids),
-            view=self)
+        self.set_board(rank_embed(self.cog.store.list_all("users"), game,
+                                  guild_id=interaction.guild_id,
+                                  exclude_ids=bot_ids))
+        await interaction.edit_original_response(**board_kwargs(self))
 
 
 class BetModal(discord.ui.Modal):
@@ -181,10 +188,12 @@ class BetModal(discord.ui.Modal):
                                  self.amount.value)
 
 
-class TaiXiuView(discord.ui.View):
-    """20 nút: Xỉu/Tài/Chẵn/Lẻ + Số 3–18. Persistent qua restart."""
+class TaiXiuView(BoardView):
+    """20 nút TRONG Container: Xỉu/Tài/Chẵn/Lẻ + Số 3–18 xếp đều
+    hàng như Neko. Đếm ngược + xúc xắc lăn ở tin riêng ngoài bảng.
+    Persistent qua restart (custom_id cố định)."""
 
-    def __init__(self, cog, disabled: bool = False):
+    def __init__(self, cog, disabled: bool = False, board=None):
         super().__init__(timeout=None)
         self.cog = cog
         styles = {"xiu": discord.ButtonStyle.success,
@@ -197,6 +206,7 @@ class TaiXiuView(discord.ui.View):
         # 3) Số 8-12 4) Số 13-17 5) Số 18.
         rows = {"xiu": 0, "tai": 0, "chan": 0, "le": 0,
                 **{f"so{n}": 1 + (n - 3) // 5 for n in range(3, 19)}}
+        grouped = [[] for _ in range(5)]
         for choice in nk.TAIXIU_CHOICES:
             button = discord.ui.Button(
                 label=labels.get(choice, nk.CHOICE_LABELS[choice]),
@@ -205,7 +215,10 @@ class TaiXiuView(discord.ui.View):
                 row=rows[choice],
                 disabled=disabled)
             button.callback = self._make_callback(choice)
-            self.add_item(button)
+            grouped[rows[choice]].append(button)
+        self.set_board(board, text=None if board else
+                       "# 🎲 Tài Xỉu Inky - Nhà cái Châu Á",
+                       accent=TX_BLUE, rows=grouped)
 
     def _make_callback(self, choice):
         async def callback(interaction: discord.Interaction):
@@ -364,11 +377,11 @@ class Neko(commands.Cog):
             return await ctx.send(
                 "Bảng rank tính riêng từng server, "
                 "cậu dùng `iyrank` trong server nhé.")
-        await ctx.send(
-            embed=rank_embed(self.store.list_all("users"), "vn",
-                             guild_id=ctx.guild.id,
-                             exclude_ids=_actual_bot_ids(ctx, self)),
-            view=RankView(self))
+        await ctx.send(view=RankView(
+            self, board=rank_embed(
+                self.store.list_all("users"), "vn",
+                guild_id=ctx.guild.id,
+                exclude_ids=_actual_bot_ids(ctx, self))))
 
     @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
     async def goldtop(self, ctx):
@@ -445,59 +458,43 @@ class Neko(commands.Cog):
         room = {"channel_id": ctx.channel.id, "status": "open",
                 "deadline": time.time() + nk.TAIXIU_SECONDS, "bets": []}
         self.store.put("taixiu_rooms", room_id, room)
-        # Đếm ngược + 3 xúc xắc lăn nằm trong embed phòng, không gửi
-        # tin rời ngoài embed nữa.
-        msg = await ctx.send(
-            embed=self.taixiu_embed(room, ctx.guild,
-                                    left=nk.TAIXIU_SECONDS),
-            view=TaiXiuView(self))
+        # Mẫu Neko: nút chọn cửa/số TRONG container; đếm ngược +
+        # 3 xúc xắc lăn jumbo ở tin riêng NGOÀI bảng.
+        msg = await ctx.send(view=TaiXiuView(
+            self, board=self.taixiu_embed(room, ctx.guild)))
+        roll = self.emoji.get("yan13_dice", ctx.guild)
+        countdown = await ctx.channel.send(
+            f"Đếm ngược: {nk.TAIXIU_SECONDS} giây")
+        dice_msg = await ctx.channel.send(f"{roll} {roll} {roll}")
         room = self.store.get("taixiu_rooms", room_id)
-        room.update(message_id=msg.id)
-        room.pop("countdown_id", None)
-        room.pop("dice_id", None)
+        room.update(message_id=msg.id, countdown_id=countdown.id,
+                    dice_id=dice_msg.id)
         self.store.put("taixiu_rooms", room_id, room)
         self._schedule_room(room_id)
 
     def taixiu_embed(self, room: dict, guild=None,
-                     locked: bool = False, left: int | None = None,
-                     reveal: str | None = None) -> discord.Embed:
-        dice = self.emoji.get("yan13_dice", guild) or \
-            self.emoji.get("yan5_dice", guild)
-        roll = self.emoji.get("yan13_dice", guild)
+                     locked: bool = False) -> discord.Embed:
+        """Nội dung container tài xỉu (nút chọn nằm trong khung).
+
+        Đếm ngược + xúc xắc lăn KHÔNG ở đây: tin riêng jumbo ngoài
+        bảng như Neko gốc.
+        """
         if locked:
             e = discord.Embed(
-                title=f"{dice} Tài Xỉu Inky · Đã khóa cược",
-                description="Đã hết **45 giây** đặt cược. Đang mở bát "
+                title="# 🎲 Tài Xỉu Inky - Đã khóa cược!",
+                description="Đã hết 45 giây đặt cược. Đang mở bát "
                             "và tính kết quả...",
-                color=discord.Color.from_rgb(196, 181, 253))
-            e.add_field(
-                name="⏳ Đếm ngược",
-                value="**0 giây** — đã khóa cược\n"
-                      + (reveal or f"{roll} {roll} {roll}"),
-                inline=False)
+                color=TX_BLUE)
             e.set_footer(text="Chờ xúc xắc mở từng viên 1-2-3 • Tài Xỉu")
             return e
-        if left is None:
-            left = int(room.get("deadline", 0) - time.time())
-        left = max(0, min(nk.TAIXIU_SECONDS, left))
         e = discord.Embed(
-            title=f"{dice} Tài Xỉu Inky ✿ Nhà cái Châu Á",
-            description="Chọn cửa bên dưới rồi nhập số Gold muốn cược!",
-            color=BLUE)
-        e.add_field(
-            name="🎲 Các cửa cược",
-            value="**Tài (11-18)** • **Xỉu (3-10)** • **Chẵn/Lẻ**\n"
-                  "**Số cụ thể (3-18)** ăn đậm hơn",
-            inline=False)
-        e.add_field(
-            name="💰 Mức cược",
-            value=f"Tối đa **{nk.TAIXIU_MAX_BET:,}** {self._gold(guild)}"
-                  " / cửa",
-            inline=True)
-        e.add_field(
-            name="⏳ Đếm ngược",
-            value=f"**{left} giây**\n{roll} {roll} {roll}",
-            inline=True)
+            title="# 🎲 Tài Xỉu Inky - Nhà cái Châu Á",
+            description="Chọn **Tài (11-18)**, **Xỉu (3-10)**, "
+                        "**Chẵn/Lẻ** hoặc **số cụ thể (3-18)** bên "
+                        "dưới rồi nhập số Gold muốn cược!\n"
+                        f"Tối đa **{nk.TAIXIU_MAX_BET:,}** "
+                        f"{self._gold(guild)} / cửa.",
+            color=TX_BLUE)
         e.add_field(
             name="🏆 Tỉ lệ trả thưởng",
             value="• **Tài/Xỉu/Chẵn/Lẻ:** 1:1\n"
@@ -506,10 +503,10 @@ class Neko(commands.Cog):
         e.add_field(
             name="⚠️ Lưu ý",
             value="Không spam bấm nút để tránh lập form làm độn "
-                  "tiền cược! Bot đứng thì gõ lại `iytaixiu` "
-                  "(không cược) để tiếp tục ván.",
+                  "tiền cược!",
             inline=False)
-        e.set_footer(text="10 giây cuối đếm từng số • Tài Xỉu Inky")
+        e.set_footer(text="45 giây đặt cược • 10 giây cuối đếm từng "
+                          "số ở tin dưới • Tài Xỉu Inky")
         return e
 
     def room_by_message(self, message_id: int) -> dict | None:
@@ -554,47 +551,63 @@ class Neko(commands.Cog):
             self._rooms[room_id] = asyncio.create_task(
                 self._room_countdown(room_id))
 
-    async def _delete_legacy_room_msgs(self, room, channel):
-        """Phòng cũ (trước bản này) còn tin đếm ngược/xúc xắc rời
-        ngoài embed: xóa đi, từ nay mọi thứ nằm trong embed phòng."""
+    async def _ensure_room_msgs(self, room, channel):
+        """Đảm bảo đủ 2 tin ngoài bảng: đếm ngược + xúc xắc jumbo.
+
+        Phòng tạo ở bản embed cũ (chưa có 2 tin này) hoặc tin bị xóa
+        thì gửi bù và lưu ID, restart giữa ván vẫn đếm/lộ tiếp đúng
+        tin cũ. Trả (countdown_msg, dice_msg), phần tử có thể None.
+        """
+        found = {}
         for key in ("countdown_id", "dice_id"):
+            msg = None
             if room.get(key):
                 try:
-                    old = await channel.fetch_message(room[key])
-                    await old.delete()
+                    msg = await channel.fetch_message(room[key])
                 except discord.HTTPException:
-                    pass
-                room.pop(key, None)
+                    msg = None
+            found[key] = msg
+        left = max(0, int(room.get("deadline", 0) - time.time()))
+        if found["countdown_id"] is None:
+            found["countdown_id"] = await channel.send(
+                f"Đếm ngược: {left} giây")
+            room["countdown_id"] = found["countdown_id"].id
+        if found["dice_id"] is None:
+            roll = self.emoji.get("yan13_dice", channel.guild)
+            found["dice_id"] = await channel.send(f"{roll} {roll} {roll}")
+            room["dice_id"] = found["dice_id"].id
+        return found["countdown_id"], found["dice_id"]
 
     async def _room_countdown(self, room_id: str):
         room = self.store.get("taixiu_rooms", room_id)
         if not room or room.get("status") != "open":
             return
         channel = self.bot.get_channel(room["channel_id"])
-        if channel is not None and (room.get("countdown_id")
-                                    or room.get("dice_id")):
-            await self._delete_legacy_room_msgs(room, channel)
+        countdown_msg = None
+        if channel is not None:
+            countdown_msg, _dice = await self._ensure_room_msgs(
+                room, channel)
             self.store.put("taixiu_rooms", room_id, room)
-        room_msg = None
 
         async def tick(mark):
-            # Sửa field đếm ngược ngay trong embed phòng; xúc xắc lăn
-            # trong embed giữ nguyên, không đụng tin nào khác.
-            nonlocal room_msg
+            # Sửa tin "Đếm ngược: N giây" NGOÀI container; tin xúc
+            # xắc jumbo giữ nguyên cho GIF lăn, không đụng container.
+            nonlocal countdown_msg
             current = self.store.get("taixiu_rooms", room_id)
             if not current or current.get("status") != "open":
                 return False
             channel = self.bot.get_channel(current["channel_id"])
-            if not channel or not current.get("message_id"):
+            if not channel:
                 return True
             try:
-                if room_msg is None:
-                    room_msg = await channel.fetch_message(
-                        current["message_id"])
-                await room_msg.edit(embed=self.taixiu_embed(
-                    current, channel.guild, left=mark))
+                if countdown_msg is None:
+                    countdown_msg, _d = await self._ensure_room_msgs(
+                        current, channel)
+                    self.store.put("taixiu_rooms", room_id, current)
+                await countdown_msg.edit(
+                    content=f"Đếm ngược: {mark} giây")
             except discord.HTTPException:
-                room_msg = None  # bỏ nhịp này, mốc sau thử lại
+                countdown_msg = None  # bỏ nhịp này, mốc sau thử lại
             return True
 
         # 5 giây/mốc tới 15, rồi 10, 9, ..., 1 từng giây.
@@ -608,22 +621,21 @@ class Neko(commands.Cog):
             await asyncio.sleep(wait)
         await self._lock_and_roll(room_id)
 
-    async def _edit_room(self, room: dict, locked: bool = False,
-                         reveal: str | None = None):
+    async def _edit_room(self, room: dict):
+        """Khóa cược: container đổi tiêu đề + disable nút trong khung.
+
+        Tin phòng cũ dạng embed thường cũng chuyển sang container ở
+        lần sửa này (gỡ content/embed cũ).
+        """
         channel = self.bot.get_channel(room["channel_id"])
         if not channel or not room.get("message_id"):
             return None
         try:
             msg = await channel.fetch_message(room["message_id"])
-            if locked:
-                await msg.edit(
-                    embed=self.taixiu_embed(room, channel.guild,
-                                            locked=True, reveal=reveal),
-                    view=TaiXiuView(self, disabled=True))
-            else:
-                left = max(0, int(room["deadline"] - time.time()))
-                await msg.edit(embed=self.taixiu_embed(
-                    room, channel.guild, left=left))
+            await msg.edit(**board_kwargs(TaiXiuView(
+                self, disabled=True,
+                board=self.taixiu_embed(room, channel.guild,
+                                        locked=True))))
             return msg
         except discord.HTTPException:
             return None
@@ -637,21 +649,25 @@ class Neko(commands.Cog):
         channel = self.bot.get_channel(room["channel_id"])
         if channel is None:
             return
-        await self._delete_legacy_room_msgs(room, channel)
-        # Khóa cược sửa embed phòng + disable nút; reveal từng viên
-        # 1-2-3 ngay trong embed đó, không tin xúc xắc rời nữa.
-        msg = await self._edit_room(room, locked=True)
+        # Khóa cược: container đổi tiêu đề + disable nút trong khung;
+        # đếm ngược về 0, lộ từng viên 1-2-3 ở tin xúc xắc jumbo
+        # NGOÀI bảng như Neko gốc.
+        await self._edit_room(room)
+        countdown_msg, dice_msg = await self._ensure_room_msgs(
+            room, channel)
+        try:
+            await countdown_msg.edit(content="Đếm ngược: 0 giây")
+        except discord.HTTPException:
+            pass
         await asyncio.sleep(1)
         dice = [random.randint(1, 6) for _ in range(3)]
         faces = [self.emoji.get(f"yan12_dice{d}", channel.guild) for d in dice]
         result = self.taixiu_result_text(room, dice, channel.guild)
         roll = self.emoji.get("yan13_dice", channel.guild)
-        frames = [self.taixiu_embed(room, channel.guild, locked=True,
-                                     reveal=frame)
-                  for frame in util.reveal_frames(
-                      faces, roll, f" = **{sum(dice)}**")]
-        if msg is not None and await util.reveal_steps(msg, frames):
-            # Tổng kết reply vào tin embed phòng tài xỉu ở trên.
+        frames = util.reveal_frames(faces, roll, f" = **{sum(dice)}**")
+        if dice_msg is not None and await util.reveal_steps(
+                dice_msg, frames):
+            # Tổng kết reply vào tin container phòng tài xỉu ở trên.
             await send_room_summary(
                 channel, room.get("message_id"),
                 "\n".join(result.split("\n")[1:]))

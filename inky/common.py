@@ -83,6 +83,94 @@ def embed(title: str, description: str = "", *, fields=None,
     return e
 
 
+def _embed_blocks(e: discord.Embed) -> list[str]:
+    """Embed -> các khối markdown trong Container: tiêu đề lớn,
+    mô tả, từng field một khối, footer chữ nhỏ ở cuối."""
+    blocks = []
+    head = []
+    if e.title:
+        head.append(e.title if e.title.startswith("#")
+                    else f"## {e.title}")
+    if e.description:
+        head.append(e.description)
+    if head:
+        blocks.append("\n".join(head))
+    for field in e.fields:
+        name = (field.name or "").strip("​ ")
+        blocks.append(f"**{name}**\n{field.value}" if name
+                      else str(field.value))
+    if e.footer and e.footer.text:
+        blocks.append(f"-# {e.footer.text}")
+    return blocks
+
+
+class BoardView(discord.ui.LayoutView):
+    """Bảng Components V2: Container (accent_color) chứa TextDisplay
+    + Separator + ActionRow nút nằm TRONG khung, kiểu Kitsune.
+
+    Nội dung bảng vẫn dựng bằng ``discord.Embed`` như cũ (title/
+    description/field/footer) rồi ``set_board`` chuyển thành khối
+    markdown trong container; nút/select giữ nguyên custom_id nên
+    persistent qua restart như trước. Tin cũ dạng embed thường bấm
+    nút vẫn chạy (dispatch theo custom_id), lần sửa đầu tiên gửi
+    kèm ``content=None, embed=None`` để chuyển hẳn sang container.
+    """
+
+    def __init__(self, timeout: float | None = None):
+        super().__init__(timeout=timeout)
+        self._rows: list[list] = []
+
+    @property
+    def items(self) -> list:
+        """Nút/select thật trong container (children là Container)."""
+        return [c for c in self.walk_children()
+                if isinstance(c, (discord.ui.Button,
+                                  discord.ui.Select))]
+
+    def disable_all(self):
+        for item in self.items:
+            item.disabled = True
+        return self
+
+    def set_board(self, board: discord.Embed | None = None, *,
+                  text: str | None = None, accent=None, rows=None):
+        """Dựng lại container: khối chữ + separator + hàng nút."""
+        if rows is not None:
+            self._rows = [list(r) for r in rows if r]
+        if text is not None:
+            blocks = [text]
+        elif board is not None:
+            blocks = _embed_blocks(board)
+            if accent is None:
+                accent = board.color
+        else:
+            blocks = []
+        children = [discord.ui.TextDisplay(b) for b in blocks if b]
+        if children and self._rows:
+            children.append(discord.ui.Separator())
+        children += [discord.ui.ActionRow(*row) for row in self._rows]
+        if not children:
+            children = [discord.ui.TextDisplay("​")]
+        self.clear_items()
+        self.add_item(discord.ui.Container(
+            *children, accent_color=accent))
+        return self
+
+
+def text_board(text: str, accent=None) -> BoardView:
+    """Bảng container chỉ có chữ (hủy/hết giờ/kết thúc ván).
+
+    Tin đã là Components V2 không sửa về content/embed thường được
+    nữa, nên mọi trạng thái cuối cũng phải là container.
+    """
+    return BoardView().set_board(text=text, accent=accent)
+
+
+def board_kwargs(view: BoardView) -> dict:
+    """Kwargs sửa tin thành bảng container, gỡ content/embed cũ."""
+    return {"content": None, "embed": None, "view": view}
+
+
 def find_channel(guild: discord.Guild, kind: str):
     """Kênh theo ID env trước, không có thì tìm theo tên chứa từ khóa."""
     channel_id = config.env_id(config.CHANNEL_ENV[kind])
