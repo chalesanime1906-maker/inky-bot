@@ -256,3 +256,77 @@ def test_prefix_bingo_100_opens_room_json_store(tmp_path):
     assert all(rooms[0]["_id"] in i.custom_id
                for i in view.items if i.custom_id
                and "inky_bingo:" in i.custom_id)
+
+
+class _FakeMsg:
+    def __init__(self, mid):
+        self.id = mid
+        self.edits = []
+
+    async def edit(self, **kwargs):
+        self.edits.append(kwargs)
+        return self
+
+
+class _FakeChan:
+    id = 555
+    guild = None
+
+    def __init__(self, msgs=None):
+        self.msgs = msgs or {}
+        self.sent = []
+
+    async def fetch_message(self, mid):
+        return self.msgs[mid]
+
+    async def send(self, *args, **kwargs):
+        self.sent.append((args, kwargs))
+        msg = _FakeMsg(9000 + len(self.sent))
+        self.msgs[msg.id] = msg
+        return msg
+
+
+def _with_chan(cog, store, chan):
+    cog.bot = SimpleNamespace(store=store,
+                              get_cog=lambda name: None,
+                              get_channel=lambda cid: chan)
+
+
+def test_refund_edits_original_board_no_new_message():
+    """Thiếu người: sửa board phòng chờ thành THIẾU NGƯỜI, nút
+    Tham gia biến mất, không gửi container mới."""
+    cog, store = _cog()
+    _room(store, players={"7": _player()})
+    board = _FakeMsg(1)
+    chan = _FakeChan({1: board})
+    _with_chan(cog, store, chan)
+    _set_gold(store, 7, 0)
+    asyncio.run(cog._refund_room("room1"))
+    assert chan.sent == []
+    view = board.edits[-1]["view"]
+    assert "THIẾU NGƯỜI" in str(view.to_components())
+    labels = [i.label for i in view.items]
+    assert not any("Tham gia" in x for x in labels)
+    assert "Mở ván mới" in labels
+    assert _gold(store, 7) == 1000
+
+
+def test_settle_summary_edits_original_board():
+    cog, store = _cog()
+    card = [[1, 16, 31, 46, 61], [2, 17, 32, 47, 62],
+            [3, 18, 0, 48, 63], [4, 19, 34, 49, 64],
+            [5, 20, 35, 50, 65]]
+    _room(store, status="grace",
+          players={"7": _player(card), "8": _player()},
+          drawn=[1, 16, 31, 46, 61])
+    board = _FakeMsg(1)
+    chan = _FakeChan({1: board})
+    _with_chan(cog, store, chan)
+    _set_gold(store, 7, 0)
+    asyncio.run(cog._settle("room1", [7], reason="<@7> hô BINGO"))
+    assert chan.sent == []
+    view = board.edits[-1]["view"]
+    assert "BINGO!" in str(view.to_components())
+    labels = [i.label for i in view.items]
+    assert "Mở ván mới" in labels and "BINGO!" not in labels
+    assert _gold(store, 7) == 1800

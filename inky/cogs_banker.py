@@ -354,10 +354,16 @@ class Banker(commands.Cog):
 
     async def _send_round_board(self, channel, room, send=None):
         send = send or channel.send
+        # Deadline duy nhất tính từ lúc board lên kênh: board và
+        # tin đếm ngược cùng một timestamp nên không lệch nhau
+        # (trước đây deadline tính từ lúc gõ lệnh, gửi 3 tin mất
+        # vài giây, đếm ngược số cứng lệch timestamp board).
+        room["deadline"] = time.time() + ROUND_SECONDS
+        self.store.put("nhacai_rooms", room["_id"], room)
         msg = await send(view=self.board_view(room, channel.guild))
         roll = self.em("yan13_dice", channel.guild)
         countdown = await channel.send(
-            f"Đếm ngược: {ROUND_SECONDS} giây")
+            f"Đếm ngược: khóa cược <t:{int(room['deadline'])}:R>")
         dice_msg = await channel.send(f"{roll} {roll} {roll}")
         room = self.store.get("nhacai_rooms", room["_id"]) or room
         room.update(message_id=msg.id, countdown_id=countdown.id,
@@ -377,6 +383,32 @@ class Banker(commands.Cog):
             return msg
         except discord.HTTPException:
             return None
+
+    async def _show_on_board(self, room, view):
+        """Hiện trạng thái mới bằng cách sửa chính board gốc.
+
+        Tổng kết/đóng sòng không gửi container mới nữa (board cũ
+        phía trên còn đếm ngược + nút cược mở gây mâu thuẫn).
+        Board gốc bị xóa thì mới gửi tin thay thế và ghi lại
+        message_id để lần sửa sau vẫn đúng một board.
+        """
+        channel = self.bot.get_channel(room["channel_id"])
+        if channel is None:
+            return None
+        if room.get("message_id"):
+            try:
+                msg = await channel.fetch_message(room["message_id"])
+                await msg.edit(**board_kwargs(view))
+                return msg
+            except discord.HTTPException:
+                pass
+        msg = await send_room_summary(
+            channel, room.get("message_id"), view=view)
+        latest = self.store.get("nhacai_rooms", room["_id"]) or room
+        latest["message_id"] = msg.id
+        self.store.put("nhacai_rooms", room["_id"], latest)
+        room["message_id"] = msg.id
+        return msg
 
     # -- đặt cược -------------------------------------------------------
     async def place_bet(self, interaction, room_id, choice, raw):
@@ -550,7 +582,10 @@ class Banker(commands.Cog):
             current = self.store.get("nhacai_rooms", room_id)
             if not current or current.get("status") != "open":
                 return False
-            if countdown_msg is not None:
+            # Trước 10 giây cuối tin đếm ngược là timestamp tự
+            # chạy cùng mốc board; 10 giây cuối mới sửa số từng
+            # giây cho hồi hộp, vẫn khớp deadline đó.
+            if countdown_msg is not None and mark <= 10:
                 try:
                     await countdown_msg.edit(
                         content=f"Đếm ngược: {mark} giây")
@@ -696,7 +731,6 @@ class Banker(commands.Cog):
                 room["banker_net_round"] = 0
                 room["pool_applied"] = True
                 self.store.put("nhacai_rooms", room_id, room)
-                await self._edit_board(room, disabled=True)
                 if not room.get("summary_sent"):
                     room["summary_sent"] = True
                     self.store.put("nhacai_rooms", room_id, room)
@@ -726,9 +760,9 @@ class Banker(commands.Cog):
                                               channel.guild)),
                         ]])
                     try:
-                        msg = await send_room_summary(
-                            channel, room.get("message_id"), view=view)
-                        room["summary_id"] = msg.id
+                        msg = await self._show_on_board(room, view)
+                        room["summary_id"] = msg.id if msg else \
+                            room.get("message_id")
                     except Exception:
                         room["summary_sent"] = False
                         self.store.put("nhacai_rooms", room_id, room)
@@ -774,11 +808,11 @@ class Banker(commands.Cog):
                 room["summary_sent"] = True
                 self.store.put("nhacai_rooms", room_id, room)
                 try:
-                    msg = await send_room_summary(
-                        channel, room.get("message_id"),
-                        view=self.summary_view(room, dice,
-                                               channel.guild))
-                    room["summary_id"] = msg.id
+                    msg = await self._show_on_board(
+                        room, self.summary_view(room, dice,
+                                                channel.guild))
+                    room["summary_id"] = msg.id if msg else \
+                        room.get("message_id")
                     self.store.put("nhacai_rooms", room_id, room)
                 except Exception:
                     room["summary_sent"] = False
@@ -830,23 +864,51 @@ class Banker(commands.Cog):
             room["close_sent"] = True
             self.store.put("nhacai_rooms", room_id, room)
             gold = self._gold(channel.guild)
-            view = BoardView(timeout=None).set_board(
-                text=(
-                    f"# {self.em('yan23_dealer', channel.guild)} "
-                    f"SÒNG NHÀ CÁI ĐÃ ĐÓNG\n"
-                    f"{reason}. Nhà cái <@{room['banker_id']}> rút "
-                    f"về **{final_pool:,}** {gold} sau "
-                    f"**{room['round']}** ván.\n"
-                    f"Cả phiên {'lãi' if session >= 0 else 'lỗ'} "
-                    f"**{session:+,}** {gold} so quỹ ban đầu "
-                    f"**{room['initial_pool']:,}** {gold}."),
-                accent=GREY,
-                rows=[[CasinoBalButton(
-                    emoji=self.em("yan12_bag", channel.guild))]])
+            last = ""
+            if room.get("dice"):
+                net = int(room.get("banker_net_round", 0))
+                last = (f"\nVán cuối tổng **{sum(room['dice'])}**, "
+                        f"nhà cái {'lãi' if net >= 0 else 'lỗ'} "
+                        f"**{net:+,}** {gold}.")
+
+            def closed_view():
+                return BoardView(timeout=None).set_board(
+                    text=(
+                        f"# {self.em('yan23_dealer', channel.guild)} "
+                        f"SÒNG NHÀ CÁI ĐÃ ĐÓNG\n"
+                        f"{reason}. Nhà cái <@{room['banker_id']}> "
+                        f"rút về **{final_pool:,}** {gold} sau "
+                        f"**{room['round']}** ván.{last}\n"
+                        f"Cả phiên {'lãi' if session >= 0 else 'lỗ'} "
+                        f"**{session:+,}** {gold} so quỹ ban đầu "
+                        f"**{room['initial_pool']:,}** {gold}."),
+                    accent=GREY,
+                    rows=[[CasinoBalButton(
+                        emoji=self.em("yan12_bag", channel.guild))]])
+
             try:
-                await send_room_summary(
-                    channel, room.get("summary_id")
-                    or room.get("message_id"), view=view)
+                # Sửa chính board gốc thành đã đóng (nút cược biến
+                # mất), không gửi container mới để board cũ còn
+                # đếm ngược/nút mở phía trên.
+                await self._show_on_board(room, closed_view())
+                # Phòng cũ trước bản sửa có tổng kết tin riêng:
+                # khóa luôn tin đó thành đã đóng, tránh hai board
+                # mâu thuẫn.
+                summary_id = room.get("summary_id")
+                if summary_id and summary_id != room.get("message_id"):
+                    try:
+                        msg = await channel.fetch_message(summary_id)
+                        await msg.edit(**board_kwargs(closed_view()))
+                    except discord.HTTPException:
+                        pass
+                if room.get("countdown_id"):
+                    try:
+                        msg = await channel.fetch_message(
+                            room["countdown_id"])
+                        await msg.edit(
+                            content="Đếm ngược: 0 giây — sòng đã đóng")
+                    except discord.HTTPException:
+                        pass
             except Exception:
                 room["close_sent"] = False
                 self.store.put("nhacai_rooms", room_id, room)

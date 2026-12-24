@@ -334,6 +334,32 @@ class Bingo(commands.Cog):
         except discord.HTTPException:
             return None
 
+    async def _show_on_board(self, room, view):
+        """Hiện tổng kết/thiếu người bằng cách sửa chính board gốc.
+
+        Không gửi container mới: board phòng chờ phía trên còn
+        đếm ngược + nút Tham gia mở sẽ mâu thuẫn với kết quả.
+        Board gốc bị xóa thì mới gửi tin thay thế và ghi lại
+        message_id.
+        """
+        channel = self.bot.get_channel(room["channel_id"])
+        if channel is None:
+            return None
+        if room.get("message_id"):
+            try:
+                msg = await channel.fetch_message(room["message_id"])
+                await msg.edit(**board_kwargs(view))
+                return msg
+            except discord.HTTPException:
+                pass
+        msg = await send_room_summary(
+            channel, room.get("message_id"), view=view)
+        latest = self.store.get("bingo_rooms", room["_id"]) or room
+        latest["message_id"] = msg.id
+        self.store.put("bingo_rooms", room["_id"], latest)
+        room["message_id"] = msg.id
+        return msg
+
     # -- nút bấm ----------------------------------------------------------
     async def action(self, interaction, action, room_id):
         room = self.store.get("bingo_rooms", room_id)
@@ -573,9 +599,8 @@ class Bingo(commands.Cog):
                 room["summary_sent"] = True
                 self.store.put("bingo_rooms", room_id, room)
                 try:
-                    await send_room_summary(
-                        channel, room.get("message_id"),
-                        view=self.summary_view(room, channel.guild))
+                    await self._show_on_board(
+                        room, self.summary_view(room, channel.guild))
                 except Exception:
                     room["summary_sent"] = False
                     self.store.put("bingo_rooms", room_id, room)
@@ -647,9 +672,7 @@ class Bingo(commands.Cog):
                     CasinoBalButton(
                         emoji=self.em("yan12_bag", channel.guild))]])
             try:
-                await send_room_summary(channel,
-                                        room.get("message_id"),
-                                        view=view)
+                await self._show_on_board(room, view)
             except Exception:
                 pass
         self.store.delete("bingo_rooms", room_id)

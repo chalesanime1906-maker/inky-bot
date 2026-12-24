@@ -252,3 +252,96 @@ def test_prefix_nhacai_1000_opens_board_json_store(tmp_path):
                for i in view.items if i.custom_id
                and "nhacai" in i.custom_id)
     assert _gold(store, 99) == 4000     # quỹ giữ đúng 1.000
+
+
+class _FakeMsg:
+    def __init__(self, mid):
+        self.id = mid
+        self.edits = []
+
+    async def edit(self, **kwargs):
+        self.edits.append(kwargs)
+        return self
+
+
+class _FakeChan:
+    id = 555
+    guild = None
+
+    def __init__(self, msgs=None):
+        self.msgs = msgs or {}
+        self.sent = []
+
+    async def fetch_message(self, mid):
+        return self.msgs[mid]
+
+    async def send(self, *args, **kwargs):
+        self.sent.append((args, kwargs))
+        msg = _FakeMsg(9000 + len(self.sent))
+        self.msgs[msg.id] = msg
+        return msg
+
+
+def _view_text(view):
+    return str(view.to_components())
+
+
+def test_close_edits_original_board_buttons_gone():
+    """Đóng sòng lúc board đang mở: sửa chính board gốc thành đã
+    đóng, không gửi container mới, đếm ngược về 0."""
+    cog, store = _cog()
+    room = _room(store, pool=10_000, status="open")
+    room["countdown_id"] = 2
+    store.put("nhacai_rooms", "room1", room)
+    board, countdown = _FakeMsg(1), _FakeMsg(2)
+    chan = _FakeChan({1: board, 2: countdown})
+    cog.bot = SimpleNamespace(store=store,
+                              get_cog=lambda name: None,
+                              get_channel=lambda cid: chan)
+    _set_gold(store, 99, 0)
+    asyncio.run(cog._close_room("room1", reason="Nhà cái đóng sòng"))
+    assert chan.sent == []                    # không tin mới
+    assert len(board.edits) == 1
+    view = board.edits[0]["view"]
+    assert "SÒNG NHÀ CÁI ĐÃ ĐÓNG" in _view_text(view)
+    assert [i.label for i in view.items] == ["Số dư của tôi"]
+    assert countdown.edits[-1]["content"].startswith(
+        "Đếm ngược: 0 giây")
+    assert _gold(store, 99) == 10_000
+
+
+def test_empty_round_summary_edits_original_board():
+    cog, store = _cog()
+    _room(store, pool=10_000, status="locked")
+    board = _FakeMsg(1)
+    chan = _FakeChan({1: board})
+    cog.bot = SimpleNamespace(store=store,
+                              get_cog=lambda name: None,
+                              get_channel=lambda cid: chan)
+    asyncio.run(cog._settle_round("room1"))
+    assert chan.sent == []
+    view = board.edits[-1]["view"]
+    assert "VÁN 1 TRỐNG" in _view_text(view)
+    labels = [i.label for i in view.items]
+    assert "Ván tiếp ngay" in labels and "Số dư của tôi" in labels
+    assert store.get("nhacai_rooms", "room1")["status"] == "between"
+
+
+def test_round_board_single_deadline_45s_countdown_matches():
+    """Deadline tính từ lúc board lên kênh; board và tin đếm ngược
+    cùng một timestamp, không còn lệch 35/40."""
+    cog, store = _cog()
+    room = _room(store)
+    room["deadline"] = time.time() - 100      # deadline cũ lúc gõ lệnh
+    store.put("nhacai_rooms", "room1", room)
+    chan = _FakeChan()
+    before = time.time()
+    room = asyncio.run(cog._send_round_board(chan, room))
+    after = time.time()
+    assert before + 44 <= room["deadline"] <= after + 45
+    ts = f"<t:{int(room['deadline'])}:R>"
+    assert ts in cog.board_embed(room).description
+    countdown_text = chan.sent[1][0][0]
+    assert countdown_text == f"Đếm ngược: khóa cược {ts}"
+    stored = store.get("nhacai_rooms", "room1")
+    assert stored["deadline"] == room["deadline"]
