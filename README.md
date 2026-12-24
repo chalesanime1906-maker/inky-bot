@@ -91,6 +91,7 @@ python -m pytest tests/ -q   # test logic + wiring, không cần token
 Vào server gõ `/help`, `/stats`, `/noitu start` để kiểm tra.
 
 Emoji trong `inky/assets/emoji/` (`yan8_gold` GIF tiền pixel có cánh động Kou gửi,
+`yan11_ticket` vé hồng Fluent 3D cho `iy bal`,
 `yan5_bag`, `yan5_check`, `yan5_no`, `yan5_spin`, `yan5_dice`,
 `inky_trophy`, `inky_calendar`, `inky_heart`): bot tự tạo application
 emoji khi khởi động và in đúng cú pháp `<:tên:id>` / `<a:tên:id>`, không

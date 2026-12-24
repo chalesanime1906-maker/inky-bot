@@ -21,6 +21,29 @@ YAN_DARK = discord.Color.from_rgb(167, 139, 250)  # lavender cho log
 FOOTER = "✿ Động Yan của Inky ♡"
 
 
+class InkyContext(commands.Context):
+    """Context lệnh: prefix `iy` thì tin trả lời đầu tiên reply thẳng
+    vào tin lệnh của người dùng cho dễ theo dõi; slash giữ interaction
+    như cũ. Các tin phụ sau đó (đếm ngược, xúc xắc...) gửi thường."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._replied_to_command = False
+
+    def reply_reference(self):
+        """Reference tới tin lệnh prefix, None nếu là slash."""
+        if self.interaction is not None:
+            return None
+        return self.message.to_reference(fail_if_not_exists=False)
+
+    async def send(self, content=None, **kwargs):
+        if self.interaction is None and not self._replied_to_command:
+            kwargs.setdefault("reference", self.reply_reference())
+            kwargs.setdefault("mention_author", False)
+            self._replied_to_command = True
+        return await super().send(content, **kwargs)
+
+
 def embed(title: str, description: str = "", *, fields=None,
           footer: str | None = None, thumbnail: str | None = None,
           image: str | None = None, dark: bool = False) -> discord.Embed:

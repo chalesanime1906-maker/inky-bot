@@ -392,3 +392,75 @@ def test_stop_bang_opens_new_noitu_game_and_stops_vua():
         assert bot.store.get("games", "910301")["game_no"] == 6
     finally:
         cn.nk.vn_opening = real_opening
+
+
+def test_bal_neko_template_with_pink_ticket_emoji():
+    """iy bal đúng mẫu Neko: bag | @user, bạn hiện có **350** gold
+    và **0** vé hồng trong tài khoản của mình; bỏ nối từ đã kiếm."""
+    from pathlib import Path as _P
+    from PIL import Image
+    from inky.cogs_neko import EMOJI_FALLBACK
+    from inky.store import MemoryStore
+    assert "yan11_ticket" in EMOJI_FALLBACK
+    ticket = _P("inky/assets/emoji/yan11_ticket.png")
+    assert Image.open(ticket).size == (128, 128)
+    assert ticket.stat().st_size < 256 * 1024
+    bot = _ready_bot(); neko = bot.get_cog("Neko")
+    bot.store = neko.store = MemoryStore()
+    user = bot.store.user(910501)
+    user.update(gold=350, ticket_neko=0, noitu_gold_earned=9999)
+    bot.store.save_user(user)
+    neko.emoji.app.update({
+        "yan5_bag": "<:yan5_bag:1>",
+        "yan8_gold": "<a:yan8_gold:2>",
+        "yan11_ticket": "<:yan11_ticket:3>"})
+    sent = []
+
+    async def send(text, **kwargs):
+        sent.append(text)
+    member = SimpleNamespace(id=910501, mention="<@910501>")
+    ctx = SimpleNamespace(author=member, guild=None, send=send)
+    asyncio.run(neko.bal.callback(neko, ctx))
+    assert sent == ["<:yan5_bag:1> | <@910501>, bạn hiện có **350** "
+                    "<a:yan8_gold:2> và **0** <:yan11_ticket:3> "
+                    "trong tài khoản của mình."]
+
+
+def test_prefix_iy_replies_to_command_message_slash_unchanged():
+    """Mọi lệnh iy: tin trả lời đầu reply vào tin lệnh (kể cả lỗi qua
+    on_command_error dùng cùng ctx.send); slash không gắn reference."""
+    import inspect
+    from discord.ext import commands as _commands
+    from inky.bot import InkyBot
+    from inky.common import InkyContext
+    assert inspect.signature(
+        InkyBot.get_context).parameters["cls"].default is InkyContext
+    calls = []
+
+    async def fake_send(self, content=None, **kwargs):
+        calls.append((content, kwargs))
+        return SimpleNamespace(id=len(calls))
+    real_send = _commands.Context.send
+    _commands.Context.send = fake_send
+    try:
+        ref = SimpleNamespace(message_id=123)
+        message = SimpleNamespace(
+            id=123, to_reference=lambda fail_if_not_exists=True: ref)
+        ctx = object.__new__(InkyContext)
+        ctx.interaction = None
+        ctx.message = message
+        ctx._replied_to_command = False
+        asyncio.run(ctx.send("kết quả"))
+        asyncio.run(ctx.send("tin phụ"))
+        assert calls[0][1]["reference"] is ref
+        assert calls[0][1]["mention_author"] is False
+        assert "reference" not in calls[1][1]
+        # Slash: giữ interaction, không reference tin lệnh.
+        calls.clear()
+        ctx.interaction = SimpleNamespace()
+        ctx._replied_to_command = False
+        asyncio.run(ctx.send("slash"))
+        assert "reference" not in calls[0][1]
+        assert ctx.reply_reference() is None
+    finally:
+        _commands.Context.send = real_send

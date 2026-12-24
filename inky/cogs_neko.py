@@ -21,7 +21,7 @@ from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel
 
 EMOJI_FALLBACK = {name: "" for name in (
-    "yan8_gold", "yan5_bag", "yan10_tick", "yan10_cross", "yan5_spin", "yan5_dice", "yan5_roll", "yan5_shake", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan5_nai", "yan5_bau", "yan5_ga", "yan5_ca", "yan5_cua", "yan5_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
+    "yan8_gold", "yan11_ticket", "yan5_bag", "yan10_tick", "yan10_cross", "yan5_spin", "yan5_dice", "yan5_roll", "yan5_shake", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan5_nai", "yan5_bau", "yan5_ga", "yan5_ca", "yan5_cua", "yan5_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
 EMOJI_FALLBACK.update({f"yan6_dice{i}": "" for i in range(1, 7)})
 ANIMATED_EMOJI = {"yan8_gold", "yan5_spin", "yan5_roll", "yan5_shake",
                   "yan10_tick", "yan10_cross", "yan5_coin"}
@@ -208,12 +208,13 @@ class Neko(commands.Cog):
     async def bal(self, ctx, member: discord.Member = None):
         member = member or ctx.author
         user = self._user(member.id)
-        earned = int(user.get("noitu_gold_earned", 0))
-        suffix = (f" • nối từ đã kiếm **{earned:,}** "
-                  f"{self._gold(ctx.guild)}") if earned else ""
-        await ctx.send(f"{self.emoji.get('yan5_bag', ctx.guild)} "
-                       f"{member.mention} có **{nk.gold_of(user):,}** "
-                       f"{self._gold(ctx.guild)}{suffix}.")
+        tickets = int(user.get("ticket_neko", user.get("tickets", 0)) or 0)
+        await ctx.send(
+            f"{self.emoji.get('yan5_bag', ctx.guild)} | "
+            f"{member.mention}, bạn hiện có **{nk.gold_of(user):,}** "
+            f"{self._gold(ctx.guild)} và **{tickets:,}** "
+            f"{self.emoji.get('yan11_ticket', ctx.guild)} "
+            "trong tài khoản của mình.")
 
     @commands.hybrid_command(name="give", description="Tặng Gold cho người khác")
     @discord.app_commands.describe(member="Người nhận Gold",
@@ -561,7 +562,8 @@ class Neko(commands.Cog):
 
     @noitu.command(name="start", description="Bắt đầu ván nối từ tiếng Việt")
     async def noitu_start(self, ctx):
-        await self._open_vn(ctx.channel)
+        await self._open_vn(ctx.channel,
+                            reference=ctx.reply_reference())
 
     @noitu.command(name="english", description="Bắt đầu ván nối từ tiếng Anh")
     async def noitu_english(self, ctx):
@@ -571,7 +573,8 @@ class Neko(commands.Cog):
     @noitu.command(name="stop", description="Đổi sang ván nối từ mới")
     async def noitu_stop(self, ctx):
         # Tương thích lệnh cũ: như gõ stop!, mở ngay từ mới nối luôn.
-        if not await self._restart_noitu(ctx.channel):
+        if not await self._restart_noitu(
+                ctx.channel, reference=ctx.reply_reference()):
             await ctx.send("Chưa có ván nối từ nào ở kênh này. "
                            "Gõ `/noitu start` để mở ván nhé.")
 
@@ -622,12 +625,13 @@ class Neko(commands.Cog):
             "used": [opening], "last": None, "chain": 0})
         return opening
 
-    async def _open_vn(self, channel):
+    async def _open_vn(self, channel, reference=None):
         opening = self._begin_game(channel.id, "vn")
-        await channel.send(f"**{opening}**\nNối **{opening.split()[1]}**")
+        await channel.send(f"**{opening}**\nNối **{opening.split()[1]}**",
+                           reference=reference, mention_author=False)
         return opening
 
-    async def _restart_noitu(self, channel) -> bool:
+    async def _restart_noitu(self, channel, reference=None) -> bool:
         """stop!: kết thúc ván hiện tại, mở ngay từ mới cùng mode.
 
         _begin_game tăng số ván và tránh từ đang khóa 20 ván. Chống spam:
@@ -648,7 +652,8 @@ class Neko(commands.Cog):
             opening = self._begin_game(channel.id, mode)
             nxt = (f"**{opening}** — **{opening[-1]}**" if mode == "en"
                    else f"**{opening}** — nối **{opening.split()[1]}**")
-            await channel.send(f"Lượt mới: {nxt}")
+            await channel.send(f"Lượt mới: {nxt}", reference=reference,
+                               mention_author=False)
             return True
 
     async def _win(self, message, word, mode):
@@ -673,15 +678,18 @@ class Neko(commands.Cog):
                              description="Chơi Vua Tiếng Việt 5 hiệp",
                              aliases=["vuatiengviet"])
     async def vua_cmd(self, ctx):
-        await self._start_vua(ctx.channel)
+        await self._start_vua(ctx.channel,
+                              reference=ctx.reply_reference())
 
-    async def _start_vua(self, channel):
+    async def _start_vua(self, channel, reference=None):
         if channel.id in self._vua:
-            return await channel.send("Ván Vua Tiếng Việt đang chạy rồi.")
+            return await channel.send("Ván Vua Tiếng Việt đang chạy rồi.",
+                                      reference=reference,
+                                      mention_author=False)
         self._vua[channel.id] = {"round": 0, "scores": {}}
-        await self._vua_round(channel)
+        await self._vua_round(channel, reference=reference)
 
-    async def _vua_round(self, channel):
+    async def _vua_round(self, channel, reference=None):
         game = self._vua.get(channel.id)
         if not game:
             return
@@ -700,7 +708,8 @@ class Neko(commands.Cog):
         e.set_image(url="attachment://vua.png")
         e.set_footer(text="✿ Động Yan của Inky ♡")
         await channel.send(file=discord.File(io.BytesIO(png), "vua.png"),
-                           embed=e)
+                           embed=e, reference=reference,
+                           mention_author=False)
         asyncio.create_task(self._vua_timeout(channel, game["round"]))
 
     async def _vua_timeout(self, channel, round_no):

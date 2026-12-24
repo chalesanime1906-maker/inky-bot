@@ -8,7 +8,7 @@ from .cogs_moderation import Moderation
 from .cogs_games import BauCuaView, Games, LobbyView
 from .cogs_neko import Neko, TaiXiuView
 from .cogs_stats import Stats
-from .common import embed
+from .common import InkyContext, embed
 from .store import make_store
 
 HELP_FIELDS = [
@@ -45,6 +45,9 @@ class InkyBot(commands.Bot):
             intents=intents, help_command=None)
         self.store = make_store()
         self.tree.on_error = self.on_app_command_error
+
+    async def get_context(self, origin, *, cls=InkyContext):
+        return await super().get_context(origin, cls=cls)
 
     async def setup_hook(self):
         community = Community(self)
