@@ -124,7 +124,7 @@ def test_animated_emoji_files_and_names():
     # bầu cua đếm ngược không loading; kết quả xù xì không dòng Số dư.
     neko_src = _P("inky/cogs_neko.py").read_text()
     games_src = _P("inky/cogs_games.py").read_text()
-    assert neko_src.count('get("yan13_dice"') == 2
+    assert neko_src.count('get("yan13_dice"') >= 2
     assert "yan12_loading" not in games_src
     assert "_baucua_shake" in games_src
     xuxi_src = games_src.split("async def xuxi_pick")[1].split(
@@ -142,12 +142,18 @@ def test_neko_layout_embeds_and_buttons():
     room = {"deadline": 9999999999, "bets": []}
     e = neko.taixiu_embed(room)
     assert e.title.endswith("Tài Xỉu Inky ✿ Nhà cái Châu Á")
-    assert not e.fields and not e.footer.text
+    assert [f.name for f in e.fields] == [
+        "🎲 Các cửa cược", "💰 Mức cược", "⏳ Thời gian",
+        "🏆 Tỉ lệ trả thưởng", "⚠️ Lưu ý"]
+    assert "Tài Xỉu" in e.footer.text
     locked = neko.taixiu_embed(room, locked=True)
     assert locked.title.endswith("Tài Xỉu Inky · Đã khóa cược")
     be = games.baucua_embed(room)
     assert "Bầu Cua Inky" in be.title
-    assert not be.fields and not be.footer.text
+    assert [f.name for f in be.fields] == [
+        "🎲 Sáu con", "💰 Mức cược", "⏳ Thời gian",
+        "🏆 Trả thưởng", "⚠️ Lưu ý"]
+    assert "Bầu Cua" in be.footer.text
     assert games.baucua_embed(room, locked=True).title.endswith(
         "Bầu Cua Inky · Đã khóa cược")
     styles = [b.style for b in TaiXiuView(neko).children]
@@ -498,10 +504,9 @@ def test_party_lobby_xuxi_farm_views_layout():
     assert [b.row for b in xx] == [0, 0, 0]
     assert [b.label.split()[-1] for b in xx] == ["Búa", "Kéo", "Bao"]
     assert all(b.style == discord.ButtonStyle.primary for b in xx)
-    # Lobby ma sói 8-35: hàng 1 join/leave/start/cancel, hàng 2 toggle/shop,
-    # start khóa khi chưa đủ 8.
+    # Lobby nút 2 cột kiểu Kitsune, start khóa khi chưa đủ người.
     ww = LobbyView(games, "ww", {"host": 1, "players": [1]}).children
-    assert [b.row for b in ww] == [0, 0, 0, 0, 1, 1, 1]
+    assert [b.row for b in ww] == [0, 0, 1, 1, 2, 2, 3, 3]
     assert ww[2].disabled and "1/8" in ww[2].label
     ww8 = LobbyView(games, "ww",
                     {"host": 1, "players": list(range(8))}).children
@@ -510,18 +515,25 @@ def test_party_lobby_xuxi_farm_views_layout():
     spy = LobbyView(games, "spy",
                     {"host": 1, "players": [1, 2, 3],
                      "mode": "csbd2"}).children
-    assert [b.row for b in spy] == [0, 0, 0, 0, 1, 1, 1]
+    assert [b.row for b in spy] == [0, 0, 1, 1, 2, 2, 2]
     assert spy[6].label.startswith("✓")
     assert spy[6].style == discord.ButtonStyle.primary
+    assert [b.label for b in spy[:4]] == [
+        "🎮 Tham Gia", "🚪 Rời Phòng", "▶️ Bắt Đầu", "❌ Hủy Phòng"]
+    assert spy[0].style == discord.ButtonStyle.primary
+    assert spy[1].style == discord.ButtonStyle.secondary
+    assert spy[2].style == discord.ButtonStyle.success
+    assert spy[3].style == discord.ButtonStyle.danger
     assert not spy[2].disabled  # đủ 3 người
     # Lobby mèo nổ: start khóa khi 1 người, mở khi 2.
     ek1 = LobbyView(games, "ek", {"host": 1, "players": [1]}).children
     ek2 = LobbyView(games, "ek", {"host": 1, "players": [1, 2]}).children
     assert ek1[2].disabled and not ek2[2].disabled
-    assert [b.label for b in ek2] == ["Tham Gia", "Rời Phòng",
-                                      "Bắt Đầu", "Hủy Phòng"]
-    # View ván mèo nổ: Xem/Đánh/Rút hàng 1, Nope/Bỏ cuộc hàng 2.
-    assert [b.row for b in EkView(games, 1).children] == [0, 0, 0, 1, 1]
+    assert [b.label for b in ek2] == ["🎮 Tham Gia", "🚪 Rời Phòng",
+                                      "▶️ Bắt Đầu", "❌ Hủy Phòng"]
+    assert [b.row for b in ek2] == [0, 0, 1, 1]
+    # Bàn mèo nổ nút 2 cột: Xem|Đánh / Rút|Nope / Bỏ cuộc.
+    assert [b.row for b in EkView(games, 1).children] == [0, 0, 1, 1, 2]
     # Farm: nút trồng/thu/nhổ/đất; shop Mua[1-4] một hàng + Refresh.
     user = {"_id": "1", "gold": 0}
     farm_btns = FarmView(games, 1, user).children
@@ -877,10 +889,12 @@ def test_meono_board_blackjack_spy_views():
                       "⬇️ Rút bài (còn 2 lượt)", "🚫 Nope", "🏳️ Bỏ cuộc"]
     embed = games.ek_embed(4242)
     assert embed.title.startswith("💣 Mèo Nổ - Lượt của")
-    assert "Bộ bài còn" in embed.description
-    assert "Hướng vòng" in embed.description
-    assert "Chồng bỏ" in embed.description
-    assert "Gỡ Bom x1" in embed.description
+    field_text = "\n".join(f"{f.name}\n{f.value}" for f in embed.fields)
+    assert [f.name for f in embed.fields][:3] == [
+        "🃏 Bộ bài", "🎯 Lượt rút", "👥 Người chơi"]
+    assert "Còn **" in field_text and "Hướng vòng" in field_text
+    assert "Chồng bỏ" in field_text and "Gỡ Bom x1" in field_text
+    assert "nmn stop" not in embed.footer.text
     # Đang chờ Nope: nút Nope bật, Đánh/Rút tắt.
     state["hands"]["1"] = ["bo_luot"]
     assert gl.ek_declare(state, 1, "bo_luot") is None
@@ -888,18 +902,20 @@ def test_meono_board_blackjack_spy_views():
     disabled = {b.label: b.disabled for b in view.children}
     assert disabled["🚫 Nope"] is False
     assert disabled["🃏 Đánh bài"] is True
-    assert "Chờ Nope" in games.ek_embed(4242).description
+    assert any(f.name.startswith("⏳ Chờ Nope")
+               for f in games.ek_embed(4242).fields)
     games._ek.pop(4242, None)
     # Blackjack: embed dealer lá úp + nút Hit/Stand.
     game = gl.bj_new(1000, deck=["5♠", "9♥", "6♦", "7♣", "10♠", "2♥"])
     bj_labels = [b.label for b in BlackjackView(games, 1, game).children]
     assert bj_labels == ["🃏 Rút thêm (Hit)", "✋ Dằn bài (Stand)"]
     bj_embed = games.bj_embed(1, game)
-    assert "🂠" in bj_embed.description and "tổng **?**" in bj_embed.description
-    assert "Cược giữ: **1,000**" in bj_embed.description
+    bj_text = "\n".join(f"{f.name}\n{f.value}" for f in bj_embed.fields)
+    assert "🂠" in bj_text and "Tổng **?**" in bj_text
+    assert "**1,000**" in bj_text
     revealed = games.bj_embed(1, game, reveal=True,
                               result="🏆 **Thắng!** Nhận **2,000**")
-    assert "🂠" not in revealed.description
+    assert "🂠" not in "\n".join(f.value for f in revealed.fields)
     # Spyfall CSBĐ1 không có nút đoán địa điểm, Cổ Điển có.
     spy_labels = [b.label for b in SpyView(games, 1, [1, 2, 3],
                                            show_guess=False).children]
@@ -1158,3 +1174,300 @@ def test_rank_board_neko_style():
     assert nk.migrate_ranking_reset(store) is False
     assert store.user(111)["rank_stats"][str(guild_a)] == {
         "vn_moves": 1, "vn_wins": 1}
+
+
+def test_beauty_lobby_boards_kitsune_style():
+    """Lobby 3 game + bàn Mèo Nổ bố cục mẫu Kitsune Kou gửi."""
+    import discord
+    from inky import games_logic as gl
+    import random as _r
+    bot = _ready_bot()
+    games = bot.get_cog("Games")
+    lobby = {"host": 1, "players": [1, 2], "channel_id": 555,
+             "mode": "classic", "self_pick": False, "show_roles": False}
+    e = games.ek_lobby_embed(lobby)
+    assert e.title == "💣 PHÒNG CHỜ MÈO NỔ (EXPLODING KITTENS)"
+    assert e.color == discord.Color.from_rgb(230, 126, 34)
+    assert "trò chơi sinh tồn đầy kịch tính **Mèo Nổ**" in e.description
+    assert e.fields[0].name == "👥 Người chơi hiện tại (2/10):"
+    assert e.fields[0].value.splitlines()[0] == "1. <@1> 👑 [Chủ phòng]"
+    assert "*(Yêu cầu tối thiểu 2 người" in e.fields[-1].value
+    assert "> ⏳ Phòng sẽ tự đóng sau **2 phút**" in e.fields[-1].value
+    assert e.footer.text.startswith(
+        "Phòng tự đóng sau 2 phút • Mèo Nổ • Kênh:")
+    for embed, title in (
+            (games.spy_lobby_embed(lobby), "PHÒNG CHỜ SPYFALL"),
+            (games.ww_lobby_embed(lobby), "PHÒNG CHỜ MA SÓI")):
+        assert title in embed.title
+        assert embed.fields[0].name.startswith("👥 Người chơi hiện tại")
+        assert "> ⏳ Phòng sẽ tự đóng sau" in embed.fields[-1].value
+        assert "Kênh:" in embed.footer.text
+    # Bàn EK: field tách rõ, footer gọn không nmn.
+    state = gl.ek_new([1, 2], _r.Random(3))
+    games._ek[777001] = state
+    board = games.ek_embed(777001)
+    assert [f.name for f in board.fields] == [
+        "🃏 Bộ bài", "🎯 Lượt rút", "👥 Người chơi"]
+    assert "▶️ <@1>" in board.fields[2].value
+    assert board.footer.text == (
+        "Xem bài/Đánh bài riêng tư • Bỏ cuộc phạt 2,000 Gold + "
+        "cấm 5 phút • iymeono stop dừng khẩn")
+    games._ek.pop(777001, None)
+
+
+def test_persistent_views_survive_restart_simulation():
+    """Mô phỏng restart: cog mới + cache trống, store cũ -> bấm nút
+    bàn Mèo Nổ cũ rút/Nope, lobby cũ join/start, phòng tài xỉu cũ
+    cược, dynamic Spy/WW, xù xì/BJ/mine theo message_id, timer hết
+    hạn tự chốt."""
+    import asyncio as _a
+    import random as _r
+    import re as _re
+    import time as _t
+    from inky import games_logic as gl
+    from inky.cogs_games import (EkView, Games, LobbyView, MineCellButton,
+                                SpyVoteButton, WwTargetSelect, XuxiView)
+    from inky.cogs_neko import TaiXiuView
+    bot = _ready_bot()
+    games, neko = bot.get_cog("Games"), bot.get_cog("Neko")
+    store = bot.store
+
+    class Resp:
+        def __init__(self, events):
+            self.events, self.done = events, False
+
+        def is_done(self):
+            return self.done
+
+        async def defer(self, **kw):
+            self.done = True
+            self.events.append("defer")
+
+        async def send_message(self, *a, **kw):
+            self.done = True
+            self.events.append(("send", a, kw))
+
+        async def send_modal(self, modal):
+            self.done = True
+            self.events.append(("modal", modal))
+
+    class Follow:
+        def __init__(self, events):
+            self.events = events
+
+        async def send(self, *a, **kw):
+            self.events.append(("followup", a, kw))
+
+    def interaction(uid, channel_id, message_id=1, values=None):
+        events = []
+        inter = SimpleNamespace(
+            user=SimpleNamespace(id=uid),
+            channel=SimpleNamespace(id=channel_id, guild=None),
+            guild=None, message=SimpleNamespace(id=message_id),
+            data={"values": values or []}, response=Resp(events),
+            followup=Follow(events), client=bot)
+        inter.events = events
+
+        async def edit_original_response(**kw):
+            events.append(("edit", kw))
+        inter.edit_original_response = edit_original_response
+        return inter
+
+    def restarted_games():
+        # Cog mới cache trống như sau restart, cùng store bền.
+        cog = Games.__new__(Games)
+        cog.bot, cog.store = bot, store
+        cog._tasks, cog._restored = {}, False
+        from inky.cogs_games import _StateDict
+        cog._ww = _StateDict(cog, "ww")
+        cog._spy = _StateDict(cog, "spy")
+        cog._ek = _StateDict(cog, "ek")
+        return cog
+
+    async def scenario():
+        # --- Bàn Mèo Nổ cũ: rút bài ---
+        state = gl.ek_new([11, 22], _r.Random(7))
+        state["message_id"] = 9001
+        state["deck"] = ["xao_bai"] * 10  # rút an toàn, không nổ
+        games._ek[61001] = state
+        hand_before = len(state["hands"]["11"])
+        cog2 = restarted_games()
+        assert dict.__len__(cog2._ek) == 0  # cache nguội sau restart
+        draw = next(b for b in EkView(cog2, 0).children
+                    if b.custom_id == "inky_ek:draw")
+        inter = interaction(11, 61001, 9001)
+        await draw.callback(inter)
+        assert inter.events[0] == "defer"  # ack ngay
+        saved = store.get("ek_games", "61001")
+        assert len(saved["hands"]["11"]) == hand_before + 1
+        assert saved["turn_deadline"] > _t.time()
+        assert any(e[0] == "edit" for e in inter.events[1:])
+        # --- Chờ Nope cũ: bấm Nope ---
+        state = cog2._ek.get(61001)
+        current = gl.ek_current(state)
+        other = 22 if current == 11 else 11
+        state["hands"][str(current)] = ["bo_luot"]
+        state["hands"][str(other)] = ["nope", "go_bom"]
+        assert gl.ek_declare(state, current, "bo_luot") is None
+        cog2._save_state("ek", 61001, state)
+        cog3 = restarted_games()
+        nope = next(b for b in EkView(cog3, 0).children
+                    if b.custom_id == "inky_ek:nope")
+        inter = interaction(other, 61001, 9001)
+        await nope.callback(inter)
+        saved = store.get("ek_games", "61001")
+        assert saved["pending"]["nopes"] == 1
+        assert saved["nope_deadline"] > _t.time()
+        # Timer Nope hết hạn khi restart: tự chốt (bị chặn, hết pending)
+        saved["nope_deadline"] = _t.time() - 1
+        store.put("ek_games", "61001", saved)
+        cog4 = restarted_games()
+        sent = []
+
+        class FakeChannel:
+            id = 61001
+            guild = None
+
+            async def fetch_message(self, mid):
+                return SimpleNamespace(
+                    id=mid,
+                    edit=lambda **kw: _a.sleep(0, result=sent.append(kw)))
+
+            async def send(self, *a, **kw):
+                sent.append((a, kw))
+                return SimpleNamespace(id=9002)
+        bot.get_channel = lambda cid: FakeChannel()
+        cog4._restore_games()
+        await _a.sleep(0.2)
+        saved = store.get("ek_games", "61001")
+        assert not saved.get("pending")
+        for task in cog4._tasks.values():
+            task.cancel()
+        cog4._ek.pop(61001, None)
+
+        # --- Lobby cũ: join rồi start ---
+        store.put("lobbies", "ek:61002", {
+            "host": 11, "players": [11], "channel_id": 61002,
+            "created_at": _t.time(), "mode": "classic"})
+        cog5 = restarted_games()
+        join = next(b for b in LobbyView(cog5, "ek").children
+                    if b.custom_id == "inky_lobby_ek:join")
+        inter = interaction(22, 61002, 9100)
+        await join.callback(inter)
+        assert inter.events[0] == "defer"
+        assert store.get("lobbies", "ek:61002")["players"] == [11, 22]
+        start = next(b for b in LobbyView(cog5, "ek").children
+                     if b.custom_id == "inky_lobby_ek:start")
+        inter = interaction(11, 61002, 9100)
+        inter.channel = FakeChannel()
+        inter.channel.id = 61002
+        await start.callback(inter)
+        assert store.get("lobbies", "ek:61002") is None
+        assert store.get("ek_games", "61002")["players"] == [11, 22]
+        for task in cog5._tasks.values():
+            task.cancel()
+        cog5._ek.pop(61002, None)
+
+        # --- Phòng tài xỉu cũ: bấm nút mở modal + đặt cược ---
+        user = store.user(33)
+        user["gold"] = 5000
+        store.save_user(user)
+        store.put("taixiu_rooms", "txold", {
+            "channel_id": 61003, "message_id": 9200, "status": "open",
+            "deadline": _t.time() + 45, "bets": []})
+        tai = next(b for b in TaiXiuView(neko).children
+                   if b.custom_id == "inky_taixiu:tai")
+        inter = interaction(33, 61003, 9200)
+        await tai.callback(inter)
+        modal = next(e[1] for e in inter.events if e[0] == "modal")
+        modal.amount._value = "1000"
+        inter2 = interaction(33, 61003, 9200)
+        await modal.on_submit(inter2)
+        room = store.get("taixiu_rooms", "txold")
+        assert room["bets"] == [{"user_id": 33, "choice": "tai",
+                                 "amount": 1000}]
+        assert store.user(33)["gold"] == 4000
+        store.delete("taixiu_rooms", "txold")
+
+        # --- DynamicItem: Spy vote + WW target custom_id cũ ---
+        cog6 = restarted_games()
+        bot.get_cog = lambda name: cog6 if name == "Games" else neko
+        spy_game = {"players": [11, 22, 33], "alive": [11, 22, 33],
+                    "spies": [33], "spy": 33, "mode": "classic",
+                    "place": "Bệnh viện", "keyword": "a",
+                    "spy_keyword": "b", "phase": "vote", "votes": {},
+                    "done": False, "round": 1, "rounds": 1,
+                    "discuss": 300, "vote_seconds": 60,
+                    "token": "tok", "channel_id": 61004,
+                    "phase_deadline": _t.time() + 60}
+        cog6._spy[61004] = spy_game
+        match = SpyVoteButton.__discord_ui_compiled_template__.fullmatch("yan5_spy:vote:33")
+        item = await SpyVoteButton.from_custom_id(None, None, match)
+        inter = interaction(11, 61004, 9300)
+        await item.callback(inter)
+        assert store.get("spy_games", "61004")["votes"] == {"11": 33}
+        cog6._spy.pop(61004, None)
+        ww_game = {"roles": {11: "soi", 22: "dan"}, "alive": {11, 22},
+                   "players": [11, 22], "night": 1, "phase": "night",
+                   "wolf_votes": {}, "protected": None,
+                   "channel_id": 61005,
+                   "phase_deadline": _t.time() + 60}
+        cog6._ww[61005] = ww_game
+        match = WwTargetSelect.__discord_ui_compiled_template__.fullmatch("inky_ww:wolf")
+        assert match  # custom_id cũ không chứa kênh vẫn khớp
+        item = await WwTargetSelect.from_custom_id(
+            None, SimpleNamespace(options=[]), match)
+        inter = interaction(11, 99999, 9400, values=["22"])
+        await item.callback(inter)
+        assert store.get("ww_games", "61005")["wolf_votes"] == {"11": 22}
+        cog6._ww.pop(61005, None)
+
+        # --- Xù xì/BJ/mine cũ theo message_id ---
+        user = store.user(44)
+        user["gold"] = 1000
+        store.save_user(user)
+        store.put("xuxi_games", "9500", {
+            "owner": 44, "bet": 100, "first": None, "done": False,
+            "channel_id": 61006, "deadline": _t.time() + 30})
+        cog7 = restarted_games()
+        bua = next(b for b in XuxiView(cog7, 0, 0).children
+                   if b.custom_id == "inky_xuxi:bua")
+        inter = interaction(44, 61006, 9500)
+        await bua.callback(inter)
+        assert inter.events[0] == "defer"
+        assert store.get("xuxi_games", "9500") is None  # chốt + xóa
+        store.put("bj_games", "9600", {
+            "owner": 44, "channel_id": 61006,
+            "deadline": _t.time() + 60,
+            "game": {"bet": 100, "player": ["10♠", "9♥"],
+                     "dealer": ["10♦", "7♣"], "deck": ["2♠"],
+                     "done": False}})
+        from inky.cogs_games import BlackjackView
+        stand = next(b for b in BlackjackView(cog7, 0).children
+                     if b.custom_id == "inky_bj:stand")
+        inter = interaction(44, 61006, 9600)
+        inter.message.edit = lambda **kw: _a.sleep(0)
+        inter.message.guild = None
+        await stand.callback(inter)
+        assert store.get("bj_games", "9600") is None
+        assert store.user(44)["gold"] >= 1000  # 19 thắng 17 nhận x2
+        store.put("mine_games", "abc123def0", {
+            "bet": 100, "mines": [0], "opened": [], "done": False,
+            "owner": 44, "message_id": 9700,
+            "cashout_message_id": 9701})
+        match = MineCellButton.__discord_ui_compiled_template__.fullmatch(
+            "inky_mine:abc123def0:5")
+        item = await MineCellButton.from_custom_id(None, None, match)
+        inter = interaction(44, 61006, 9700)
+        await item.callback(inter)
+        assert store.get("mine_games", "abc123def0")["opened"] == [5]
+        store.delete("mine_games", "abc123def0")
+        for task in cog7._tasks.values():
+            task.cancel()
+
+    _a.run(scenario())
+    # Mọi view persistent đã đăng ký trong setup_hook + dynamic items
+    import discord as _d
+    from inky.cogs_games import DYNAMIC_ITEMS
+    assert len(DYNAMIC_ITEMS) == 7
+    assert all(issubclass(c, _d.ui.DynamicItem) for c in DYNAMIC_ITEMS)

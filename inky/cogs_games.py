@@ -2,6 +2,7 @@
 boss tuần, pvp, ma sói, spyfall, mine. Lệnh slash + prefix `iy`.
 Phòng/lobby/ván lưu store bền trên Pika, nút persistent qua restart."""
 import asyncio
+import copy
 import random
 import time
 import uuid
@@ -42,14 +43,121 @@ def parse_amount(raw, balance, maximum=250_000):
     return amount, None
 
 
+_STATE_COLL = {"ek": "ek_games", "spy": "spy_games", "ww": "ww_games"}
+
+
+def _serialize_state(kind, state):
+    """State game -> document JSON/Mongo được (set->list, khóa int->str)."""
+    doc = copy.deepcopy(state)
+    if kind == "ww":
+        doc["alive"] = sorted(doc.get("alive", []))
+        for key in ("roles", "prefs", "wolf_votes", "day_votes"):
+            if isinstance(doc.get(key), dict):
+                doc[key] = {str(k): v for k, v in doc[key].items()}
+    elif kind == "spy" and isinstance(doc.get("votes"), dict):
+        doc["votes"] = {str(k): v for k, v in doc["votes"].items()}
+    return doc
+
+
+def _deserialize_state(kind, doc):
+    """Document store -> state chạy được (khóa id về int, alive ma sói set)."""
+    state = {k: v for k, v in doc.items() if k != "_id"}
+    if kind == "ww":
+        state["alive"] = set(state.get("alive", []))
+        for key in ("roles", "prefs", "wolf_votes", "day_votes"):
+            if isinstance(state.get(key), dict):
+                state[key] = {int(k): v for k, v in state[key].items()}
+    elif kind == "spy" and isinstance(state.get("votes"), dict):
+        state["votes"] = {int(k): v for k, v in state["votes"].items()}
+    return state
+
+
+class _StateDict(dict):
+    """Cache state game theo kênh, tự load từ store khi cache trống
+    (sau restart) và ghi store khi gán/xóa. Đột biến bên trong state
+    do cog gọi ``_save_state`` ở các mốc hành động."""
+
+    def __init__(self, cog, kind):
+        super().__init__()
+        self.cog, self.kind = cog, kind
+
+    def get(self, channel_id, default=None):
+        if not dict.__contains__(self, channel_id):
+            doc = self.cog.store.get(_STATE_COLL[self.kind],
+                                     str(channel_id))
+            if doc:
+                dict.__setitem__(self, channel_id,
+                                 _deserialize_state(self.kind, doc))
+        return dict.get(self, channel_id, default)
+
+    def __getitem__(self, channel_id):
+        state = self.get(channel_id)
+        if state is None:
+            raise KeyError(channel_id)
+        return state
+
+    def __contains__(self, channel_id):
+        return self.get(channel_id) is not None
+
+    def __setitem__(self, channel_id, state):
+        dict.__setitem__(self, channel_id, state)
+        self.cog._save_state(self.kind, channel_id, state)
+
+    def pop(self, channel_id, default=None):
+        state = self.get(channel_id)
+        dict.pop(self, channel_id, None)
+        self.cog.store.delete(_STATE_COLL[self.kind], str(channel_id))
+        return state if state is not None else default
+
+
 class Games(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.store = bot.store
         self._tasks: dict[str, asyncio.Task] = {}
-        self._ww: dict[int, dict] = {}      # ma sói đang chạy theo kênh
-        self._spy: dict[int, dict] = {}
-        self._ek: dict[int, dict] = {}      # mèo nổ đang chạy theo kênh
+        self._restored = False
+        self._ww = _StateDict(self, "ww")    # ma sói đang chạy theo kênh
+        self._spy = _StateDict(self, "spy")
+        self._ek = _StateDict(self, "ek")    # mèo nổ đang chạy theo kênh
+
+    def _save_state(self, kind, channel_id, state=None):
+        if state is None:
+            state = {"ek": self._ek, "spy": self._spy,
+                     "ww": self._ww}[kind].get(channel_id)
+        if state is None:
+            return
+        state["channel_id"] = channel_id
+        self.store.put(_STATE_COLL[kind], str(channel_id),
+                       _serialize_state(kind, state))
+
+    async def _fetch_channel(self, channel_id):
+        channel = self.bot.get_channel(channel_id)
+        if channel is not None:
+            return channel
+        try:
+            return await self.bot.fetch_channel(channel_id)
+        except discord.HTTPException:
+            return None
+
+    # Ack interaction ngay (defer) rồi mới đọc store/sửa tin: store chậm
+    # hay restart xong cache nguội cũng không bị "không phản hồi kịp thời".
+    async def _ack(self, interaction):
+        if not interaction.response.is_done():
+            await interaction.response.defer()
+
+    async def _ephemeral(self, interaction, text, view=None):
+        if interaction.response.is_done():
+            await interaction.followup.send(text, ephemeral=True,
+                                            view=view)
+        else:
+            await interaction.response.send_message(
+                text, ephemeral=True, view=view)
+
+    async def _edit(self, interaction, **kwargs):
+        if interaction.response.is_done():
+            await interaction.edit_original_response(**kwargs)
+        else:
+            await interaction.response.edit_message(**kwargs)
 
     @property
     def emoji(self):
@@ -95,6 +203,72 @@ class Games(commands.Cog):
                                self._lobby_timeout(kind,
                                                    lobby["channel_id"],
                                                    max(0, left)))
+        if not self._restored:
+            self._restored = True
+            self._restore_games()
+
+    def _restore_games(self):
+        """Khôi phục timer ván đang dở sau restart theo deadline đã lưu:
+        còn hạn đếm tiếp, hết hạn chốt ngay (tự rút/chốt vote/hoàn cược)."""
+        now = time.time()
+        for doc in self.store.list_all("ek_games"):
+            channel_id = int(doc["_id"])
+            state = self._ek.get(channel_id)
+            if not state or state.get("winner") is not None:
+                if state and not state.get("stats_recorded"):
+                    for uid in state["players"]:
+                        user = self._user(uid)
+                        gl.ek_record_stats(user, state, uid)
+                        self._save(user)
+                self._ek.pop(channel_id, None)
+            elif state.get("pending"):
+                left = float(state.get("nope_deadline", 0)) - now
+                self._ek_schedule_nope(channel_id, delay=max(0, left),
+                                       keep_deadline=True)
+            else:
+                left = float(state.get("turn_deadline", 0)) - now
+                self._ek_schedule_turn(channel_id, delay=max(0, left),
+                                       keep_deadline=True)
+        for doc in self.store.list_all("spy_games"):
+            channel_id = int(doc["_id"])
+            game = self._spy.get(channel_id)
+            if game and not game.get("done"):
+                self._schedule(f"spy:{channel_id}",
+                               self._spy_resume(channel_id,
+                                                game["token"]))
+            else:
+                self._spy.pop(channel_id, None)
+        for doc in self.store.list_all("ww_games"):
+            channel_id = int(doc["_id"])
+            game = self._ww.get(channel_id)
+            if game:
+                self._schedule(f"ww:{channel_id}",
+                               self._ww_resume(channel_id))
+        for coll, key, fn in (("xuxi_games", "xuxi", self._xuxi_timeout),
+                              ("bj_games", "bj", self._bj_timeout)):
+            for doc in self.store.list_all(coll):
+                left = float(doc.get("deadline", 0)) - now
+                self._schedule(f"{key}:{doc['_id']}",
+                               fn(doc["_id"], max(0, left)))
+
+    async def _spy_resume(self, channel_id, token):
+        channel = await self._fetch_channel(channel_id)
+        if channel is not None:
+            await self._spy_run(channel, token, resume=True)
+
+    async def _ww_resume(self, channel_id):
+        channel = await self._fetch_channel(channel_id)
+        game = self._ww.get(channel_id)
+        if channel is None or not game:
+            return
+        phase = game.get("phase", "night")
+        if phase == "pick":
+            await self._ww_finish_pick(channel, game.get("players", []),
+                                       resume=True)
+        elif phase == "day":
+            await self._ww_day(channel, resume=True)
+        else:
+            await self._ww_night(channel, resume=True)
 
     # -- Bầu cua: phòng 30s, 6 nút, modal Gold --------------------------------
     @commands.hybrid_command(name="baucua", description="Mở phòng bầu cua")
@@ -123,24 +297,43 @@ class Games(commands.Cog):
         self._schedule(f"bc:{room_id}", self._baucua_countdown(room_id))
 
     def baucua_embed(self, room, guild=None, locked=False):
+        cua = self.em("yan12_cua", guild)
         if locked:
-            return discord.Embed(
-                title=f"{self.em('yan12_cua', guild)} Bầu Cua Inky · Đã khóa cược",
-                description="Đã hết thời gian đặt cược. Đang lắc bầu cua...",
+            e = discord.Embed(
+                title=f"{cua} Bầu Cua Inky · Đã khóa cược",
+                description="Đã hết thời gian đặt cược. Đang lắc "
+                            "bầu cua...",
                 color=discord.Color.from_rgb(196, 181, 253))
-        return discord.Embed(
-            title=f"{self.em('yan12_cua', guild)} Bầu Cua Inky ✿ Nhà cái Việt Nam",
-            description=(
-                "Chọn **Nai, Bầu, Gà, Cá, Cua, Tôm** để đặt cược.\n"
-                "Sau khi chọn, nhập số gold bạn muốn cược (tối đa "
-                f"{gl.BAUCUA_MAX_BET:,} {self.gold(guild)}).\n"
-                "• Nếu bot đứng, hãy sử dụng lại lệnh (không cược) để "
-                "tiếp tục ván chơi\n"
-                "**Lưu ý:** Không spam bấm nút để tránh lập form làm "
-                "độn tiền cược!\n"
-                "Trò chơi sẽ bắt đầu ngay lập tức và đếm ngược "
-                "**30 giây**."),
+            e.set_footer(text="Chờ mở từng con 1-2-3 • Bầu Cua")
+            return e
+        faces = " ".join(
+            f"{self.em('yan12_' + c, guild)} **{gl.BAUCUA_LABELS[c]}**"
+            for c in gl.BAUCUA)
+        e = discord.Embed(
+            title=f"{cua} Bầu Cua Inky ✿ Nhà cái Việt Nam",
+            description="Chọn con bên dưới rồi nhập số Gold muốn cược!",
             color=BLUE)
+        e.add_field(name="🎲 Sáu con", value=faces, inline=False)
+        e.add_field(
+            name="💰 Mức cược",
+            value=f"Tối đa **{gl.BAUCUA_MAX_BET:,}** {self.gold(guild)}"
+                  " / con",
+            inline=True)
+        e.add_field(name="⏳ Thời gian", value="**30 giây**",
+                    inline=True)
+        e.add_field(
+            name="🏆 Trả thưởng",
+            value="Trúng **1/2/3** con nhận lại tiền cược "
+                  "+ **1/2/3 lần** tiền cược.",
+            inline=False)
+        e.add_field(
+            name="⚠️ Lưu ý",
+            value="Không spam bấm nút để tránh lập form làm độn "
+                  "tiền cược! Bot đứng thì gõ lại `iybaucua` "
+                  "(không cược) để tiếp tục ván.",
+            inline=False)
+        e.set_footer(text="10 giây cuối đếm từng số • Bầu Cua Inky")
+        return e
 
     def baucua_room_by_message(self, message_id):
         for room in self.store.list_all("baucua_rooms"):
@@ -328,11 +521,20 @@ class Games(commands.Cog):
                   f"(x{mult})" if mult else
                   f"{self.em('yan10_cross', ctx.guild)} Toạch **{amount:,}** "
                   f"{self.gold(ctx.guild)}")
-        await ctx.send(embed=embed(
-            f"{self.em('yan5_star', ctx.guild)} Slot Inky",
-            f"{self.em('yan5_star', ctx.guild)} {icons}\n{ctx.author.mention} cược **{amount:,}** "
-            f"{self.gold(ctx.guild)}\n{result}\nSố dư: "
-            f"**{nk.gold_of(user):,}** Gold"))
+        e = discord.Embed(
+            title=f"{self.em('yan5_star', ctx.guild)} Slot Inky",
+            description=f"## {icons}",
+            color=GREEN if mult else RED)
+        e.add_field(name="👤 Người quay", value=ctx.author.mention,
+                    inline=True)
+        e.add_field(name="💰 Cược",
+                    value=f"**{amount:,}** {self.gold(ctx.guild)}",
+                    inline=True)
+        e.add_field(name="🎁 Kết quả", value=result, inline=False)
+        e.add_field(name="👛 Số dư",
+                    value=f"**{nk.gold_of(user):,}** Gold", inline=True)
+        e.set_footer(text="3 giống nhau ăn đậm • Slot Inky")
+        await ctx.send(embed=e)
 
     @commands.hybrid_command(name="cf", description="Lật xu Ngửa/Úp kiểu OwO")
     @discord.app_commands.describe(
@@ -410,40 +612,92 @@ class Games(commands.Cog):
             nk.add_gold(user, -cuoc)
             self._save(user)
             e = discord.Embed(
-                title="🤖 Xù Xì Cược 1vs1 Với Bot Inky",
-                description=(
-                    f"{ctx.author.mention} đang thách đấu Xù Xì với Bot "
-                    f"Inky!\n💰 Mức cược: **{cuoc:,}** "
-                    f"{self.gold(ctx.guild)}\n🔒 Chế độ 1vs1: Chỉ người "
-                    "gọi lệnh mới được tham gia!\n👉 Hãy chọn Búa, Kéo "
-                    "hoặc Bao trong vòng 30 giây:"),
+                title="✌️ Xù Xì 1vs1 Với Bot Inky",
+                description=f"{ctx.author.mention} thách đấu kéo búa bao "
+                            "với Inky!",
                 color=YELLOW)
+            e.add_field(name="💰 Mức cược",
+                        value=f"**{cuoc:,}** {self.gold(ctx.guild)}",
+                        inline=True)
+            e.add_field(name="⏳ Thời gian", value="**30 giây**",
+                        inline=True)
+            e.add_field(name="👉 Cách chơi",
+                        value="Chỉ người gọi lệnh được chọn. Bấm "
+                              "**Búa / Kéo / Bao** bên dưới!",
+                        inline=False)
+            e.set_footer(text="Thắng x2 • Hòa hoàn vốn • Xù Xì Inky")
             view = XuxiView(self, ctx.author.id, cuoc)
+            seconds = gl.XUXI_SECONDS
         else:
             e = discord.Embed(
-                title="🤖 Xù Xì Đấu Người",
-                description=(
-                    f"{ctx.author.mention} thách đấu kéo búa bao!\n"
-                    "Người thách chọn trước, người khác bấm chọn sau "
-                    "để phân thắng thua (không cược)."),
+                title="✌️ Xù Xì Đấu Người",
+                description=f"{ctx.author.mention} thách đấu kéo búa bao!",
                 color=YELLOW)
+            e.add_field(name="👉 Cách chơi",
+                        value="Người thách chọn trước (giấu), người khác "
+                              "bấm chọn sau để phân thắng thua. "
+                              "Không cược Gold.",
+                        inline=False)
+            e.set_footer(text="Hết 2 phút không ai đấu thì hủy • Xù Xì")
             view = XuxiView(self, ctx.author.id, 0)
+            seconds = 120
         view.message = await ctx.send(embed=e, view=view)
+        # Lưu bền theo tin: restart xong nút cũ vẫn bấm được, hết hạn
+        # thì timer khôi phục hoàn cược/hủy ván.
+        self.store.put("xuxi_games", str(view.message.id), {
+            "owner": ctx.author.id, "bet": cuoc, "first": None,
+            "done": False, "channel_id": ctx.channel.id,
+            "deadline": time.time() + seconds})
+        self._schedule(f"xuxi:{view.message.id}",
+                       self._xuxi_timeout(str(view.message.id), seconds))
+
+    async def _xuxi_timeout(self, message_id, delay):
+        await asyncio.sleep(delay)
+        record = self.store.get("xuxi_games", message_id)
+        if not record or record.get("done"):
+            return
+        self.store.delete("xuxi_games", message_id)
+        if record.get("bet"):
+            user = self._user(record["owner"])
+            nk.add_gold(user, record["bet"])
+            self._save(user)
+            text = (f"⏰ Hết giờ không chọn, hoàn lại "
+                    f"**{record['bet']:,}** Gold cho "
+                    f"<@{record['owner']}>.")
+        else:
+            text = "⏰ Hết giờ, ván xù xì đấu người đã hủy."
+        channel = await self._fetch_channel(record["channel_id"])
+        if channel is not None:
+            try:
+                msg = await channel.fetch_message(int(message_id))
+                view = XuxiView(self, record["owner"], record["bet"])
+                for child in view.children:
+                    child.disabled = True
+                await msg.edit(content=text, embed=None, view=view)
+            except discord.HTTPException:
+                pass
 
     async def xuxi_pick(self, interaction, view, choice):
+        await self._ack(interaction)
         uid = interaction.user.id
-        if view.bet:
-            if uid != view.owner:
-                return await interaction.response.send_message(
-                    "Ván cược này chỉ người gọi lệnh được chọn.",
-                    ephemeral=True)
-            if view.done:
-                return await interaction.response.send_message(
-                    "Ván kết thúc rồi.", ephemeral=True)
-            view.done = True
+        record = self.store.get("xuxi_games",
+                                str(interaction.message.id))
+        if record is None:
+            return await self._ephemeral(
+                interaction, "Ván xù xì này kết thúc/hết hạn rồi.")
+        owner, bet = record["owner"], record["bet"]
+        if bet:
+            if uid != owner:
+                return await self._ephemeral(
+                    interaction,
+                    "Ván cược này chỉ người gọi lệnh được chọn.")
+            if record.get("done"):
+                return await self._ephemeral(interaction,
+                                             "Ván kết thúc rồi.")
+            self.store.delete("xuxi_games", str(interaction.message.id))
             bot_choice = random.choice(gl.XUXI)
             outcome = gl.xuxi_outcome(choice, bot_choice)
-            payout = gl.xuxi_payout(view.bet, outcome)
+            payout = gl.xuxi_payout(bet, outcome)
             user = self._user(uid)
             if payout:
                 nk.add_gold(user, payout)
@@ -458,59 +712,66 @@ class Games(commands.Cog):
                 color = YELLOW
             else:
                 result = (f"💀 Bot đã thắng bạn! Bạn bị mất "
-                          f"**{view.bet:,}** {self.gold(interaction.guild)} "
+                          f"**{bet:,}** {self.gold(interaction.guild)} "
                           "đã cược.")
                 color = RED
-            e = discord.Embed(
-                title="KẾT QUẢ XÙ XÌ 1vs1 VỚI BOT",
-                description=(
-                    f"<@{uid}> chọn: {gl.XUXI_EMOJI[choice]} "
-                    f"**{gl.XUXI_LABELS[choice]}**\n"
-                    f"Inky chọn: {gl.XUXI_EMOJI[bot_choice]} "
-                    f"**{gl.XUXI_LABELS[bot_choice]}**\n"
-                    f"Mức cược: **{view.bet:,}**\n{result}"),
-                color=color)
-            e.set_footer(text="Xù Xì 1vs1 với Bot")
-            for child in view.children:
+            e = discord.Embed(title="✌️ Kết Quả Xù Xì 1vs1 Với Bot",
+                              description=result, color=color)
+            e.add_field(name=f"<@{uid}> chọn",
+                        value=f"{gl.XUXI_EMOJI[choice]} "
+                              f"**{gl.XUXI_LABELS[choice]}**",
+                        inline=True)
+            e.add_field(name="Inky chọn",
+                        value=f"{gl.XUXI_EMOJI[bot_choice]} "
+                              f"**{gl.XUXI_LABELS[bot_choice]}**",
+                        inline=True)
+            e.add_field(name="💰 Mức cược", value=f"**{bet:,}**",
+                        inline=True)
+            e.set_footer(text="Xù Xì 1vs1 với Bot • Inky")
+            done_view = XuxiView(self, owner, bet)
+            for child in done_view.children:
                 child.disabled = True
-            view.stop()
-            return await interaction.response.edit_message(embed=e,
-                                                           view=view)
+            return await self._edit(interaction, embed=e, view=done_view)
         # Đấu người không cược: chủ phòng chọn trước, người khác chọn sau.
-        if view.first is None:
-            if uid != view.owner:
-                return await interaction.response.send_message(
-                    "Người thách đấu chọn trước đã.", ephemeral=True)
-            view.first = choice
-            return await interaction.response.send_message(
+        if record.get("first") is None:
+            if uid != owner:
+                return await self._ephemeral(
+                    interaction, "Người thách đấu chọn trước đã.")
+            record["first"] = choice
+            self.store.put("xuxi_games", str(interaction.message.id),
+                           record)
+            return await self._ephemeral(
+                interaction,
                 f"Đã chọn {gl.XUXI_LABELS[choice]} (giấu). "
-                "Chờ đối thủ bấm chọn!", ephemeral=True)
-        if uid == view.owner:
-            return await interaction.response.send_message(
-                "Cậu chọn rồi, chờ đối thủ.", ephemeral=True)
-        if view.done:
-            return await interaction.response.send_message(
-                "Ván kết thúc rồi.", ephemeral=True)
-        view.done = True
-        outcome = gl.xuxi_outcome(view.first, choice)
+                "Chờ đối thủ bấm chọn!")
+        if uid == owner:
+            return await self._ephemeral(
+                interaction, "Cậu chọn rồi, chờ đối thủ.")
+        if record.get("done"):
+            return await self._ephemeral(interaction, "Ván kết thúc rồi.")
+        self.store.delete("xuxi_games", str(interaction.message.id))
+        first = record["first"]
+        outcome = gl.xuxi_outcome(first, choice)
         if outcome == "draw":
             text = "🤝 Hòa nhau!"
         elif outcome == "win":
-            text = f"🏆 <@{view.owner}> thắng!"
+            text = f"🏆 <@{owner}> thắng!"
         else:
             text = f"🏆 <@{uid}> thắng!"
-        e = discord.Embed(
-            title="KẾT QUẢ XÙ XÌ ĐẤU NGƯỜI",
-            description=(
-                f"<@{view.owner}> chọn: {gl.XUXI_EMOJI[view.first]} "
-                f"**{gl.XUXI_LABELS[view.first]}**\n"
-                f"<@{uid}> chọn: {gl.XUXI_EMOJI[choice]} "
-                f"**{gl.XUXI_LABELS[choice]}**\n{text}"),
-            color=GREEN if outcome != "draw" else YELLOW)
-        for child in view.children:
+        e = discord.Embed(title="✌️ Kết Quả Xù Xì Đấu Người",
+                          description=text,
+                          color=GREEN if outcome != "draw" else YELLOW)
+        e.add_field(name=f"<@{owner}> chọn",
+                    value=f"{gl.XUXI_EMOJI[first]} "
+                          f"**{gl.XUXI_LABELS[first]}**", inline=True)
+        e.add_field(name=f"<@{uid}> chọn",
+                    value=f"{gl.XUXI_EMOJI[choice]} "
+                          f"**{gl.XUXI_LABELS[choice]}**", inline=True)
+        e.set_footer(text="Xù Xì đấu người • Inky")
+        done_view = XuxiView(self, owner, 0)
+        for child in done_view.children:
             child.disabled = True
-        view.stop()
-        await interaction.response.edit_message(embed=e, view=view)
+        await self._edit(interaction, embed=e, view=done_view)
 
     # -- Blackjack -------------------------------------------------------------------
     @commands.hybrid_command(
@@ -538,57 +799,99 @@ class Games(commands.Cog):
                                         already_shown=True)
         view.message = await ctx.send(
             embed=self.bj_embed(ctx.author.id, game, ctx.guild), view=view)
+        self.store.put("bj_games", str(view.message.id), {
+            "owner": ctx.author.id, "game": game,
+            "channel_id": ctx.channel.id,
+            "deadline": time.time() + 60})
+        self._schedule(f"bj:{view.message.id}",
+                       self._bj_timeout(str(view.message.id), 60))
 
     def bj_embed(self, uid, game, guild=None, reveal=False, result=None):
         dealer, player = game["dealer"], game["player"]
         if reveal:
-            dealer_text = (f"{' '.join(dealer)} — tổng "
+            dealer_text = (f"{' '.join(dealer)}\nTổng "
                            f"**{gl.bj_value(dealer)}**")
         else:
-            dealer_text = f"🂠 {dealer[1]} — tổng **?** (1 lá úp)"
-        desc = (f"🎩 **Dealer:** {dealer_text}\n"
-                f"🃏 **<@{uid}>:** {' '.join(player)} — tổng "
-                f"**{gl.bj_value(player)}**\n"
-                f"💰 Cược giữ: **{game['bet']:,}** {self.gold(guild)}")
-        if result:
-            desc += f"\n\n{result}"
-        elif not reveal:
-            desc += "\nRút thêm (Hit) hay dằn bài (Stand)? 60 giây."
-        e = discord.Embed(title="🂡 Blackjack Inky", description=desc,
-                          color=GREEN if result and "Thắng" in result
-                          else RED if result and "Thua" in result else BLUE)
-        e.set_footer(text="Thắng nhận x2 • Blackjack x2.5 • Hòa hoàn vốn "
-                          "• Dealer rút tới >= 17")
+            dealer_text = f"🂠 {dealer[1]}\nTổng **?** (1 lá úp)"
+        e = discord.Embed(
+            title="🂡 Blackjack Inky",
+            description=result or ("Rút thêm (**Hit**) hay dằn bài "
+                                   "(**Stand**)? 60 giây không bấm "
+                                   "thì tự Stand."),
+            color=GREEN if result and "Thắng" in result
+            else RED if result and "Thua" in result else BLUE)
+        e.add_field(name="🎩 Dealer", value=dealer_text, inline=True)
+        e.add_field(name=f"🃏 <@{uid}>",
+                    value=f"{' '.join(player)}\nTổng "
+                          f"**{gl.bj_value(player)}**", inline=True)
+        e.add_field(name="💰 Cược giữ",
+                    value=f"**{game['bet']:,}** {self.gold(guild)}",
+                    inline=True)
+        e.set_footer(text="Thắng x2 • Blackjack x2.5 • Hòa hoàn vốn "
+                          "• Dealer rút tới ≥17")
         return e
 
+    async def _bj_timeout(self, message_id, delay):
+        await asyncio.sleep(delay)
+        record = self.store.get("bj_games", message_id)
+        if not record or record["game"].get("done"):
+            return
+        channel = await self._fetch_channel(record["channel_id"])
+        message = None
+        if channel is not None:
+            try:
+                message = await channel.fetch_message(int(message_id))
+            except discord.HTTPException:
+                message = None
+        view = BlackjackView(self, record["owner"], record["game"])
+        view.message = message
+        await self.bj_finish(view, message=message)
+
     async def bj_action(self, interaction, view, action):
-        if interaction.user.id != view.owner:
-            return await interaction.response.send_message(
-                "Ván Blackjack này của người khác.", ephemeral=True)
-        game = view.game
+        await self._ack(interaction)
+        record = self.store.get("bj_games", str(interaction.message.id))
+        if record is not None:
+            owner, game = record["owner"], record["game"]
+        elif view is not None and view.game is not None:
+            owner, game = view.owner, view.game
+        else:
+            return await self._ephemeral(interaction,
+                                         "Ván kết thúc rồi.")
+        if interaction.user.id != owner:
+            return await self._ephemeral(
+                interaction, "Ván Blackjack này của người khác.")
         if game["done"]:
-            return await interaction.response.send_message(
-                "Ván kết thúc rồi.", ephemeral=True)
+            return await self._ephemeral(interaction, "Ván kết thúc rồi.")
+        live_view = BlackjackView(self, owner, game)
+        live_view.message = interaction.message
         if action == "hit":
             state = gl.bj_hit(game)
             if state == "ok":
-                return await interaction.response.edit_message(
-                    embed=self.bj_embed(view.owner, game,
-                                        interaction.guild),
-                    view=view)
+                if record is not None:
+                    record["game"] = game
+                    record["deadline"] = time.time() + 60
+                    self.store.put("bj_games",
+                                   str(interaction.message.id), record)
+                    self._schedule(
+                        f"bj:{interaction.message.id}",
+                        self._bj_timeout(str(interaction.message.id), 60))
+                return await self._edit(
+                    interaction,
+                    embed=self.bj_embed(owner, game, interaction.guild),
+                    view=live_view)
             # Bust hoặc đúng 21: chốt ván luôn.
-            view.message = interaction.message
-            await interaction.response.defer()
-            return await self.bj_finish(view, message=interaction.message)
-        view.message = interaction.message
-        await interaction.response.defer()
-        await self.bj_finish(view, message=interaction.message)
+            return await self.bj_finish(live_view,
+                                        message=interaction.message)
+        await self.bj_finish(live_view, message=interaction.message)
 
     async def bj_finish(self, view, message=None, already_shown=False):
         game = view.game
         if game["done"]:
             return
         game["done"] = True
+        # Xóa record trước khi trả thưởng: restart giữa chừng không trả đôi.
+        if message is not None:
+            self.store.delete("bj_games", str(message.id))
         view.stop()
         if gl.bj_value(game["player"]) <= 21 \
                 and not gl.bj_is_blackjack(game["player"]):
@@ -664,29 +967,49 @@ class Games(commands.Cog):
         await self._ek_edit_board(channel, state, stopped=True)
         return "🛑 Đã dừng khẩn ván Mèo Nổ, không tính thắng thua/thống kê."
 
-    def ek_lobby_embed(self, lobby, guild=None):
+    def _lobby_board(self, title, welcome, lobby, guild, minimum,
+                     maximum, minutes, label, color, extra=None):
+        """Bố cục lobby đẹp kiểu Kitsune dùng chung Mèo Nổ/Spyfall/Ma sói:
+        title lớn, chào mừng, field người chơi đánh số + 👑 chủ phòng,
+        yêu cầu nghiêng, blockquote thời gian đóng, footer kênh."""
         players = "\n".join(
-            f"{i + 1}. <@{uid}>" + (" [Chủ phòng]" if uid == lobby["host"]
-                                    else "")
+            f"{i + 1}. <@{uid}>"
+            + (" 👑 [Chủ phòng]" if uid == lobby["host"] else "")
             for i, uid in enumerate(lobby["players"]))
-        e = discord.Embed(
-            title="💣 PHÒNG CHỜ MÈO NỔ (EXPLODING KITTENS)",
-            description=(
-                "Chào mừng đến với phòng chờ Mèo Nổ! Người chơi hiện tại "
-                f"({len(lobby['players'])}/{gl.EK_MAX}):\n{players}\n"
-                f"(Yêu cầu tối thiểu {gl.EK_MIN} người, hỗ trợ tối đa "
-                f"{gl.EK_MAX} người chơi)\n"
-                "Phòng sẽ tự đóng sau 2 phút nếu không bắt đầu."),
-            color=ORANGE)
-        e.set_footer(text="Phòng tự đóng sau 2 phút • Mèo Nổ")
+        e = discord.Embed(title=title, description=welcome, color=color)
+        e.add_field(
+            name=f"👥 Người chơi hiện tại "
+                 f"({len(lobby['players'])}/{maximum}):",
+            value=players or "Chưa có ai", inline=False)
+        if extra:
+            for name, value in extra:
+                e.add_field(name=name, value=value, inline=False)
+        e.add_field(
+            name="​",
+            value=f"*(Yêu cầu tối thiểu {minimum} người, hỗ trợ tối đa "
+                  f"{maximum} người chơi)*\n"
+                  f"> ⏳ Phòng sẽ tự đóng sau **{minutes} phút** "
+                  "nếu không bắt đầu.",
+            inline=False)
+        channel = guild.get_channel(lobby["channel_id"]) if guild else None
+        where = f"#{channel.name}" if channel else "kênh này"
+        e.set_footer(text=f"Phòng tự đóng sau {minutes} phút • {label} "
+                          f"• Kênh: {where}")
         return e
+
+    def ek_lobby_embed(self, lobby, guild=None):
+        return self._lobby_board(
+            "💣 PHÒNG CHỜ MÈO NỔ (EXPLODING KITTENS)",
+            "Chào mừng đến với trò chơi sinh tồn đầy kịch tính "
+            "**Mèo Nổ**!",
+            lobby, guild, gl.EK_MIN, gl.EK_MAX, 2, "Mèo Nổ", ORANGE)
 
     def _ek_name(self, guild, uid):
         member = guild.get_member(uid) if guild else None
         return member.display_name if member else str(uid)
 
     def ek_embed(self, channel_id, guild=None, stopped=False):
-        """Bàn Mèo Nổ: 1 embed sửa tại chỗ mỗi lượt/hành động."""
+        """Bàn Mèo Nổ: 1 embed sửa tại chỗ, field tách rõ có khoảng thở."""
         state = self._ek[channel_id]
         current = gl.ek_current(state)
         winner = state.get("winner")
@@ -697,28 +1020,35 @@ class Games(commands.Cog):
         else:
             title = (f"💣 Mèo Nổ - Lượt của "
                      f"{self._ek_name(guild, current)}")
+        e = discord.Embed(title=title, color=ORANGE)
         discard = state["discard"]
         top = gl.EK_CARDS[discard[-1]] if discard else "trống"
-        lines = [
-            f"🃏 Bộ bài còn **{len(state['deck'])}** lá • "
-            f"Hướng vòng ↻ theo thứ tự dưới • "
-            f"Chồng bỏ **{len(discard)}** lá (trên cùng: {top})",
-        ]
+        e.add_field(
+            name="🃏 Bộ bài",
+            value=f"Còn **{len(state['deck'])}** lá • Hướng vòng ↻ "
+                  f"theo thứ tự dưới\nChồng bỏ **{len(discard)}** lá "
+                  f"(trên cùng: {top})",
+            inline=False)
         if winner is None and not stopped:
-            lines.append(
-                f"🎯 <@{current}> còn phải rút **{state['turns_left']}** "
-                f"lượt (60 giây/lượt, hết giờ tự rút).")
+            e.add_field(
+                name="🎯 Lượt rút",
+                value=f"<@{current}> còn phải rút "
+                      f"**{state['turns_left']}** lượt "
+                      "*(60 giây/lượt, hết giờ tự rút)*",
+                inline=False)
         pending = state.get("pending")
         if pending and winner is None and not stopped:
-            lines.append(
-                f"⏳ Chờ Nope ({gl.EK_NOPE_SECONDS}s): <@{pending['actor']}> "
-                f"đánh **{gl.EK_CARDS[pending['card']]}**"
-                + (" x2 combo" if pending["combo"] else "")
-                + (f" → <@{pending['target']}>" if pending["target"]
-                   else "")
-                + (f" • đã Nope x{pending['nopes']}" if pending["nopes"]
-                   else "")
-                + " — ai có lá Chặn bấm **Nope**!")
+            e.add_field(
+                name=f"⏳ Chờ Nope ({gl.EK_NOPE_SECONDS}s)",
+                value=f"<@{pending['actor']}> đánh "
+                      f"**{gl.EK_CARDS[pending['card']]}**"
+                      + (" x2 combo" if pending["combo"] else "")
+                      + (f" → <@{pending['target']}>"
+                         if pending["target"] else "")
+                      + (f" • đã Nope x{pending['nopes']}"
+                         if pending["nopes"] else "")
+                      + "\nAi có lá Chặn bấm **Nope**!",
+                inline=False)
         roster = []
         for uid in state["players"]:
             hand = state["hands"].get(str(uid), [])
@@ -730,11 +1060,14 @@ class Games(commands.Cog):
             roster.append(
                 f"{arrow}<@{uid}> — **{len(hand)}** lá • "
                 f"Gỡ Bom x{hand.count('go_bom')}")
-        lines.append("\n".join(roster))
+        e.add_field(name="👥 Người chơi", value="\n".join(roster),
+                    inline=False)
         if state.get("log"):
-            lines.append("📜 **Gần đây:**\n"
-                         + "\n".join(f"• {entry}"
-                                     for entry in state["log"][-5:]))
+            e.add_field(
+                name="📜 Gần đây",
+                value="\n".join(f"• {entry}"
+                                 for entry in state["log"][-5:]),
+                inline=False)
         if winner is not None:
             duration = max(0, int(time.time()
                                   - float(state.get("started_at", 0))))
@@ -746,19 +1079,25 @@ class Games(commands.Cog):
                 stats.append(
                     f"<@{uid}>: rút {mine.get('draws', 0)} • "
                     f"{mine.get('turns', 0)} lượt{note}")
-            lines.append(
-                f"🎉 <@{winner}> là người sống sót cuối cùng và "
-                f"CHIẾN THẮNG! (không thưởng Gold)\n"
-                f"⏱️ Thời gian ván: {duration // 60}p{duration % 60:02d}s\n"
-                "📊 **Thống kê:**\n" + "\n".join(stats))
+            e.add_field(
+                name="🎉 Kết quả",
+                value=f"<@{winner}> là người sống sót cuối cùng và "
+                      f"CHIẾN THẮNG! (không thưởng Gold)\n"
+                      f"⏱️ Thời gian ván: "
+                      f"{duration // 60}p{duration % 60:02d}s",
+                inline=False)
+            e.add_field(name="📊 Thống kê", value="\n".join(stats),
+                        inline=False)
             if len(state["players"]) == 2 and (
                     state.get("surrendered") or state.get("afk")):
-                lines.append("🛡️ Ván 1v1 đầu hàng/AFK: không thưởng, "
-                             "chỉ ghi thống kê (anti-abuse).")
-        e = discord.Embed(title=title, description="\n\n".join(lines),
-                          color=ORANGE)
-        e.set_footer(text="Xem bài/Đánh bài là riêng tư • Bỏ cuộc phạt "
-                          "2,000 Gold + cấm 5 phút • nmn stop dừng khẩn")
+                e.add_field(
+                    name="🛡️ Anti-abuse",
+                    value="Ván 1v1 đầu hàng/AFK: không thưởng, "
+                          "chỉ ghi thống kê.",
+                    inline=False)
+        e.set_footer(text="Xem bài/Đánh bài riêng tư • Bỏ cuộc phạt "
+                          "2,000 Gold + cấm 5 phút • "
+                          "iymeono stop dừng khẩn")
         return e
 
     async def _ek_begin(self, channel, players, host=None):
@@ -770,41 +1109,51 @@ class Games(commands.Cog):
             embed=self.ek_embed(channel.id, channel.guild),
             view=EkView(self, channel.id, state))
         state["message_id"] = msg.id
+        self._save_state("ek", channel.id, state)
         self._ek_schedule_turn(channel.id)
 
     async def _ek_edit_board(self, channel, state, stopped=False):
         """Sửa embed bàn tại chỗ; tin bị xóa thì gửi bàn mới."""
         view = None if (stopped or state.get("winner") is not None) \
             else EkView(self, channel.id, state)
-        embed = self.ek_embed(channel.id, channel.guild, stopped=stopped) \
-            if channel.id in self._ek else None
-        if embed is None:  # dừng khẩn: state đã gỡ khỏi _ek
-            self._ek[channel.id] = state
+        if channel.id in self._ek:
+            embed = self.ek_embed(channel.id, channel.guild,
+                                  stopped=stopped)
+        else:  # dừng khẩn: state đã gỡ khỏi _ek/store
+            dict.__setitem__(self._ek, channel.id, state)
             embed = self.ek_embed(channel.id, channel.guild, stopped=True)
-            self._ek.pop(channel.id, None)
+            dict.pop(self._ek, channel.id, None)
         try:
             msg = await channel.fetch_message(state["message_id"])
             await msg.edit(content=None, embed=embed, view=view)
         except (discord.HTTPException, KeyError):
             msg = await channel.send(embed=embed, view=view)
             state["message_id"] = msg.id
+        if not stopped and state.get("winner") is None:
+            self._save_state("ek", channel.id, state)
 
-    def _ek_schedule_turn(self, channel_id):
+    def _ek_schedule_turn(self, channel_id, delay=None,
+                          keep_deadline=False):
         state = self._ek.get(channel_id)
         if not state or state.get("winner") is not None:
             return
+        wait = gl.EK_TURN_SECONDS if delay is None else delay
+        if not keep_deadline:
+            state["turn_deadline"] = time.time() + wait
         state["turn_token"] = state.get("turn_token", 0) + 1
+        self._save_state("ek", channel_id, state)
         self._schedule(f"ekturn:{channel_id}",
                        self._ek_turn_timeout(channel_id,
-                                             state["turn_token"]))
+                                             state["turn_token"], wait))
 
-    async def _ek_turn_timeout(self, channel_id, token):
-        await asyncio.sleep(gl.EK_TURN_SECONDS)
+    async def _ek_turn_timeout(self, channel_id, token,
+                               delay=gl.EK_TURN_SECONDS):
+        await asyncio.sleep(delay)
         state = self._ek.get(channel_id)
         if not state or state.get("turn_token") != token \
                 or state.get("winner") is not None or state.get("pending"):
             return
-        channel = self.bot.get_channel(channel_id)
+        channel = await self._fetch_channel(channel_id)
         if channel is None:
             return
         uid = gl.ek_current(state)
@@ -816,15 +1165,19 @@ class Games(commands.Cog):
         gl.ek_draw(state, uid)
         await self._ek_after_action(channel, state)
 
-    def _ek_schedule_nope(self, channel_id, delay=None):
+    def _ek_schedule_nope(self, channel_id, delay=None,
+                          keep_deadline=False):
         state = self._ek.get(channel_id)
         if not state or not state.get("pending"):
             return
+        wait = gl.EK_NOPE_SECONDS if delay is None else delay
+        if not keep_deadline:
+            state["nope_deadline"] = time.time() + wait
         state["nope_token"] = state.get("nope_token", 0) + 1
+        self._save_state("ek", channel_id, state)
         self._schedule(
             f"eknope:{channel_id}",
-            self._ek_nope_timeout(channel_id, state["nope_token"],
-                                  delay or gl.EK_NOPE_SECONDS))
+            self._ek_nope_timeout(channel_id, state["nope_token"], wait))
 
     async def _ek_nope_timeout(self, channel_id, token, delay):
         await asyncio.sleep(delay)
@@ -832,10 +1185,11 @@ class Games(commands.Cog):
         if not state or state.get("nope_token") != token \
                 or not state.get("pending"):
             return
-        channel = self.bot.get_channel(channel_id)
+        channel = await self._fetch_channel(channel_id)
         if channel is None:
             return
         event = gl.ek_resolve_pending(state)
+        self._save_state("ek", channel_id, state)
         await self._ek_event_side_effects(channel, event)
         await self._ek_after_action(channel, state)
 
@@ -858,10 +1212,13 @@ class Games(commands.Cog):
     async def _ek_after_action(self, channel, state):
         """Sau mỗi hành động: sửa bàn, hẹn lượt mới, kết ván thì ghi stats."""
         if state.get("winner") is not None:
-            for uid in state["players"]:
-                user = self._user(uid)
-                gl.ek_record_stats(user, state, uid)
-                self._save(user)
+            if not state.get("stats_recorded"):
+                state["stats_recorded"] = True
+                self._save_state("ek", channel.id, state)
+                for uid in state["players"]:
+                    user = self._user(uid)
+                    gl.ek_record_stats(user, state, uid)
+                    self._save(user)
             await self._ek_edit_board(channel, state)
             self._ek.pop(channel.id, None)
             return
@@ -877,15 +1234,21 @@ class Games(commands.Cog):
             gl._ek_log(state, note)
         view = None if state.get("winner") is not None \
             else EkView(self, interaction.channel.id, state)
-        await interaction.response.edit_message(
-            content=None,
-            embed=self.ek_embed(interaction.channel.id, interaction.guild),
+        if state.get("winner") is None:
+            self._save_state("ek", interaction.channel.id, state)
+        await self._edit(
+            interaction, content=None,
+            embed=self.ek_embed(interaction.channel.id,
+                                interaction.guild),
             view=view)
         if state.get("winner") is not None:
-            for uid in state["players"]:
-                user = self._user(uid)
-                gl.ek_record_stats(user, state, uid)
-                self._save(user)
+            if not state.get("stats_recorded"):
+                state["stats_recorded"] = True
+                self._save_state("ek", interaction.channel.id, state)
+                for uid in state["players"]:
+                    user = self._user(uid)
+                    gl.ek_record_stats(user, state, uid)
+                    self._save(user)
             self._ek.pop(interaction.channel.id, None)
         elif not state.get("pending"):
             self._ek_schedule_turn(interaction.channel.id)
@@ -900,78 +1263,106 @@ class Games(commands.Cog):
 
     async def ek_action(self, interaction, action):
         channel_id = interaction.channel.id
+        # Rút/Nope sửa bàn: ack defer ngay, lỗi báo followup ephemeral.
+        if action in ("draw", "nope"):
+            await self._ack(interaction)
         state = self._ek.get(channel_id)
         if not state:
-            return await interaction.response.send_message(
-                "Ván Mèo Nổ kết thúc rồi.", ephemeral=True)
+            return await self._ephemeral(
+                interaction, "Ván Mèo Nổ kết thúc rồi.")
         uid = interaction.user.id
         if action == "hand":
             if uid not in state["players"]:
-                return await interaction.response.send_message(
-                    "Cậu không ở trong ván này.", ephemeral=True)
-            return await interaction.response.send_message(
+                return await self._ephemeral(
+                    interaction, "Cậu không ở trong ván này.")
+            return await self._ephemeral(
+                interaction,
                 f"🎴 Bài của cậu: {self._ek_hand_text(state, uid)}\n"
                 "Bấm **Đánh bài** để chọn lá (combo 2 mèo giống nhau "
-                "cướp lá, Favor xin lá).", ephemeral=True)
+                "cướp lá, Favor xin lá).")
         if action == "play":
             if gl.ek_current(state) != uid:
-                return await interaction.response.send_message(
-                    "Chưa tới lượt cậu.", ephemeral=True)
+                return await self._ephemeral(interaction,
+                                             "Chưa tới lượt cậu.")
             if state.get("pending"):
-                return await interaction.response.send_message(
-                    "Đang chờ Nope cho lá trước.", ephemeral=True)
+                return await self._ephemeral(
+                    interaction, "Đang chờ Nope cho lá trước.")
             view = EkPlayView(self, channel_id, uid, state)
             if not view.children:
-                return await interaction.response.send_message(
-                    "Cậu không có lá nào đánh được, rút bài thôi.",
-                    ephemeral=True)
-            return await interaction.response.send_message(
+                return await self._ephemeral(
+                    interaction,
+                    "Cậu không có lá nào đánh được, rút bài thôi.")
+            return await self._ephemeral(
+                interaction,
                 f"🎴 Bài của cậu: {self._ek_hand_text(state, uid)}\n"
-                "Chọn lá muốn đánh:", view=view, ephemeral=True)
+                "Chọn lá muốn đánh:", view=view)
         if action == "nope":
             error = gl.ek_nope(state, uid)
             if error:
-                return await interaction.response.send_message(
-                    error, ephemeral=True)
+                return await self._ephemeral(interaction, error)
+            self._save_state("ek", channel_id, state)
             # Chồng Nope thì mở thêm cửa sổ ngắn cho người khác chặn tiếp.
             self._ek_schedule_nope(channel_id, delay=5)
             return await self._ek_refresh(interaction)
         if action == "surrender":
             if uid not in state["alive"]:
-                return await interaction.response.send_message(
-                    "Cậu không còn trong ván.", ephemeral=True)
-            return await interaction.response.send_message(
+                return await self._ephemeral(
+                    interaction, "Cậu không còn trong ván.")
+            return await self._ephemeral(
+                interaction,
                 f"🏳️ Bỏ cuộc bị phạt **{gl.EK_SURRENDER_PENALTY:,}** "
                 f"{self.gold(interaction.guild)} và cấm chơi Mèo Nổ "
                 "5 phút. Chắc chưa?",
-                view=EkSurrenderView(self, channel_id, uid),
-                ephemeral=True)
+                view=EkSurrenderView(self, channel_id, uid))
         if action == "draw":
             error, event = gl.ek_draw(state, uid)
             if error:
-                return await interaction.response.send_message(
-                    error, ephemeral=True)
+                return await self._ephemeral(interaction, error)
+            self._save_state("ek", channel_id, state)
             return await self._ek_refresh(interaction)
-        return await interaction.response.send_message(
-            "Nút này cũ rồi, bấm **Đánh bài** chọn lá nhé.", ephemeral=True)
+        return await self._ephemeral(
+            interaction, "Nút này cũ rồi, bấm **Đánh bài** chọn lá nhé.")
+
+    async def ek_play_pick(self, interaction, card):
+        """Chọn lá ở menu ephemeral (kể cả menu cũ sau restart)."""
+        channel_id = interaction.channel.id
+        uid = interaction.user.id
+        state = self._ek.get(channel_id)
+        if not state:
+            return await self._ephemeral(
+                interaction, "Ván Mèo Nổ kết thúc rồi.")
+        if gl.ek_current(state) != uid:
+            return await self._ephemeral(interaction,
+                                         "Chưa tới lượt cậu.")
+        if card in gl.EK_CATS or card in gl.EK_TARGETED:
+            targets = [u for u in state["alive"]
+                       if u != uid and state["hands"].get(str(u))]
+            return await self._edit(
+                interaction,
+                content=f"**{gl.EK_CARDS[card]}**"
+                        + (" x2 combo" if card in gl.EK_CATS else "")
+                        + " — chọn người bị nhắm:",
+                view=EkTargetView(self, channel_id, uid, card, targets,
+                                  interaction.guild))
+        await self.ek_play_card(interaction, card)
 
     async def ek_play_card(self, interaction, card, target=None):
         """Đánh lá từ menu ephemeral -> tuyên bố + mở cửa sổ Nope."""
         channel_id = interaction.channel.id
         state = self._ek.get(channel_id)
         if not state:
-            return await interaction.response.send_message(
-                "Ván Mèo Nổ kết thúc rồi.", ephemeral=True)
+            return await self._ephemeral(
+                interaction, "Ván Mèo Nổ kết thúc rồi.")
         error = gl.ek_declare(state, interaction.user.id, card,
                               target=target)
         if error:
-            return await interaction.response.send_message(
-                error, ephemeral=True)
-        await interaction.response.send_message(
+            return await self._ephemeral(interaction, error)
+        self._save_state("ek", channel_id, state)
+        await self._ephemeral(
+            interaction,
             f"Đã đánh **{gl.EK_CARDS[card]}**"
             + (" x2 combo" if card in gl.EK_CATS else "")
-            + f", chờ Nope {gl.EK_NOPE_SECONDS} giây...",
-            ephemeral=True)
+            + f", chờ Nope {gl.EK_NOPE_SECONDS} giây...")
         channel = interaction.channel
         await self._ek_edit_board(channel, state)
         self._ek_schedule_nope(channel_id)
@@ -981,22 +1372,22 @@ class Games(commands.Cog):
         state = self._ek.get(channel_id)
         uid = interaction.user.id
         if not state or uid not in state["alive"]:
-            return await interaction.response.send_message(
-                "Ván không còn hoặc cậu đã bị loại.", ephemeral=True)
+            return await self._ephemeral(
+                interaction, "Ván không còn hoặc cậu đã bị loại.")
         error = gl.ek_surrender(state, uid)
         if error:
-            return await interaction.response.send_message(
-                error, ephemeral=True)
+            return await self._ephemeral(interaction, error)
+        self._save_state("ek", channel_id, state)
         user = self._user(uid)
         before = nk.gold_of(user)
         nk.add_gold(user, -gl.EK_SURRENDER_PENALTY)
         user["ek_ban_until"] = time.time() + gl.EK_BAN_SECONDS
         self._save(user)
         paid = before - nk.gold_of(user)
-        await interaction.response.send_message(
+        await self._ephemeral(
+            interaction,
             f"🏳️ Đã bỏ cuộc: phạt **{paid:,}** "
-            f"{self.gold(interaction.guild)}, cấm Mèo Nổ 5 phút.",
-            ephemeral=True)
+            f"{self.gold(interaction.guild)}, cấm Mèo Nổ 5 phút.")
         await self._ek_after_action(interaction.channel, state)
 
     # -- Farm -------------------------------------------------------------------
@@ -1009,32 +1400,47 @@ class Games(commands.Cog):
         farm = gl.farm_of(user)
         now = time.time()
         tickets = int(user.get("ticket_neko", user.get("tickets", 0)) or 0)
-        lines = ["Sử dụng các nút bên dưới để tương tác với nông trại của bạn!",
-                 f"{self.gold(guild)} **{nk.gold_of(user):,}** • "
-                 f"{self.em('yan12_ticket', guild)} **{tickets}** ticket",
-                 f"Số ô đất hiện tại: **{len(farm['plots'])}/{farm['land']}**",
-                 "**Khu vườn:**"]
+        plots = []
         for i in range(int(farm["land"])):
             if i < len(farm["plots"]):
                 plot = farm["plots"][i]
                 crop = gl.CROPS[plot["crop"]]
                 left = int(plot["ready"] - now)
-                state = ("chín rồi, bấm Thu hoạch" if left <= 0 else
-                         f"Đang lớn ({self._grow_text(left)} nữa)")
-                lines.append(f"Ô [{i + 1}]: 🌱 {state} - {crop['label']}")
+                state = ("✅ chín rồi, bấm **Thu hoạch**" if left <= 0 else
+                         f"🌱 Đang lớn (*{self._grow_text(left)} nữa*)")
+                plots.append(f"Ô [{i + 1}]: {state} - **{crop['label']}**")
             else:
-                lines.append(f"Ô [{i + 1}]: 🟫 Đất trống")
-        seeds = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
-                          for c, q in farm["seeds"].items() if q and c in gl.CROPS)
-        crops = ", ".join(f"{gl.CROPS[c]['label']} x{q}"
-                          for c, q in farm["crops"].items() if q and c in gl.CROPS)
-        lines.append(f"**Kho hạt giống:** {seeds or '(trống)'}")
-        lines.append(f"**Kho nông sản:** {crops or '(trống)'} "
-                     "(`iy farm sell` bán hết)")
+                plots.append(f"Ô [{i + 1}]: 🟫 Đất trống")
+        seeds = ", ".join(
+            f"{gl.CROPS[c]['label']} x{q}"
+            for c, q in farm["seeds"].items() if q and c in gl.CROPS)
+        crops = ", ".join(
+            f"{gl.CROPS[c]['label']} x{q}"
+            for c, q in farm["crops"].items() if q and c in gl.CROPS)
         e = discord.Embed(
             title=f"🌾 Nông trại của {author.display_name}",
-            description="\n".join(lines), color=GREEN)
-        e.set_footer(text="Thu hoạch trước khi cây héo • Shop đổi mới mỗi giờ")
+            description="Sử dụng các nút bên dưới để tương tác với "
+                        "nông trại của bạn!",
+            color=GREEN)
+        e.add_field(
+            name="👛 Tài sản",
+            value=f"{self.gold(guild)} **{nk.gold_of(user):,}** • "
+                  f"{self.em('yan12_ticket', guild)} **{tickets}** ticket",
+            inline=True)
+        e.add_field(name="🟫 Ô đất",
+                    value=f"**{len(farm['plots'])}/{farm['land']}** ô "
+                          "đang trồng",
+                    inline=True)
+        e.add_field(name="🌻 Khu vườn", value="\n".join(plots),
+                    inline=False)
+        e.add_field(name="🌰 Kho hạt giống", value=seeds or "*(trống)*",
+                    inline=True)
+        e.add_field(name="🧺 Kho nông sản",
+                    value=(crops or "*(trống)*")
+                          + "\n`iy farm sell` bán hết",
+                    inline=True)
+        e.set_footer(text="Thu hoạch trước khi cây héo • "
+                          "Shop đổi mới mỗi giờ • Nông trại Inky")
         return e
 
     @commands.hybrid_group(name="farm", description="Trồng trọt kiếm Gold",
@@ -1048,17 +1454,22 @@ class Games(commands.Cog):
 
     def farm_shop_embed(self, user, guild=None):
         items = gl.farm_shop(user, time.time())
-        lines = ["Gõ `iy farm buy <1-4> <số_lượng>` để mua. Shop sẽ đổi "
-                 f"mới mỗi giờ, hoặc bấm Refresh ({gl.FARM_REFRESH_COST:,} gold)."]
+        e = discord.Embed(
+            title="🏪 Cửa Hàng Nông Nghiệp",
+            description="Bấm **Mua [1-4]** hoặc gõ "
+                        "`iy farm buy <1-4> <số_lượng>`. Shop đổi mới "
+                        "mỗi giờ.",
+            color=GREEN)
         for i, item in enumerate(items, 1):
             crop = gl.CROPS[item["key"]]
-            lines.append(
-                f"**[{i}] {crop['label']}** còn **{item['stock']}** hạt • "
-                f"Giá **{item['price']:,}** {self.gold(guild)} • "
-                f"Lớn {self._grow_text(crop['grow'])} • "
-                f"Bán {crop['sell']:,}/cái x{crop['yield']}")
-        e = discord.Embed(title="🏪 Cửa hàng Nông Nghiệp",
-                          description="\n".join(lines), color=GREEN)
+            e.add_field(
+                name=f"[{i}] 🌱 {crop['label']} — còn {item['stock']} hạt",
+                value=f"💰 Giá **{item['price']:,}** {self.gold(guild)}"
+                      f" • ⏳ Lớn {self._grow_text(crop['grow'])}"
+                      f" • 🧺 Bán {crop['sell']:,}/cái x{crop['yield']}",
+                inline=False)
+        e.set_footer(text=f"Refresh shop {gl.FARM_REFRESH_COST:,} Gold "
+                          "• Cửa hàng Inky")
         return e
 
     @farm.command(name="shop", description="Shop hạt đổi mới mỗi giờ")
@@ -1307,20 +1718,29 @@ class Games(commands.Cog):
     async def fish_bag(self, ctx):
         user = self._user(ctx.author.id)
         data = gl.fish_of(user)
-        lines = [f"{self.em('yan5_fish', ctx.guild)} {gl.FISH[k]['label']} "
-                 f"x{q} — bán {gl.FISH[k]['sell']:,}/con, sức mạnh "
+        lines = [f"{self.em('yan5_fish', ctx.guild)} "
+                 f"**{gl.FISH[k]['label']}** x{q} — bán "
+                 f"{gl.FISH[k]['sell']:,}/con • sức mạnh "
                  f"{gl.FISH[k]['power']}"
                  for k, q in data["bag"].items() if q]
-        lines.append(f"Cần: **{gl.RODS[data['rod']]['label']}** • "
-                     f"Autosell: **{'bật' if data.get('autosell') else 'tắt'}**"
-                     " (`iy fish autosell`)")
-        lines.append("`iy fish sell` bán hết • `iy army add ca_chep` "
-                     "cho vào đội")
-        await ctx.send(embed=embed(
-            f"{self.em('yan12_bag', ctx.guild)} Túi cá của "
-            f"{ctx.author.display_name}",
-            "\n".join(lines) if len(lines) > 2 else
-            "Túi trống.\n" + "\n".join(lines)))
+        e = discord.Embed(
+            title=f"{self.em('yan12_bag', ctx.guild)} Túi cá của "
+                  f"{ctx.author.display_name}",
+            color=BLUE)
+        e.add_field(name="🐟 Cá trong túi",
+                    value="\n".join(lines) or "*(Túi trống — gõ "
+                          "`iy fish` câu cá nhé)*",
+                    inline=False)
+        e.add_field(name="🎣 Cần câu",
+                    value=f"**{gl.RODS[data['rod']]['label']}**",
+                    inline=True)
+        e.add_field(name="💰 Autosell",
+                    value=f"**{'bật' if data.get('autosell') else 'tắt'}**"
+                          " (`iy fish autosell`)",
+                    inline=True)
+        e.set_footer(text="iy fish sell bán hết • iy army add <cá> "
+                          "cho vào đội")
+        await ctx.send(embed=e)
 
     @fish.command(name="sell", description="Bán hết cá trong túi")
     async def fish_sell(self, ctx):
@@ -1349,15 +1769,22 @@ class Games(commands.Cog):
         member = member or ctx.author
         user = self._user(member.id)
         data = gl.fish_of(user)
-        lines = [f"{self.em('yan5_fish', ctx.guild)} {gl.FISH[k]['label']} "
+        lines = [f"{i + 1}. {self.em('yan5_fish', ctx.guild)} "
+                 f"**{gl.FISH[k]['label']}** "
                  f"(sức mạnh {gl.FISH[k]['power']})"
-                 for k in data["army"]]
-        await ctx.send(embed=embed(
-            f"{self.em('yan5_shield', ctx.guild)} Đội cá của "
-            f"{member.display_name}",
-            ("\n".join(lines) or "Chưa có cá trong đội.") +
-            f"\nTổng sức mạnh: **{gl.army_power(user)}**\n"
-            "`iy army add <cá>` • `iy army remove <cá>` (tối đa 5 con)"))
+                 for i, k in enumerate(data["army"])]
+        e = discord.Embed(
+            title=f"{self.em('yan5_shield', ctx.guild)} Đội cá của "
+                  f"{member.display_name}",
+            color=PURPLE)
+        e.add_field(name=f"🐟 Đội hình ({len(lines)}/5)",
+                    value="\n".join(lines) or "*(Chưa có cá trong đội)*",
+                    inline=False)
+        e.add_field(name="⚔️ Tổng sức mạnh",
+                    value=f"**{gl.army_power(user)}**", inline=True)
+        e.set_footer(text="iy army add <cá> • iy army remove <cá> "
+                          "• tối đa 5 con")
+        await ctx.send(embed=e)
 
     @army.command(name="add", description="Cho cá vào đội")
     async def army_add(self, ctx, ca: str):
@@ -1394,18 +1821,33 @@ class Games(commands.Cog):
                            invoke_without_command=True)
     async def boss(self, ctx):
         boss = self._boss()
-        top = sorted(boss["damage"].items(), key=lambda kv: -int(kv[1]))[:5]
-        lines = [f"HP: **{boss['hp']:,}/{boss['max_hp']:,}**",
-                 f"Quỹ thưởng: **{boss['reward_pool']:,}** "
-                 f"{self.gold(ctx.guild)} chia theo sát thương"]
-        if boss.get("killed_by"):
-            lines.append(f"{self.em('yan5_trophy', channel.guild)} Đã bị hạ bởi <@{boss['killed_by']}>.")
-        lines += [f"**{i}.** <@{uid}> — {int(dmg):,} sát thương"
-                  for i, (uid, dmg) in enumerate(top, 1)]
-        lines.append("`iy boss fight` đánh boss (sức mạnh đội cá quyết định)")
-        await ctx.send(embed=embed(
-            f"{self.em('yan5_shark', ctx.guild)} Boss tuần: {boss['name']}",
-            "\n".join(lines)))
+        top = sorted(boss["damage"].items(),
+                     key=lambda kv: -int(kv[1]))[:5]
+        e = discord.Embed(
+            title=f"{self.em('yan5_shark', ctx.guild)} Boss tuần: "
+                  f"{boss['name']}",
+            description=(f"{self.em('yan5_trophy', ctx.guild)} Đã bị hạ "
+                         f"bởi <@{boss['killed_by']}>."
+                         if boss.get("killed_by") else
+                         "Tập hợp đội cá, hạ boss chia quỹ thưởng!"),
+            color=RED)
+        e.add_field(name="❤️ HP",
+                    value=f"**{boss['hp']:,}/{boss['max_hp']:,}**",
+                    inline=True)
+        e.add_field(name="💰 Quỹ thưởng",
+                    value=f"**{boss['reward_pool']:,}** "
+                          f"{self.gold(ctx.guild)} chia theo sát thương",
+                    inline=True)
+        if top:
+            e.add_field(
+                name="🏆 Top sát thương",
+                value="\n".join(
+                    f"**{i}.** <@{uid}> — {int(dmg):,} sát thương"
+                    for i, (uid, dmg) in enumerate(top, 1)),
+                inline=False)
+        e.set_footer(text="iy boss fight đánh boss • sức mạnh đội cá "
+                          "quyết định")
+        await ctx.send(embed=e)
 
     @boss.command(name="fight", description="Đánh boss tuần")
     async def boss_fight(self, ctx):
@@ -1515,7 +1957,7 @@ class Games(commands.Cog):
         if not lobby:
             return
         self.store.delete("lobbies", f"{kind}:{channel_id}")
-        channel = self.bot.get_channel(channel_id)
+        channel = await self._fetch_channel(channel_id)
         if channel is None:
             return
         minutes = LOBBY_RULES[kind]["timeout"] // 60
@@ -1535,45 +1977,43 @@ class Games(commands.Cog):
             await channel.send(text)
 
     def ww_lobby_embed(self, lobby, guild=None):
-        players = "\n".join(f"• <@{uid}>" for uid in lobby["players"])
-        e = discord.Embed(
-            title=f"{self.em('yan5_wolf', guild)} Game Ma Sói - Lobby",
-            description=(
-                f"Host: <@{lobby['host']}>\n"
-                f"Người chơi ({len(lobby['players'])}/35):\n{players}\n"
-                "Cần tối thiểu **8 người**, tối đa **35**. Lobby tự hủy "
-                "sau 5 phút nếu không bắt đầu.\n"
-                f"Tự chọn role: **{'BẬT' if lobby.get('self_pick') else 'TẮT'}**"
-                f" • Hiện các role: "
-                f"**{'BẬT' if lobby.get('show_roles') else 'TẮT'}**"),
-            color=PURPLE)
-        return e
+        wolf = self.em("yan5_wolf", guild)
+        return self._lobby_board(
+            f"{wolf} PHÒNG CHỜ MA SÓI",
+            "Chào mừng đến với ngôi làng đầy bí ẩn **Ma Sói**! "
+            "Đêm xuống, sói sẽ đi săn...",
+            lobby, guild, 8, 35, 5, "Ma Sói", PURPLE,
+            extra=[("⚙️ Cài đặt",
+                    f"🎲 Tự chọn role: "
+                    f"**{'BẬT' if lobby.get('self_pick') else 'TẮT'}**\n"
+                    f"📜 Hiện các role: "
+                    f"**{'BẬT' if lobby.get('show_roles') else 'TẮT'}**")])
 
     async def _lobby_refresh(self, interaction, kind, lobby):
-        await interaction.response.edit_message(
+        await self._edit(interaction, 
             embed=self.lobby_embed(kind, lobby, interaction.guild),
             view=LobbyView(self, kind, lobby))
 
     async def lobby_join(self, interaction, kind):
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
         if not lobby:
-            return await interaction.response.send_message(
-                "Lobby đóng rồi.", ephemeral=True)
+            return await self._ephemeral(interaction, 
+                "Lobby đóng rồi.")
         uid = interaction.user.id
         if kind == "ek":
             left = gl.ek_ban_left(self._user(uid), time.time())
             if left:
-                return await interaction.response.send_message(
+                return await self._ephemeral(interaction, 
                     f"🏳️ Cậu đang bị cấm Mèo Nổ vì bỏ cuộc, còn "
                     f"{left // 60}p{left % 60:02d}s nữa mới chơi được.",
-                    ephemeral=True)
+                    )
         if uid in lobby["players"]:
-            return await interaction.response.send_message(
-                "Cậu đã ở trong phòng rồi.", ephemeral=True)
+            return await self._ephemeral(interaction, 
+                "Cậu đã ở trong phòng rồi.")
         if len(lobby["players"]) >= LOBBY_RULES[kind]["max"]:
-            return await interaction.response.send_message(
+            return await self._ephemeral(interaction, 
                 f"Phòng đủ {LOBBY_RULES[kind]['max']} người rồi.",
-                ephemeral=True)
+                )
         lobby["players"].append(uid)
         self.store.put("lobbies", f"{kind}:{interaction.channel.id}", lobby)
         await self._lobby_refresh(interaction, kind, lobby)
@@ -1581,16 +2021,16 @@ class Games(commands.Cog):
     async def lobby_leave(self, interaction, kind):
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
         if not lobby:
-            return await interaction.response.send_message(
-                "Lobby đóng rồi.", ephemeral=True)
+            return await self._ephemeral(interaction, 
+                "Lobby đóng rồi.")
         uid = interaction.user.id
         if uid not in lobby["players"]:
-            return await interaction.response.send_message(
-                "Cậu chưa ở trong phòng.", ephemeral=True)
+            return await self._ephemeral(interaction, 
+                "Cậu chưa ở trong phòng.")
         if uid == lobby["host"]:
-            return await interaction.response.send_message(
+            return await self._ephemeral(interaction, 
                 "Chủ phòng muốn giải tán thì bấm Hủy Phòng.",
-                ephemeral=True)
+                )
         lobby["players"].remove(uid)
         self.store.put("lobbies", f"{kind}:{interaction.channel.id}", lobby)
         await self._lobby_refresh(interaction, kind, lobby)
@@ -1598,33 +2038,33 @@ class Games(commands.Cog):
     async def lobby_cancel(self, interaction, kind):
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
         if not lobby or interaction.user.id != lobby["host"]:
-            return await interaction.response.send_message(
-                "Chỉ chủ phòng hủy được.", ephemeral=True)
+            return await self._ephemeral(interaction, 
+                "Chỉ chủ phòng hủy được.")
         self.store.delete("lobbies", f"{kind}:{interaction.channel.id}")
         text = {"ww": "Lobby Ma Sói đã bị hủy!",
                 "spy": "🛑 Phòng chờ Spyfall đã bị hủy!",
                 "ek": "Phòng Mèo Nổ đã bị hủy!"}[kind]
-        await interaction.response.edit_message(
+        await self._edit(interaction, 
             content=text, embed=None, view=None)
 
     async def lobby_option(self, interaction, kind, action):
         """Nút phụ: chế độ Spyfall (chủ phòng), toggle/hiện role/shop ma sói."""
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
         if not lobby:
-            return await interaction.response.send_message(
-                "Lobby đóng rồi.", ephemeral=True)
+            return await self._ephemeral(interaction, 
+                "Lobby đóng rồi.")
         if action.startswith("mode_"):
             if interaction.user.id != lobby["host"]:
-                return await interaction.response.send_message(
-                    "Chỉ chủ phòng đổi chế độ được.", ephemeral=True)
+                return await self._ephemeral(interaction, 
+                    "Chỉ chủ phòng đổi chế độ được.")
             lobby["mode"] = action.removeprefix("mode_")
             self.store.put("lobbies",
                            f"{kind}:{interaction.channel.id}", lobby)
             return await self._lobby_refresh(interaction, kind, lobby)
         if action in ("self_pick", "show_roles"):
             if interaction.user.id != lobby["host"]:
-                return await interaction.response.send_message(
-                    "Chỉ chủ phòng bật/tắt được.", ephemeral=True)
+                return await self._ephemeral(interaction, 
+                    "Chỉ chủ phòng bật/tắt được.")
             lobby[action] = not lobby.get(action)
             self.store.put("lobbies",
                            f"{kind}:{interaction.channel.id}", lobby)
@@ -1634,48 +2074,48 @@ class Games(commands.Cog):
                     "Vote tự chọn role **BẬT**: khi bắt đầu, mỗi người "
                     "nhận DM 3 lựa chọn role trong 60 giây, hệ thống cân "
                     "bằng đảm bảo ít nhất 1 Dân thường và 1 Sói thường.",
-                    ephemeral=True)
+                    )
             return
         if action == "roles_info":
             wolves = max(1, len(lobby["players"]) // 4)
-            return await interaction.response.send_message(
+            return await self._ephemeral(interaction, 
                 f"Role trong trận ({len(lobby['players'])} người): "
                 f"**Ma Sói x{wolves}**, **Tiên Tri x1**, "
                 f"**Bảo Vệ x{1 if len(lobby['players']) >= 6 else 0}**, "
-                "còn lại **Dân Làng**.", ephemeral=True)
+                "còn lại **Dân Làng**.")
         if action == "shop":
-            return await interaction.response.send_message(
+            return await self._ephemeral(interaction, 
                 "🛒 Cửa Hàng Ma Sói: dùng Gold ở `/bal`, `/daily`, "
                 "`/give` — vật phẩm trong ván chưa mở bán.",
-                ephemeral=True)
+                )
 
     async def lobby_start(self, interaction, kind):
         lobby = self.store.get("lobbies", f"{kind}:{interaction.channel.id}")
         if not lobby or interaction.user.id != lobby["host"]:
-            return await interaction.response.send_message(
-                "Chỉ chủ phòng bắt đầu được.", ephemeral=True)
+            return await self._ephemeral(interaction, 
+                "Chỉ chủ phòng bắt đầu được.")
         minimum = LOBBY_RULES[kind]["min"]
         if kind == "spy":
             cfg = gl.SPY_MODES[lobby.get("mode", "classic")]
             minimum = cfg["min"]
             if len(lobby["players"]) > cfg["max"]:
-                return await interaction.response.send_message(
+                return await self._ephemeral(interaction, 
                     f"Chế độ {cfg['label']} tối đa {cfg['max']} người, "
                     f"phòng đang có {len(lobby['players'])}.",
-                    ephemeral=True)
+                    )
         if kind == "ek":
             banned = [uid for uid in lobby["players"]
                       if gl.ek_ban_left(self._user(uid), time.time())]
             if banned:
-                return await interaction.response.send_message(
+                return await self._ephemeral(interaction, 
                     "Có người đang bị cấm Mèo Nổ vì bỏ cuộc: "
                     + ", ".join(f"<@{uid}>" for uid in banned),
-                    ephemeral=True)
+                    )
         if len(lobby["players"]) < minimum:
-            return await interaction.response.send_message(
-                f"Cần ít nhất {minimum} người.", ephemeral=True)
+            return await self._ephemeral(interaction, 
+                f"Cần ít nhất {minimum} người.")
         self.store.delete("lobbies", f"{kind}:{interaction.channel.id}")
-        await interaction.response.edit_message(
+        await self._edit(interaction, 
             content="Game bắt đầu!", embed=None, view=None)
         if kind == "ww":
             await self._ww_begin(interaction.channel, lobby["players"],
@@ -1697,9 +2137,11 @@ class Games(commands.Cog):
 
     async def _ww_begin(self, channel, players, self_pick=False):
         if self_pick:
-            prefs = {}
-            game = {"roles": {}, "alive": set(players), "night": 0,
-                    "channel_id": channel.id, "prefs": prefs}
+            game = {"roles": {}, "alive": set(players),
+                    "players": list(players), "night": 0,
+                    "channel_id": channel.id, "prefs": {},
+                    "phase": "pick",
+                    "phase_deadline": time.time() + 60}
             self._ww[channel.id] = game
             for uid in players:
                 options = random.sample(
@@ -1719,17 +2161,25 @@ class Games(commands.Cog):
             return
         await self._ww_start_roles(channel, players, gl.ww_assign(players))
 
-    async def _ww_finish_pick(self, channel, players):
-        await asyncio.sleep(60)
+    async def _ww_finish_pick(self, channel, players, resume=False):
+        game = self._ww.get(channel.id)
+        if resume and game:
+            await asyncio.sleep(max(
+                0, float(game.get("phase_deadline", 0)) - time.time()))
+        else:
+            await asyncio.sleep(60)
         game = self._ww.get(channel.id)
         if not game or game.get("roles"):
             return
+        players = players or game.get("players", [])
         roles = gl.ww_assign_prefs(players, game.get("prefs", {}))
         await self._ww_start_roles(channel, players, roles)
 
     async def _ww_start_roles(self, channel, players, roles):
-        game = {"roles": roles, "alive": set(players), "night": 0,
-                "channel_id": channel.id}
+        game = {"roles": roles, "alive": set(players),
+                "players": list(players), "night": 0,
+                "channel_id": channel.id, "phase": "night",
+                "phase_deadline": time.time() + 60}
         self._ww[channel.id] = game
         wolves = [u for u, r in roles.items() if r == "soi"]
         for uid, role in roles.items():
@@ -1746,57 +2196,114 @@ class Games(commands.Cog):
             "xuống...")
         self._schedule(f"ww:{channel.id}", self._ww_night(channel))
 
-    async def _ww_night(self, channel):
+    async def _ww_night(self, channel, resume=False):
         game = self._ww.get(channel.id)
         if not game:
             return
-        game["night"] += 1
-        game["wolf_votes"], game["protected"] = {}, None
-        game["seer_done"] = False
-        alive = sorted(game["alive"])
-        for uid in alive:
-            role = game["roles"][uid]
-            if role == "soi":
-                await self._dm(uid, f"{self.em('yan5_moon')} Đêm "
-                                    f"{game['night']}: chọn người để cắn.",
-                               view=TargetView(self, channel.id, "wolf",
-                                               [u for u in alive if u != uid],
-                                               guild=channel.guild))
-            elif role == "tien_tri":
-                await self._dm(uid, "Đêm nay soi ai?",
-                               view=TargetView(self, channel.id, "seer",
-                                               [u for u in alive if u != uid],
-                                               guild=channel.guild))
-            elif role == "bao_ve":
-                await self._dm(uid, f"{self.em('yan5_shield')} Đêm nay bảo "
-                                    "vệ ai?",
-                               view=TargetView(self, channel.id, "guard", alive,
-                                               guild=channel.guild))
-        await channel.send(f"{self.em('yan5_moon', channel.guild)} "
-                           f"**Đêm {game['night']}** — sói/tiên tri/bảo vệ "
-                           "hành động trong DM (60 giây).")
-        await asyncio.sleep(60)
+        if not resume:
+            game["night"] += 1
+            game["wolf_votes"], game["protected"] = {}, None
+            game["seer_done"] = False
+            game["phase"] = "night"
+            game["phase_deadline"] = time.time() + 60
+            self._save_state("ww", channel.id, game)
+            alive = sorted(game["alive"])
+            for uid in alive:
+                role = game["roles"][uid]
+                if role == "soi":
+                    await self._dm(
+                        uid, f"{self.em('yan5_moon')} Đêm "
+                             f"{game['night']}: chọn người để cắn.",
+                        view=TargetView(
+                            self, channel.id, "wolf",
+                            [u for u in alive if u != uid],
+                            guild=channel.guild))
+                elif role == "tien_tri":
+                    await self._dm(
+                        uid, "🔮 Đêm nay soi ai?",
+                        view=TargetView(
+                            self, channel.id, "seer",
+                            [u for u in alive if u != uid],
+                            guild=channel.guild))
+                elif role == "bao_ve":
+                    await self._dm(
+                        uid, f"{self.em('yan5_shield')} Đêm nay bảo "
+                             "vệ ai?",
+                        view=TargetView(self, channel.id, "guard", alive,
+                                        guild=channel.guild))
+            await channel.send(
+                f"{self.em('yan5_moon', channel.guild)} "
+                f"**Đêm {game['night']}** — sói/tiên tri/bảo vệ "
+                "hành động trong DM (60 giây).")
+        await asyncio.sleep(max(
+            0, float(game.get("phase_deadline", 0)) - time.time()))
         await self._ww_dawn(channel)
 
     async def ww_action(self, interaction, channel_id, action, target):
         game = self._ww.get(channel_id)
         if not game or interaction.user.id not in game["alive"]:
-            return await interaction.response.send_message(
-                "Ván không còn hoặc cậu đã chết.", ephemeral=True)
+            return await self._ephemeral(
+                interaction, "Ván không còn hoặc cậu đã chết.")
         if action == "wolf":
-            game["wolf_votes"][interaction.user.id] = target
-            text = f"Đã chọn cắn <@{target}>."
+            game.setdefault("wolf_votes", {})[interaction.user.id] = target
+            text = f"🐺 Đã chọn cắn <@{target}>."
         elif action == "guard":
             game["protected"] = target
-            text = f"Đã bảo vệ <@{target}> đêm nay."
+            text = f"🛡️ Đã bảo vệ <@{target}> đêm nay."
         else:  # seer
             if game.get("seer_done"):
-                return await interaction.response.send_message(
-                    "Đêm nay soi rồi.", ephemeral=True)
+                return await self._ephemeral(interaction,
+                                             "Đêm nay soi rồi.")
             game["seer_done"] = True
             is_wolf = game["roles"].get(target) == "soi"
-            text = (f"{self.em('yan5_spy', channel.guild)} <@{target}> là **{'MA SÓI' if is_wolf else 'người tốt'}**.")
-        await interaction.response.send_message(text, ephemeral=True)
+            text = (f"{self.em('yan5_spy', interaction.guild)} "
+                    f"<@{target}> là "
+                    f"**{'MA SÓI' if is_wolf else 'người tốt'}**.")
+        self._save_state("ww", channel_id, game)
+        await self._ephemeral(interaction, text)
+
+    async def ww_target_pick(self, interaction, channel_id, action,
+                             target):
+        """Chọn mục tiêu ma sói (select cũ sau restart vẫn chạy)."""
+        if channel_id is None:  # custom_id cũ không chứa kênh: tìm theo người
+            channel_id = self._ww_find_by_user(interaction.user.id)
+            if channel_id is None:
+                return await self._ephemeral(
+                    interaction, "Ván Ma sói không còn nữa.")
+        if action == "day":
+            game = self._ww.get(channel_id)
+            if not game or interaction.user.id not in game["alive"]:
+                return await self._ephemeral(
+                    interaction, "Cậu không còn trong ván.")
+            game.setdefault("day_votes", {})[interaction.user.id] = target
+            self._save_state("ww", channel_id, game)
+            return await self._ephemeral(
+                interaction, f"🗳️ Đã vote treo cổ <@{target}>.")
+        await self.ww_action(interaction, channel_id, action, target)
+
+    def _ww_find_by_user(self, uid, phase=None):
+        for doc in self.store.list_all("ww_games"):
+            game = self._ww.get(int(doc["_id"]))
+            if game and uid in game.get("players", []) and (
+                    phase is None or game.get("phase") == phase):
+                return int(doc["_id"])
+        return None
+
+    async def ww_role_pick(self, interaction, channel_id, role):
+        if channel_id is None:
+            channel_id = self._ww_find_by_user(interaction.user.id,
+                                               phase="pick")
+        game = self._ww.get(channel_id) if channel_id else None
+        if not game or game.get("roles"):
+            return await self._ephemeral(
+                interaction, "Hết giờ tự chọn role rồi.")
+        game.setdefault("prefs", {})[interaction.user.id] = role
+        self._save_state("ww", channel_id, game)
+        await self._edit(
+            interaction,
+            content=f"Đã chọn muốn làm **{gl.WW_LABELS[role]}** "
+                    "(hệ thống cân bằng, chưa chắc được đúng vai).",
+            view=None)
 
     async def _ww_dawn(self, channel):
         game = self._ww.get(channel.id)
@@ -1816,12 +2323,23 @@ class Games(commands.Cog):
         if await self._ww_check_end(channel):
             return
         game["day_votes"] = {}
+        game["phase"] = "day"
+        game["phase_deadline"] = time.time() + 60
+        self._save_state("ww", channel.id, game)
         await channel.send(
-            f"{self.em('yan5_sun', channel.guild)} **Ban ngày**: thảo luận rồi bấm nút vote treo cổ "
+            f"{self.em('yan5_sun', channel.guild)} **Ban ngày**: "
+            "thảo luận rồi chọn người vote treo cổ "
             "(60 giây, hòa phiếu thì không ai chết).",
             view=TargetView(self, channel.id, "day", sorted(game["alive"]),
                             public=True, guild=channel.guild))
-        await asyncio.sleep(60)
+        await self._ww_day(channel, resume=True)
+
+    async def _ww_day(self, channel, resume=False):
+        game = self._ww.get(channel.id)
+        if not game:
+            return
+        await asyncio.sleep(max(
+            0, float(game.get("phase_deadline", 0)) - time.time()))
         await self._ww_dusk(channel)
 
     async def _ww_dusk(self, channel):
@@ -1831,8 +2349,10 @@ class Games(commands.Cog):
         victim = gl.ww_day_vote(game.get("day_votes", {}))
         if victim and victim in game["alive"]:
             game["alive"].discard(victim)
+            self._save_state("ww", channel.id, game)
             await channel.send(
-                f"{self.em('yan5_shield', channel.guild)} Dân làng treo cổ **<@{victim}>** — vai thật: "
+                f"{self.em('yan5_shield', channel.guild)} Dân làng treo "
+                f"cổ **<@{victim}>** — vai thật: "
                 f"**{gl.WW_LABELS[game['roles'][victim]]}**.")
         else:
             await channel.send("Hòa phiếu, không ai bị treo cổ hôm nay.")
@@ -1853,7 +2373,7 @@ class Games(commands.Cog):
         if winner == "soi":
             text = f"{self.em('yan5_wolf', channel.guild)} **Ma sói thắng!**"
         else:
-            text = "**Dân làng thắng!** Sói bị diệt sạch."
+            text = "☀️ **Dân làng thắng!** Sói bị diệt sạch."
             for uid, role in game["roles"].items():
                 if role != "soi":
                     user = self._user(uid)
@@ -1871,39 +2391,34 @@ class Games(commands.Cog):
     def spy_lobby_embed(self, lobby, guild=None):
         mode = lobby.get("mode", "classic")
         cfg = gl.SPY_MODES[mode]
-        players = "\n".join(f"• <@{uid}>" for uid in lobby["players"])
         if mode == "classic":
-            desc = ("Tối đa **12 người**, 1 gián điệp **không biết địa "
-                    "điểm**, dân thường biết. Hỏi đáp **5 phút** rồi "
-                    "vote **1 phút**; gián điệp đoán đúng địa điểm là "
-                    "thắng ngay.")
+            desc = ("1 gián điệp **không biết địa điểm**, dân thường "
+                    "biết. Hỏi đáp **5 phút** rồi vote **1 phút**; "
+                    "gián điệp đoán đúng địa điểm là thắng ngay.")
         elif mode == "csbd1":
             desc = ("Mọi người nhận **từ khóa gần giống nhau**, 1 gián "
                     "điệp cầm từ lệch. Thảo luận **5 phút** rồi vote "
                     "**1 vòng duy nhất** tìm người cầm từ khác.")
         else:
-            desc = ("Tối đa **10 người**, gián điệp theo số người "
-                    "(4-5: **1**, 6-7: **2**, 8-10: **3**) không biết "
-                    "địa điểm. **7-8 vòng**, mỗi vòng **1 phút** thảo "
-                    "luận + **1 phút** vote loại 1 người. Dân thắng khi "
-                    "loại hết gián điệp, gián điệp thắng khi số gián "
-                    "điệp bằng số dân.")
-        e = discord.Embed(
-            title=f"🕵️ Spyfall - {cfg['label']} - Phòng Chờ",
-            description=(
-                f"Chủ phòng <@{lobby['host']}> • Người chơi "
-                f"({len(lobby['players'])}/{cfg['max']}), tối thiểu "
-                f"{cfg['min']}.\n{desc}\n"
-                "Phòng tự đóng sau 2 phút nếu không bắt đầu.\n"
-                f"{players}"),
-            color=PURPLE if mode != "classic" else YELLOW)
-        return e
+            desc = ("Gián điệp theo số người (4-5: **1**, 6-7: **2**, "
+                    "8-10: **3**) không biết địa điểm. **7-8 vòng**, "
+                    "mỗi vòng **1 phút** thảo luận + **1 phút** vote "
+                    "loại 1 người. Dân thắng khi loại hết gián điệp, "
+                    "gián điệp thắng khi số gián điệp bằng số dân.")
+        return self._lobby_board(
+            f"🕵️ PHÒNG CHỜ SPYFALL - {cfg['label']}",
+            "Chào mừng đến với **Spyfall**! Ai là gián điệp trà trộn "
+            "trong nhóm?",
+            lobby, guild, cfg["min"], cfg["max"], 2, "Spyfall",
+            PURPLE if mode != "classic" else YELLOW,
+            extra=[("🎯 Luật chế độ này", desc)])
 
     async def _spy_begin(self, channel, players, mode="classic"):
         assigned = gl.spy_assign_mode(players, mode)
         game = {**assigned, "players": list(players),
                 "alive": list(players), "votes": {}, "done": False,
                 "phase": "discuss", "round": 1,
+                "phase_deadline": time.time() + assigned["discuss"],
                 "token": uuid.uuid4().hex[:8]}
         self._spy[channel.id] = game
         spies = set(game["spies"])
@@ -1950,28 +2465,38 @@ class Games(commands.Cog):
         self._schedule(f"spy:{channel.id}",
                        self._spy_run(channel, game["token"]))
 
-    async def _spy_run(self, channel, token):
-        """Vòng pha: thảo luận -> vote -> chốt loại/thắng thua."""
+    async def _spy_run(self, channel, token, resume=False):
+        """Vòng pha: thảo luận -> vote -> chốt loại/thắng thua.
+        ``resume`` sau restart: đếm tiếp theo phase_deadline đã lưu,
+        hết hạn thì chuyển pha/chốt ngay."""
+        first = True
         while True:
             game = self._spy.get(channel.id)
             if not game or game["done"] or game["token"] != token:
                 return
-            game["phase"] = "discuss"
-            game["votes"] = {}
-            await asyncio.sleep(game["discuss"])
+            if first and resume and game.get("phase") == "vote":
+                pass  # đang vote dở: chờ hết deadline rồi chốt ở dưới
+            elif first and resume and game.get("phase") == "discuss":
+                await asyncio.sleep(max(
+                    0, float(game.get("phase_deadline", 0)) - time.time()))
+                game = self._spy.get(channel.id)
+                if not game or game["done"] or game["token"] != token:
+                    return
+                await self._spy_open_vote(channel, game)
+            else:
+                game["phase"] = "discuss"
+                game["votes"] = {}
+                game["phase_deadline"] = time.time() + game["discuss"]
+                self._save_state("spy", channel.id, game)
+                await asyncio.sleep(game["discuss"])
+                game = self._spy.get(channel.id)
+                if not game or game["done"] or game["token"] != token:
+                    return
+                await self._spy_open_vote(channel, game)
+            first = False
             game = self._spy.get(channel.id)
-            if not game or game["done"] or game["token"] != token:
-                return
-            game["phase"] = "vote"
-            game["votes"] = {}
-            await channel.send(
-                f"🗳️ **Vòng {game['round']}/{game['rounds']} — vote "
-                f"{game['vote_seconds']} giây!** Bấm nút tố cáo người "
-                "cậu nghi là gián điệp (đổi phiếu được tới hết giờ).",
-                view=SpyView(self, channel.id, game["alive"],
-                             guild=channel.guild,
-                             show_guess=(game["mode"] != "csbd1")))
-            await asyncio.sleep(game["vote_seconds"])
+            await asyncio.sleep(max(
+                0, float(game.get("phase_deadline", 0)) - time.time()))
             game = self._spy.get(channel.id)
             if not game or game["done"] or game["token"] != token:
                 return
@@ -1979,6 +2504,29 @@ class Games(commands.Cog):
             if await self._spy_resolve_round(channel, game, decided):
                 return
             game["round"] += 1
+            self._save_state("spy", channel.id, game)
+
+    async def _spy_open_vote(self, channel, game):
+        game["phase"] = "vote"
+        game["votes"] = {}
+        game["phase_deadline"] = time.time() + game["vote_seconds"]
+        self._save_state("spy", channel.id, game)
+        e = discord.Embed(
+            title=f"🗳️ Spyfall - Vòng {game['round']}/{game['rounds']} "
+                  "Vote!",
+            description="Bấm nút tố cáo người cậu nghi là gián điệp "
+                        "(đổi phiếu được tới hết giờ).",
+            color=PURPLE)
+        e.add_field(name="👥 Còn sống",
+                    value="\n".join(f"• <@{uid}>"
+                                     for uid in game["alive"]),
+                    inline=False)
+        e.set_footer(text=f"Vote {game['vote_seconds']} giây • Spyfall")
+        await channel.send(
+            embed=e,
+            view=SpyView(self, channel.id, game["alive"],
+                         guild=channel.guild,
+                         show_guess=(game["mode"] != "csbd1")))
 
     async def _spy_resolve_round(self, channel, game, decided) -> bool:
         """Chốt 1 vòng vote. True = ván kết thúc."""
@@ -2016,6 +2564,7 @@ class Games(commands.Cog):
                 f"{game['round'] + 1}!")
             return False
         game["alive"].remove(decided)
+        self._save_state("spy", channel.id, game)
         role = "GIÁN ĐIỆP" if decided in spies else "dân thường"
         alive_spies = [u for u in game["alive"] if u in spies]
         alive_citizens = [u for u in game["alive"] if u not in spies]
@@ -2073,27 +2622,28 @@ class Games(commands.Cog):
         game = self._spy.get(channel_id)
         if not game or game["done"] \
                 or interaction.user.id not in game["alive"]:
-            return await interaction.response.send_message(
-                "Ván không còn hoặc cậu đã bị loại.", ephemeral=True)
+            return await self._ephemeral(
+                interaction, "Ván không còn hoặc cậu đã bị loại.")
         if game.get("phase") != "vote":
-            return await interaction.response.send_message(
-                "Đang thảo luận, chưa tới pha vote đâu.", ephemeral=True)
+            return await self._ephemeral(
+                interaction, "Đang thảo luận, chưa tới pha vote đâu.")
         if target not in game["alive"]:
-            return await interaction.response.send_message(
-                "Người này đã bị loại rồi.", ephemeral=True)
+            return await self._ephemeral(
+                interaction, "Người này đã bị loại rồi.")
         game["votes"][interaction.user.id] = target
-        await interaction.response.send_message(
+        self._save_state("spy", channel_id, game)
+        await self._ephemeral(
+            interaction,
             f"Đã tố cáo <@{target}> là gián điệp "
-            f"({len(game['votes'])}/{len(game['alive'])} phiếu).",
-            ephemeral=True)
+            f"({len(game['votes'])}/{len(game['alive'])} phiếu).")
 
     async def spy_guess(self, interaction, channel_id, guess):
         game = self._spy.get(channel_id)
         if not game or game["done"] \
                 or interaction.user.id not in self._spy_evil(game) \
                 or game["mode"] == "csbd1":
-            return await interaction.response.send_message(
-                "Chỉ gián điệp đoán địa điểm được.", ephemeral=True)
+            return await self._ephemeral(
+                interaction, "Chỉ gián điệp đoán địa điểm được.")
         channel = interaction.channel
         if guess.strip().lower() == game["place"].lower():
             user = self._user(interaction.user.id)
@@ -2133,8 +2683,76 @@ class Games(commands.Cog):
             "nút bên dưới.",
             view=MineView(self, game_id, game))
         game["message_id"] = msg.id
+        cash_msg = await ctx.send(view=MineCashoutView(self, game_id))
+        game["cashout_message_id"] = cash_msg.id
         self.store.put("mine_games", game_id, game)
-        await ctx.send(view=MineCashoutView(self, game_id))
+
+    def _mine_by_message(self, message_id, game_id=None):
+        if game_id:
+            game = self.store.get("mine_games", game_id)
+            return (game_id, game) if game else (None, None)
+        for game in self.store.list_all("mine_games"):
+            if message_id in (game.get("message_id"),
+                              game.get("cashout_message_id")):
+                return game["_id"], game
+        return None, None
+
+    async def mine_open_cell(self, interaction, cell, game_id=None):
+        await self._ack(interaction)
+        game_id, game = self._mine_by_message(interaction.message.id,
+                                              game_id)
+        if not game or game["done"]:
+            return await self._ephemeral(interaction,
+                                         "Ván mine kết thúc rồi.")
+        if interaction.user.id != game["owner"]:
+            return await self._ephemeral(interaction, "Ván của người khác.")
+        result = gl.mine_open(game, cell)
+        if result == "boom":
+            self.store.delete("mine_games", game_id)
+            return await self._edit(
+                interaction,
+                content=f"{self.em('yan5_bomb', interaction.guild)} "
+                        f"**BÙM!** <@{game['owner']}> đạp mìn, mất "
+                        f"**{game['bet']:,}** Gold.",
+                view=MineView(self, game_id, game))
+        if game["done"]:
+            payout = gl.mine_cashout(game)
+            user = self._user(game["owner"])
+            nk.add_gold(user, payout)
+            self._save(user)
+            self.store.delete("mine_games", game_id)
+            return await self._edit(
+                interaction,
+                content=f"{self.em('yan5_trophy', interaction.guild)} "
+                        f"Mở sạch lưới! <@{game['owner']}> nhận "
+                        f"**{payout:,}** Gold.",
+                view=MineView(self, game_id, game))
+        self.store.put("mine_games", game_id, game)
+        await self._edit(
+            interaction,
+            content=self.mine_view_text(game, interaction.guild),
+            view=MineView(self, game_id, game))
+
+    async def mine_cashout(self, interaction, game_id=None):
+        await self._ack(interaction)
+        game_id, game = self._mine_by_message(interaction.message.id,
+                                              game_id)
+        if not game or game["done"]:
+            return await self._ephemeral(interaction,
+                                         "Ván mine kết thúc rồi.")
+        if interaction.user.id != game["owner"]:
+            return await self._ephemeral(interaction, "Ván của người khác.")
+        payout = gl.mine_cashout(game)
+        game["done"] = True
+        user = self._user(game["owner"])
+        nk.add_gold(user, payout)
+        self._save(user)
+        self.store.delete("mine_games", game_id)
+        await self._edit(
+            interaction,
+            content=f"{self.em('yan12_bag', interaction.guild)} "
+                    f"<@{game['owner']}> rút **{payout:,}** Gold "
+                    f"(cược {game['bet']:,}).", view=None)
 
     def mine_view_text(self, game, guild=None):
         mult = gl.mine_multiplier(len(game["mines"]), len(game["opened"]))
@@ -2189,10 +2807,12 @@ class BauCuaView(discord.ui.View):
 
 
 class LobbyView(discord.ui.View):
-    """Lobby party: Tham Gia/Rời/Bắt Đầu/Hủy + hàng phụ theo game.
+    """Lobby party nút 2 cột kiểu Kitsune: Tham Gia | Rời Phòng /
+    Bắt Đầu | Hủy Phòng (+ hàng phụ theo game).
 
-    Persistent qua restart (custom_id cố định); ``lobby`` chỉ để vẽ
-    trạng thái nút khi tạo mới, callback luôn đọc lobby từ store.
+    Persistent qua restart (custom_id cố định, đăng ký setup_hook);
+    ``lobby`` chỉ để vẽ trạng thái nút khi tạo mới, callback luôn đọc
+    lobby từ store và ack defer ngay.
     """
 
     def __init__(self, cog, kind, lobby=None):
@@ -2200,38 +2820,43 @@ class LobbyView(discord.ui.View):
         self.cog, self.kind = cog, kind
         players = lobby["players"] if lobby else []
         enough = len(players) >= LOBBY_RULES[kind]["min"]
-        tick = cog.em("yan10_tick")
-        cross = cog.em("yan10_cross")
-        def btn(label, style, action, row=0, disabled=False, emoji=None):
+
+        def btn(label, style, action, row=0, disabled=False):
             b = discord.ui.Button(
                 label=label, style=style, row=row, disabled=disabled,
-                emoji=(discord.PartialEmoji.from_str(emoji)
-                       if emoji and emoji.startswith("<") else None),
                 custom_id=f"inky_lobby_{kind}:{action}")
             b.callback = self._make(action)
             self.add_item(b)
+
         if kind == "ww":
-            btn(f"Tham gia ({len(players)}/35)",
-                discord.ButtonStyle.success, "join", emoji=tick)
-            btn("Rời khỏi", discord.ButtonStyle.danger, "leave", emoji=cross)
-            btn(f"Bắt đầu ({len(players)}/8)",
-                discord.ButtonStyle.primary, "start", disabled=not enough)
-            btn("Hủy Phòng", discord.ButtonStyle.danger, "cancel")
+            btn(f"🎮 Tham gia ({len(players)}/35)",
+                discord.ButtonStyle.success, "join", row=0)
+            btn("🚪 Rời khỏi", discord.ButtonStyle.danger, "leave", row=0)
+            btn(f"▶️ Bắt đầu ({len(players)}/8)",
+                discord.ButtonStyle.primary, "start", row=1,
+                disabled=not enough)
+            btn("❌ Hủy Phòng", discord.ButtonStyle.danger, "cancel",
+                row=1)
             pick = bool(lobby and lobby.get("self_pick"))
             show = bool(lobby and lobby.get("show_roles"))
             btn(f"🎲 Tự chọn role: {'BẬT' if pick else 'TẮT'}",
                 discord.ButtonStyle.primary if pick
-                else discord.ButtonStyle.secondary, "self_pick", row=1)
-            btn(f"📜 Hiện các role có trong trận: {'BẬT' if show else 'TẮT'}",
+                else discord.ButtonStyle.secondary, "self_pick", row=2)
+            btn(f"📜 Hiện role: {'BẬT' if show else 'TẮT'}",
                 discord.ButtonStyle.primary if show
-                else discord.ButtonStyle.secondary, "show_roles", row=1)
-            btn("🛒 Cửa Hàng", discord.ButtonStyle.secondary, "shop", row=1)
+                else discord.ButtonStyle.secondary, "show_roles", row=2)
+            btn("🛒 Cửa Hàng", discord.ButtonStyle.secondary, "shop",
+                row=3)
+            btn("🐺 Role trong trận", discord.ButtonStyle.secondary,
+                "roles_info", row=3)
         elif kind == "spy":
-            btn("Tham Gia", discord.ButtonStyle.success, "join")
-            btn("Rời Phòng", discord.ButtonStyle.secondary, "leave")
-            btn("Bắt Đầu", discord.ButtonStyle.primary, "start",
-                disabled=not enough)
-            btn("Hủy Phòng", discord.ButtonStyle.danger, "cancel")
+            btn("🎮 Tham Gia", discord.ButtonStyle.primary, "join", row=0)
+            btn("🚪 Rời Phòng", discord.ButtonStyle.secondary, "leave",
+                row=0)
+            btn("▶️ Bắt Đầu", discord.ButtonStyle.success, "start",
+                row=1, disabled=not enough)
+            btn("❌ Hủy Phòng", discord.ButtonStyle.danger, "cancel",
+                row=1)
             mode = lobby.get("mode", "classic") if lobby else "classic"
             for key, label in (("classic", "Cổ Điển"),
                                ("csbd1", "CSBĐ 1 (1 Vòng)"),
@@ -2239,16 +2864,19 @@ class LobbyView(discord.ui.View):
                 btn(("✓ " if mode == key else "") + label,
                     discord.ButtonStyle.primary if mode == key
                     else discord.ButtonStyle.secondary,
-                    f"mode_{key}", row=1)
+                    f"mode_{key}", row=2)
         else:  # ek mèo nổ
-            btn("Tham Gia", discord.ButtonStyle.primary, "join")
-            btn("Rời Phòng", discord.ButtonStyle.secondary, "leave")
-            btn("Bắt Đầu", discord.ButtonStyle.success, "start",
-                disabled=not enough)
-            btn("Hủy Phòng", discord.ButtonStyle.danger, "cancel")
+            btn("🎮 Tham Gia", discord.ButtonStyle.primary, "join", row=0)
+            btn("🚪 Rời Phòng", discord.ButtonStyle.secondary, "leave",
+                row=0)
+            btn("▶️ Bắt Đầu", discord.ButtonStyle.success, "start",
+                row=1, disabled=not enough)
+            btn("❌ Hủy Phòng", discord.ButtonStyle.danger, "cancel",
+                row=1)
 
     def _make(self, action):
         async def callback(interaction):
+            await self.cog._ack(interaction)
             if action == "join":
                 await self.cog.lobby_join(interaction, self.kind)
             elif action == "leave":
@@ -2267,7 +2895,7 @@ class TargetView(discord.ui.View):
 
     def __init__(self, cog, channel_id, action, targets, public=False,
                  guild=None):
-        super().__init__(timeout=120)
+        super().__init__(timeout=None)
         self.cog, self.channel_id, self.action = cog, channel_id, action
         options = []
         for uid in targets[:25]:
@@ -2277,30 +2905,21 @@ class TargetView(discord.ui.View):
                                                 value=str(uid)))
         select = discord.ui.Select(
             placeholder="Chọn mục tiêu...", options=options,
-            custom_id=f"inky_ww:{action}")
+            custom_id=f"inky_ww:{action}:{channel_id}")
         select.callback = self._pick
         self.add_item(select)
 
     async def _pick(self, interaction):
         target = int(interaction.data["values"][0])
-        if self.action == "day":
-            game = self.cog._ww.get(self.channel_id)
-            if not game or interaction.user.id not in game["alive"]:
-                return await interaction.response.send_message(
-                    "Cậu không còn trong ván.", ephemeral=True)
-            game.setdefault("day_votes", {})[interaction.user.id] = target
-            await interaction.response.send_message(
-                f"Đã vote treo cổ <@{target}>.", ephemeral=True)
-        else:
-            await self.cog.ww_action(interaction, self.channel_id,
-                                     self.action, target)
+        await self.cog.ww_target_pick(interaction, self.channel_id,
+                                      self.action, target)
 
 
 class RolePickView(discord.ui.View):
     """DM tự chọn role ma sói: 3 lựa chọn trong 60 giây."""
 
     def __init__(self, cog, channel_id, options):
-        super().__init__(timeout=60)
+        super().__init__(timeout=None)
         self.cog, self.channel_id = cog, channel_id
         for role in options:
             button = discord.ui.Button(
@@ -2312,17 +2931,8 @@ class RolePickView(discord.ui.View):
 
     def _make(self, role):
         async def callback(interaction):
-            game = self.cog._ww.get(self.channel_id)
-            if not game or game.get("roles"):
-                return await interaction.response.send_message(
-                    "Hết giờ tự chọn role rồi.", ephemeral=True)
-            game.setdefault("prefs", {})[interaction.user.id] = role
-            for child in self.children:
-                child.disabled = True
-            await interaction.response.edit_message(
-                content=f"Đã chọn muốn làm **{gl.WW_LABELS[role]}** "
-                        "(hệ thống cân bằng, chưa chắc được đúng vai).",
-                view=self)
+            await self.cog.ww_role_pick(interaction, self.channel_id,
+                                        role)
         return callback
 
 
@@ -2374,10 +2984,11 @@ class SpyView(discord.ui.View):
 
 
 class XuxiView(discord.ui.View):
-    """3 nút Búa/Kéo/Bao một hàng; cược thì 30s, hết giờ hoàn tiền."""
+    """3 nút Búa/Kéo/Bao một hàng. Persistent: trạng thái + deadline
+    lưu store theo message_id, cog hẹn timer hoàn cược/hủy ván."""
 
     def __init__(self, cog, owner, bet):
-        super().__init__(timeout=gl.XUXI_SECONDS if bet else 120)
+        super().__init__(timeout=None)
         self.cog, self.owner, self.bet = cog, owner, bet
         self.done = False
         self.first = None
@@ -2395,26 +3006,6 @@ class XuxiView(discord.ui.View):
             await self.cog.xuxi_pick(interaction, self, choice)
         return callback
 
-    async def on_timeout(self):
-        if self.done:
-            return
-        self.done = True
-        for child in self.children:
-            child.disabled = True
-        if self.bet:
-            user = self.cog._user(self.owner)
-            nk.add_gold(user, self.bet)
-            self.cog._save(user)
-            text = (f"Hết 30 giây không chọn, hoàn lại **{self.bet:,}** "
-                    f"Gold cho <@{self.owner}>.")
-        else:
-            text = "Hết giờ, ván xù xì đấu người đã hủy."
-        if self.message is not None:
-            try:
-                await self.message.edit(content=text, embed=None, view=self)
-            except discord.HTTPException:
-                pass
-
 
 class EkView(discord.ui.View):
     """Nút bàn Mèo Nổ: Xem bài/Đánh bài (ephemeral), Rút bài, Nope,
@@ -2429,10 +3020,10 @@ class EkView(discord.ui.View):
             ("🎴 Xem bài", discord.ButtonStyle.secondary, "hand", 0, False),
             ("🃏 Đánh bài", discord.ButtonStyle.primary, "play", 0, pending),
             (f"⬇️ Rút bài (còn {left} lượt)", discord.ButtonStyle.success,
-             "draw", 0, pending),
+             "draw", 1, pending),
             ("🚫 Nope", discord.ButtonStyle.danger, "nope", 1, not pending),
             ("🏳️ Bỏ cuộc", discord.ButtonStyle.secondary, "surrender",
-             1, False),
+             2, False),
         )
         for label, style, action, row, disabled in buttons:
             button = discord.ui.Button(
@@ -2451,7 +3042,7 @@ class EkPlayView(discord.ui.View):
     """Menu ephemeral chọn lá đánh: bài hành động + combo 2 mèo giống."""
 
     def __init__(self, cog, channel_id, uid, state):
-        super().__init__(timeout=60)
+        super().__init__(timeout=None)
         self.cog, self.channel_id, self.uid = cog, channel_id, uid
         hand = state["hands"].get(str(uid), [])
         options = []
@@ -2467,36 +3058,24 @@ class EkPlayView(discord.ui.View):
                     value=cat))
         if options:
             select = discord.ui.Select(
-                placeholder="Chọn lá muốn đánh...", options=options[:25])
+                placeholder="Chọn lá muốn đánh...", options=options[:25],
+                custom_id="inky_ek_play")
             select.callback = self._pick
             self.add_item(select)
 
     async def _pick(self, interaction):
-        if interaction.user.id != self.uid:
-            return await interaction.response.send_message(
-                "Menu này của người khác.", ephemeral=True)
-        card = interaction.data["values"][0]
-        state = self.cog._ek.get(self.channel_id)
-        if not state:
-            return await interaction.response.send_message(
-                "Ván Mèo Nổ kết thúc rồi.", ephemeral=True)
-        if card in gl.EK_CATS or card in gl.EK_TARGETED:
-            targets = [u for u in state["alive"]
-                       if u != self.uid and state["hands"].get(str(u))]
-            return await interaction.response.edit_message(
-                content=f"**{gl.EK_CARDS[card]}**"
-                        + (" x2 combo" if card in gl.EK_CATS else "")
-                        + " — chọn người bị nhắm:",
-                view=EkTargetView(self.cog, self.channel_id, self.uid,
-                                  card, targets, interaction.guild))
-        await self.cog.ek_play_card(interaction, card)
+        if self.uid and interaction.user.id != self.uid:
+            return await self.cog._ephemeral(
+                interaction, "Menu này của người khác.")
+        await self.cog.ek_play_pick(
+            interaction, interaction.data["values"][0])
 
 
 class EkTargetView(discord.ui.View):
     """Menu ephemeral chọn mục tiêu cho Favor/combo mèo."""
 
     def __init__(self, cog, channel_id, uid, card, targets, guild=None):
-        super().__init__(timeout=60)
+        super().__init__(timeout=None)
         self.cog, self.channel_id, self.uid, self.card = \
             cog, channel_id, uid, card
         options = []
@@ -2505,15 +3084,16 @@ class EkTargetView(discord.ui.View):
             options.append(discord.SelectOption(
                 label=(member.display_name if member else str(target))[:100],
                 value=str(target)))
-        select = discord.ui.Select(placeholder="Chọn mục tiêu...",
-                                   options=options)
+        select = discord.ui.Select(
+            placeholder="Chọn mục tiêu...", options=options,
+            custom_id=f"inky_ek_target:{card}")
         select.callback = self._pick
         self.add_item(select)
 
     async def _pick(self, interaction):
-        if interaction.user.id != self.uid:
-            return await interaction.response.send_message(
-                "Menu này của người khác.", ephemeral=True)
+        if self.uid and interaction.user.id != self.uid:
+            return await self.cog._ephemeral(
+                interaction, "Menu này của người khác.")
         await self.cog.ek_play_card(
             interaction, self.card,
             target=int(interaction.data["values"][0]))
@@ -2523,26 +3103,28 @@ class EkSurrenderView(discord.ui.View):
     """Xác nhận bỏ cuộc Mèo Nổ (phạt Gold + cấm 5 phút)."""
 
     def __init__(self, cog, channel_id, uid):
-        super().__init__(timeout=60)
+        super().__init__(timeout=None)
         self.cog, self.channel_id, self.uid = cog, channel_id, uid
         button = discord.ui.Button(
             label="🏳️ Chắc chắn bỏ cuộc",
-            style=discord.ButtonStyle.danger)
+            style=discord.ButtonStyle.danger,
+            custom_id="inky_ek_surrender_confirm")
         button.callback = self._confirm
         self.add_item(button)
 
     async def _confirm(self, interaction):
-        if interaction.user.id != self.uid:
-            return await interaction.response.send_message(
-                "Nút này của người khác.", ephemeral=True)
+        if self.uid and interaction.user.id != self.uid:
+            return await self.cog._ephemeral(
+                interaction, "Nút này của người khác.")
         await self.cog.ek_surrender_confirm(interaction)
 
 
 class BlackjackView(discord.ui.View):
-    """Nút Hit/Stand Blackjack, chỉ chủ ván bấm, 60s không bấm tự Stand."""
+    """Nút Hit/Stand Blackjack, chỉ chủ ván bấm. Persistent: ván lưu
+    store theo message_id, cog hẹn 60s tự Stand."""
 
-    def __init__(self, cog, owner, game):
-        super().__init__(timeout=60)
+    def __init__(self, cog, owner, game=None):
+        super().__init__(timeout=None)
         self.cog, self.owner, self.game = cog, owner, game
         self.message = None
         for label, style, action in (
@@ -2559,16 +3141,12 @@ class BlackjackView(discord.ui.View):
             await self.cog.bj_action(interaction, self, action)
         return callback
 
-    async def on_timeout(self):
-        if not self.game["done"]:
-            await self.cog.bj_finish(self, message=self.message)
-
-
 class FarmView(discord.ui.View):
     """Nút nông trại kiểu Neko: trồng/thu hoạch/nhổ/mua đất 1 ticket."""
 
-    def __init__(self, cog, owner, user):
-        super().__init__(timeout=300)
+    def __init__(self, cog, owner, user=None):
+        super().__init__(timeout=None)
+        user = user or {}
         self.cog, self.owner = cog, owner
         farm = gl.farm_of(user)
         now = time.time()
@@ -2594,7 +3172,7 @@ class FarmView(discord.ui.View):
 
     def _make(self, action):
         async def callback(interaction):
-            if interaction.user.id != self.owner:
+            if self.owner and interaction.user.id != self.owner:
                 return await interaction.response.send_message(
                     "Nông trại của người khác, gõ `iy farm` xem của cậu.",
                     ephemeral=True)
@@ -2604,7 +3182,7 @@ class FarmView(discord.ui.View):
 
 class FarmPlantView(discord.ui.View):
     def __init__(self, cog, owner, seeds):
-        super().__init__(timeout=120)
+        super().__init__(timeout=None)
         self.cog, self.owner = cog, owner
         select = discord.ui.Select(
             placeholder="Chọn hạt giống để trồng...",
@@ -2616,7 +3194,7 @@ class FarmPlantView(discord.ui.View):
         self.add_item(select)
 
     async def _pick(self, interaction):
-        if interaction.user.id != self.owner:
+        if self.owner and interaction.user.id != self.owner:
             return await interaction.response.send_message(
                 "Nông trại của người khác.", ephemeral=True)
         await self.cog.farm_button(
@@ -2625,7 +3203,7 @@ class FarmPlantView(discord.ui.View):
 
 class FarmUprootView(discord.ui.View):
     def __init__(self, cog, owner, plots):
-        super().__init__(timeout=120)
+        super().__init__(timeout=None)
         self.cog, self.owner = cog, owner
         select = discord.ui.Select(
             placeholder="Chọn ô cây muốn nhổ...",
@@ -2637,7 +3215,7 @@ class FarmUprootView(discord.ui.View):
         self.add_item(select)
 
     async def _pick(self, interaction):
-        if interaction.user.id != self.owner:
+        if self.owner and interaction.user.id != self.owner:
             return await interaction.response.send_message(
                 "Nông trại của người khác.", ephemeral=True)
         await self.cog.farm_button(
@@ -2654,7 +3232,7 @@ class FarmBuyModal(discord.ui.Modal):
         self.add_item(self.qty)
 
     async def on_submit(self, interaction):
-        if interaction.user.id != self.owner:
+        if self.owner and interaction.user.id != self.owner:
             return await interaction.response.send_message(
                 "Shop của người khác, gõ `iy farm shop` xem của cậu.",
                 ephemeral=True)
@@ -2670,7 +3248,7 @@ class FarmShopView(discord.ui.View):
     """Nút Mua [1]-[4] mở modal số lượng + Refresh 10,000 gold."""
 
     def __init__(self, cog, owner):
-        super().__init__(timeout=300)
+        super().__init__(timeout=None)
         self.cog, self.owner = cog, owner
         for slot in range(1, gl.FARM_SHOP_SIZE + 1):
             button = discord.ui.Button(
@@ -2687,11 +3265,11 @@ class FarmShopView(discord.ui.View):
 
     def _make_buy(self, slot):
         async def callback(interaction):
-            if interaction.user.id != self.owner:
+            if self.owner and interaction.user.id != self.owner:
                 return await interaction.response.send_message(
                     "Shop của người khác, gõ `iy farm shop` xem của cậu.",
                     ephemeral=True)
-            user = self.cog._user(self.owner)
+            user = self.cog._user(interaction.user.id)
             items = gl.farm_shop(user, time.time())
             item = items[slot - 1]
             if int(item["stock"]) <= 0:
@@ -2699,11 +3277,11 @@ class FarmShopView(discord.ui.View):
                     f"{gl.CROPS[item['key']]['label']} hết hàng rồi.",
                     ephemeral=True)
             await interaction.response.send_modal(
-                FarmBuyModal(self.cog, self.owner, slot, item))
+                FarmBuyModal(self.cog, interaction.user.id, slot, item))
         return callback
 
     async def _refresh(self, interaction):
-        if interaction.user.id != self.owner:
+        if self.owner and interaction.user.id != self.owner:
             return await interaction.response.send_message(
                 "Shop của người khác, gõ `iy farm shop` xem của cậu.",
                 ephemeral=True)
@@ -2711,87 +3289,210 @@ class FarmShopView(discord.ui.View):
 
 
 class MineView(discord.ui.View):
-    """Lưới 5x5 dò mìn."""
+    """Lưới 5x5 dò mìn. custom_id cố định theo ô, ván tra store theo
+    message_id nên bảng cũ sống qua restart."""
 
-    def __init__(self, cog, game_id, game):
+    def __init__(self, cog, game_id=None, game=None):
         super().__init__(timeout=None)
         self.cog, self.game_id = cog, game_id
+        opened_cells = game["opened"] if game else []
+        mines = game["mines"] if game else []
+        done = bool(game and game["done"])
         for cell in range(gl.MINE_SIZE * gl.MINE_SIZE):
-            opened = cell in game["opened"]
-            boom = game["done"] and cell in game["mines"]
+            opened = cell in opened_cells
+            boom = done and cell in mines
+            bomb = cog.em("yan5_bomb")
+            tick = cog.em("yan10_tick")
             button = discord.ui.Button(
                 label="✕" if boom else "✓" if opened else "·",
-                emoji=(discord.PartialEmoji.from_str(cog.em("yan5_bomb")) if boom and cog.em("yan5_bomb").startswith("<") else discord.PartialEmoji.from_str(cog.em("yan10_tick")) if opened and cog.em("yan10_tick").startswith("<") else None),
+                emoji=(discord.PartialEmoji.from_str(bomb)
+                       if boom and bomb.startswith("<")
+                       else discord.PartialEmoji.from_str(tick)
+                       if opened and tick.startswith("<") else None),
                 style=(discord.ButtonStyle.danger if boom else
                        discord.ButtonStyle.success if opened else
                        discord.ButtonStyle.secondary),
-                custom_id=f"inky_mine:{game_id}:{cell}",
+                custom_id=f"inky_mine:{cell}",
                 row=cell // gl.MINE_SIZE,
-                disabled=opened or game["done"])
+                disabled=opened or done)
             button.callback = self._make(cell)
             self.add_item(button)
 
     def _make(self, cell):
         async def callback(interaction):
-            game = self.cog.store.get("mine_games", self.game_id)
-            if not game or game["done"]:
-                return await interaction.response.send_message(
-                    "Ván mine kết thúc rồi.", ephemeral=True)
-            if interaction.user.id != game["owner"]:
-                return await interaction.response.send_message(
-                    "Ván của người khác.", ephemeral=True)
-            result = gl.mine_open(game, cell)
-            self.cog.store.put("mine_games", self.game_id, game)
-            if result == "boom":
-                await interaction.response.edit_message(
-                    content=f"{self.cog.em('yan5_bomb', interaction.guild)} "
-                            f"**BÙM!** <@{game['owner']}> đạp mìn, mất "
-                            f"**{game['bet']:,}** Gold.",
-                    view=MineView(self.cog, self.game_id, game))
-                self.cog.store.delete("mine_games", self.game_id)
-            elif game["done"]:
-                payout = gl.mine_cashout(game)
-                user = self.cog._user(game["owner"])
-                nk.add_gold(user, payout)
-                self.cog._save(user)
-                await interaction.response.edit_message(
-                    content=f"{self.cog.em('yan5_trophy', interaction.guild)} "
-                            f"Mở sạch lưới! <@{game['owner']}> nhận "
-                            f"**{payout:,}** Gold.",
-                    view=MineView(self.cog, self.game_id, game))
-                self.cog.store.delete("mine_games", self.game_id)
-            else:
-                await interaction.response.edit_message(
-                    content=self.cog.mine_view_text(game, interaction.guild),
-                    view=MineView(self.cog, self.game_id, game))
+            await self.cog.mine_open_cell(interaction, cell, self.game_id)
         return callback
 
 
 class MineCashoutView(discord.ui.View):
-    def __init__(self, cog, game_id):
+    def __init__(self, cog, game_id=None):
         super().__init__(timeout=None)
         self.cog, self.game_id = cog, game_id
         button = discord.ui.Button(
-            label="Rút tiền", style=discord.ButtonStyle.success,
-            custom_id=f"inky_mine_cash:{game_id}")
+            label="💰 Rút tiền", style=discord.ButtonStyle.success,
+            custom_id="inky_mine_cash")
         button.callback = self._cashout
         self.add_item(button)
 
     async def _cashout(self, interaction):
-        game = self.cog.store.get("mine_games", self.game_id)
-        if not game or game["done"]:
-            return await interaction.response.send_message(
-                "Ván mine kết thúc rồi.", ephemeral=True)
-        if interaction.user.id != game["owner"]:
-            return await interaction.response.send_message(
-                "Ván của người khác.", ephemeral=True)
-        payout = gl.mine_cashout(game)
-        game["done"] = True
-        user = self.cog._user(game["owner"])
-        nk.add_gold(user, payout)
-        self.cog._save(user)
-        self.cog.store.delete("mine_games", self.game_id)
-        await interaction.response.edit_message(
-            content=f"{self.cog.em('yan12_bag', interaction.guild)} "
-                    f"<@{game['owner']}> rút **{payout:,}** Gold "
-                    f"(cược {game['bet']:,}).", view=None)
+        await self.cog.mine_cashout(interaction, self.game_id)
+
+
+# -- DynamicItem: nút/select cũ sau restart khớp custom_id mẫu --------------
+# Bảng tạo trước bản persistent (custom_id chứa uid/kênh/game_id) cũng
+# bấm tiếp được nhờ các mẫu này; trạng thái luôn đọc từ store.
+def _games_cog(interaction):
+    return interaction.client.get_cog("Games")
+
+
+class SpyVoteButton(discord.ui.DynamicItem[discord.ui.Button],
+                    template=r"yan5_spy:vote:(?P<uid>[0-9]+)"):
+    def __init__(self, uid):
+        super().__init__(discord.ui.Button(
+            label="Tố cáo", style=discord.ButtonStyle.danger,
+            custom_id=f"yan5_spy:vote:{uid}"))
+        self.uid = uid
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["uid"]))
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if cog:
+            await cog.spy_vote(interaction, interaction.channel.id,
+                               self.uid)
+
+
+class WwTargetSelect(
+        discord.ui.DynamicItem[discord.ui.Select],
+        template=r"inky_ww:(?P<action>wolf|seer|guard|day)"
+                 r"(?::(?P<channel>[0-9]+))?"):
+    def __init__(self, action, channel_id=None, options=None):
+        custom_id = f"inky_ww:{action}" + (
+            f":{channel_id}" if channel_id else "")
+        super().__init__(discord.ui.Select(
+            placeholder="Chọn mục tiêu...",
+            options=options or [discord.SelectOption(label="-",
+                                                     value="0")],
+            custom_id=custom_id))
+        self.action, self.channel_id = action, channel_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        channel = match["channel"]
+        return cls(match["action"],
+                   int(channel) if channel else None,
+                   options=list(item.options))
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if cog:
+            await cog.ww_target_pick(
+                interaction, self.channel_id, self.action,
+                int(interaction.data["values"][0]))
+
+
+class WwRolePickButton(discord.ui.DynamicItem[discord.ui.Button],
+                       template=r"inky_wwpick:(?P<role>[a-z_]+)"):
+    def __init__(self, role):
+        super().__init__(discord.ui.Button(
+            label=gl.WW_LABELS.get(role, role),
+            style=discord.ButtonStyle.primary,
+            custom_id=f"inky_wwpick:{role}"))
+        self.role = role
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["role"])
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if cog:
+            await cog.ww_role_pick(interaction, None, self.role)
+
+
+class EkPlaySelect(discord.ui.DynamicItem[discord.ui.Select],
+                   template=r"inky_ek_play"):
+    def __init__(self, options=None):
+        super().__init__(discord.ui.Select(
+            placeholder="Chọn lá muốn đánh...",
+            options=options or [discord.SelectOption(label="-",
+                                                     value="-")],
+            custom_id="inky_ek_play"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(options=list(item.options))
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if cog:
+            await cog.ek_play_pick(interaction,
+                                   interaction.data["values"][0])
+
+
+class EkTargetSelect(discord.ui.DynamicItem[discord.ui.Select],
+                     template=r"inky_ek_target:(?P<card>[a-z_]+)"):
+    def __init__(self, card, options=None):
+        super().__init__(discord.ui.Select(
+            placeholder="Chọn mục tiêu...",
+            options=options or [discord.SelectOption(label="-",
+                                                     value="0")],
+            custom_id=f"inky_ek_target:{card}"))
+        self.card = card
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["card"], options=list(item.options))
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if cog:
+            await cog.ek_play_card(
+                interaction, self.card,
+                target=int(interaction.data["values"][0]))
+
+
+class MineCellButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_mine:(?:(?P<gid>[0-9a-f]{6,}):)?(?P<cell>[0-9]+)"):
+    def __init__(self, cell, game_id=None):
+        super().__init__(discord.ui.Button(
+            label="·", style=discord.ButtonStyle.secondary,
+            custom_id=f"inky_mine:{cell}"))
+        self.cell, self.game_id = cell, game_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["cell"]), match["gid"])
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if cog:
+            await cog.mine_open_cell(interaction, self.cell,
+                                     self.game_id)
+
+
+class MineCashButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_mine_cash(?::(?P<gid>[0-9a-f]{6,}))?"):
+    def __init__(self, game_id=None):
+        super().__init__(discord.ui.Button(
+            label="💰 Rút tiền", style=discord.ButtonStyle.success,
+            custom_id="inky_mine_cash"))
+        self.game_id = game_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["gid"])
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        if cog:
+            await cog.mine_cashout(interaction, self.game_id)
+
+
+DYNAMIC_ITEMS = (SpyVoteButton, WwTargetSelect, WwRolePickButton,
+                 EkPlaySelect, EkTargetSelect, MineCellButton,
+                 MineCashButton)

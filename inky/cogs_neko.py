@@ -459,29 +459,45 @@ class Neko(commands.Cog):
 
     def taixiu_embed(self, room: dict, guild=None,
                      locked: bool = False) -> discord.Embed:
+        dice = self.emoji.get("yan13_dice", guild) or \
+            self.emoji.get("yan5_dice", guild)
         if locked:
-            return discord.Embed(
-                title=f"{self.emoji.get('yan5_dice', guild)} Tài Xỉu Inky · Đã khóa cược",
-                description="Đã hết 45 giây đặt cược. Đang mở bát và "
-                            "tính kết quả...",
+            e = discord.Embed(
+                title=f"{dice} Tài Xỉu Inky · Đã khóa cược",
+                description="Đã hết **45 giây** đặt cược. Đang mở bát "
+                            "và tính kết quả...",
                 color=discord.Color.from_rgb(196, 181, 253))
-        return discord.Embed(
-            title=f"{self.emoji.get('yan5_dice', guild)} Tài Xỉu Inky ✿ Nhà cái Châu Á",
-            description=(
-                "Chọn **Tài (11-18)**, **Xỉu (3-10)**, **Chẵn/Lẻ** "
-                "hoặc **số cụ thể (3-18)** để đặt cược.\n"
-                "Sau khi chọn, nhập số gold bạn muốn cược (tối đa "
-                f"{nk.TAIXIU_MAX_BET:,} {self._gold(guild)}).\n"
-                "• Nếu bot đứng, hãy sử dụng lại lệnh (không cược) để "
-                "tiếp tục ván chơi\n"
-                "**Lưu ý:** Không spam bấm nút để tránh lập form làm "
-                "độn tiền cược!\n"
-                "Trò chơi sẽ bắt đầu ngay lập tức và đếm ngược "
-                "**45 giây**.\n\n"
-                "**Tỉ lệ trả thưởng**\n"
-                "• **Tài/Xỉu/Chẵn/Lẻ:** 1:1\n"
-                "• **Số cụ thể (3-18):** 1:10"),
+            e.set_footer(text="Chờ xúc xắc mở từng viên 1-2-3 • Tài Xỉu")
+            return e
+        e = discord.Embed(
+            title=f"{dice} Tài Xỉu Inky ✿ Nhà cái Châu Á",
+            description="Chọn cửa bên dưới rồi nhập số Gold muốn cược!",
             color=BLUE)
+        e.add_field(
+            name="🎲 Các cửa cược",
+            value="**Tài (11-18)** • **Xỉu (3-10)** • **Chẵn/Lẻ**\n"
+                  "**Số cụ thể (3-18)** ăn đậm hơn",
+            inline=False)
+        e.add_field(
+            name="💰 Mức cược",
+            value=f"Tối đa **{nk.TAIXIU_MAX_BET:,}** {self._gold(guild)}"
+                  " / cửa",
+            inline=True)
+        e.add_field(name="⏳ Thời gian", value="**45 giây**",
+                    inline=True)
+        e.add_field(
+            name="🏆 Tỉ lệ trả thưởng",
+            value="• **Tài/Xỉu/Chẵn/Lẻ:** 1:1\n"
+                  "• **Số cụ thể (3-18):** 1:10",
+            inline=False)
+        e.add_field(
+            name="⚠️ Lưu ý",
+            value="Không spam bấm nút để tránh lập form làm độn "
+                  "tiền cược! Bot đứng thì gõ lại `iytaixiu` "
+                  "(không cược) để tiếp tục ván.",
+            inline=False)
+        e.set_footer(text="10 giây cuối đếm từng số • Tài Xỉu Inky")
+        return e
 
     def room_by_message(self, message_id: int) -> dict | None:
         for room in self.store.list_all("taixiu_rooms"):

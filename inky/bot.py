@@ -7,7 +7,10 @@ from discord.ext import commands
 from . import config
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
-from .cogs_games import BauCuaView, Games, LobbyView
+from .cogs_games import (BauCuaView, BlackjackView, DYNAMIC_ITEMS, EkSurrenderView,
+                         EkView, FarmPlantView, FarmShopView, FarmUprootView,
+                         FarmView, Games, LobbyView, MineCashoutView, MineView,
+                         SpyView, XuxiView)
 from .cogs_neko import Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
 from .common import InkyContext
@@ -214,6 +217,23 @@ class InkyBot(commands.Bot):
         self.add_view(LobbyView(games, "ww"))
         self.add_view(LobbyView(games, "spy"))
         self.add_view(LobbyView(games, "ek"))
+        # Bàn game/phòng cược cũ sống qua restart: custom_id cố định,
+        # trạng thái + deadline đọc từ store theo kênh/message_id.
+        self.add_view(EkView(games, 0))
+        self.add_view(EkSurrenderView(games, 0, 0))
+        self.add_view(SpyView(games, 0, [], show_guess=True))
+        self.add_view(XuxiView(games, 0, 0))
+        self.add_view(BlackjackView(games, 0))
+        self.add_view(MineView(games))
+        self.add_view(MineCashoutView(games))
+        self.add_view(FarmView(games, 0))
+        self.add_view(FarmPlantView(games, 0, [("lua", 1)]))
+        self.add_view(FarmUprootView(
+            games, 0, [{"crop": "lua", "ready": 0}]))
+        self.add_view(FarmShopView(games, 0))
+        # Nút/select custom_id chứa uid/kênh/game_id (kể cả bảng cũ
+        # tạo trước bản persistent) khớp mẫu DynamicItem.
+        self.add_dynamic_items(*DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
