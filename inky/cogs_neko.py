@@ -21,9 +21,9 @@ from . import cards, config, neko_logic as nk, noi_tu, util
 from .common import embed, find_channel
 
 EMOJI_FALLBACK = {name: "" for name in (
-    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
+    "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun")}
 EMOJI_FALLBACK.update({f"yan12_dice{i}": "" for i in range(1, 7)})
-ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan12_cua", "yan12_ga",
+ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin"}
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
@@ -336,7 +336,7 @@ class Neko(commands.Cog):
                              view=TaiXiuView(self))
         countdown = await ctx.send(
             f"Đếm ngược: {nk.TAIXIU_SECONDS} giây")
-        roll = self.emoji.get("yan12_loading", ctx.guild)
+        roll = self.emoji.get("yan13_dice", ctx.guild)
         dice_msg = await ctx.send(f"{roll} {roll} {roll}")
         room = self.store.get("taixiu_rooms", room_id)
         room.update(message_id=msg.id, countdown_id=countdown.id,
@@ -463,7 +463,7 @@ class Neko(commands.Cog):
             except discord.HTTPException:
                 pass
         # Tin 3 xúc xắc quay động có sẵn từ lúc mở phòng; edit thành kết quả.
-        roll = self.emoji.get("yan12_loading", channel.guild)
+        roll = self.emoji.get("yan13_dice", channel.guild)
         loading = None
         if room.get("dice_id"):
             try:

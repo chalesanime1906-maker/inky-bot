@@ -61,6 +61,11 @@ class Games(commands.Cog):
     def gold(self, guild=None):
         return self.em("yan8_gold", guild)
 
+    def _baucua_shake(self, guild=None, offset=0):
+        """3 con bầu cua gốc Neko xoay vòng lúc đếm ngược (không loading)."""
+        trio = [gl.BAUCUA[(offset + i) % len(gl.BAUCUA)] for i in range(3)]
+        return " ".join(self.em("yan12_" + c, guild) for c in trio)
+
     def _user(self, uid):
         return self.store.user(uid)
 
@@ -110,8 +115,7 @@ class Games(commands.Cog):
         msg = await ctx.send(embed=self.baucua_embed(room, ctx.guild),
                              view=BauCuaView(self, ctx.guild))
         countdown = await ctx.send(f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
-        shake = self.em("yan12_loading", ctx.guild)
-        dice_msg = await ctx.send(f"{shake} {shake} {shake}")
+        dice_msg = await ctx.send(self._baucua_shake(ctx.guild))
         room.update(message_id=msg.id, countdown_id=countdown.id,
                     dice_id=dice_msg.id)
         self.store.put("baucua_rooms", room_id, room)
@@ -171,7 +175,7 @@ class Games(commands.Cog):
         await interaction.response.send_message(
             f"{self.em('yan10_tick', interaction.guild)} Đã cược "
             f"**{amount:,}** {self.gold(interaction.guild)} vào "
-            f"{self.em('yan5_' + choice, interaction.guild)} "
+            f"{self.em('yan12_' + choice, interaction.guild)} "
             f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
 
     async def _baucua_countdown(self, room_id):
@@ -192,6 +196,11 @@ class Games(commands.Cog):
                         left = max(0, int(room["deadline"] - time.time()))
                         msg = await channel.fetch_message(room["countdown_id"])
                         await msg.edit(content=f"Đếm ngược: {left} giây")
+                        if room.get("dice_id"):
+                            shake_msg = await channel.fetch_message(
+                                room["dice_id"])
+                            await shake_msg.edit(content=self._baucua_shake(
+                                channel.guild, left // 5))
                     except discord.HTTPException:
                         pass
 
@@ -218,7 +227,6 @@ class Games(commands.Cog):
                 await cd.delete()
             except discord.HTTPException:
                 pass
-        shake = self.em("yan12_loading", channel.guild)
         loading = None
         if room.get("dice_id"):
             try:
@@ -226,10 +234,11 @@ class Games(commands.Cog):
             except discord.HTTPException:
                 loading = None
         if loading is None:
-            loading = await channel.send(f"{shake} {shake} {shake}")
+            loading = await channel.send(
+                self._baucua_shake(channel.guild))
         await asyncio.sleep(2)
         dice = [random.choice(gl.BAUCUA) for _ in range(3)]
-        faces = " ".join(self.em("yan5_" + d, channel.guild) for d in dice)
+        faces = " ".join(self.em("yan12_" + d, channel.guild) for d in dice)
         result = self.baucua_result(room, dice, channel.guild)
         try:
             await loading.edit(content=faces)
@@ -243,7 +252,7 @@ class Games(commands.Cog):
         self.store.delete("baucua_rooms", room_id)
 
     def baucua_result(self, room, dice, guild=None):
-        faces = " ".join(f"{self.em('yan5_' + d, guild)} "
+        faces = " ".join(f"{self.em('yan12_' + d, guild)} "
                          f"**{gl.BAUCUA_LABELS[d]}**" for d in dice)
         lines = [f"Kết quả: {faces}"]
         bets = room.get("bets", [])
@@ -427,8 +436,7 @@ class Games(commands.Cog):
                     f"**{gl.XUXI_LABELS[choice]}**\n"
                     f"Inky chọn: {gl.XUXI_EMOJI[bot_choice]} "
                     f"**{gl.XUXI_LABELS[bot_choice]}**\n"
-                    f"Mức cược: **{view.bet:,}**\n{result}\n"
-                    f"Số dư: **{nk.gold_of(user):,}** Gold"),
+                    f"Mức cược: **{view.bet:,}**\n{result}"),
                 color=color)
             e.set_footer(text="Xù Xì 1vs1 với Bot")
             for child in view.children:

@@ -112,7 +112,7 @@ def test_animated_emoji_files_and_names():
     from PIL import Image
     from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
     d = _P("inky/assets/emoji")
-    for name in ("yan8_gold", "yan12_loading", "yan12_cua", "yan12_ga"):
+    for name in ("yan8_gold", "yan12_loading", "yan13_dice", "yan12_cua", "yan12_ga"):
         assert name in ANIMATED_EMOJI and name in EMOJI_FALLBACK
         im = Image.open(d / f"{name}.gif")
         assert getattr(im, "n_frames", 1) > 5
@@ -120,6 +120,16 @@ def test_animated_emoji_files_and_names():
     assert Image.open(d / "yan8_gold.gif").size == (128, 128)
     assert not (d / "yan7_gold.png").exists()
     assert not (d / "inky_loading.gif").exists()
+    # Đếm ngược tài xỉu: 3 xúc xắc lăn gốc Neko, không vòng loading;
+    # bầu cua đếm ngược không loading; kết quả xù xì không dòng Số dư.
+    neko_src = _P("inky/cogs_neko.py").read_text()
+    games_src = _P("inky/cogs_games.py").read_text()
+    assert neko_src.count('get("yan13_dice"') == 2
+    assert "yan12_loading" not in games_src
+    assert "_baucua_shake" in games_src
+    xuxi_src = games_src.split("async def xuxi_pick")[1].split(
+        "# -- Mèo Nổ")[0]
+    assert "Số dư" not in xuxi_src
 
 
 def test_neko_layout_embeds_and_buttons():
