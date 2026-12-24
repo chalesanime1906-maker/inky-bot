@@ -22,21 +22,15 @@ def baucua_payout(choice: str, amount: int, dice: list[str]) -> int:
 
 
 # -- Slot / coinflip / txx ---------------------------------------------------
-SLOT_SYMBOLS = ("cherry", "lemon", "bell", "star", "gem", "seven")
-SLOT_WEIGHTS = (30, 26, 20, 13, 8, 3)
-SLOT_TRIPLE = {"cherry": 8, "lemon": 12, "bell": 20, "star": 40,
-               "gem": 100, "seven": 250}
+SLOT_SYMBOLS = BAUCUA  # slot dùng mặt bầu cua gốc như mẫu thật
 
 
 def slot_spin(rng=None) -> tuple[list[str], int]:
-    """(3 biểu tượng, hệ số nhận về gồm vốn; 0 = thua)."""
+    """(3 mặt bầu cua, hệ số nhận về gồm vốn): đôi x2, ba giống x10."""
     rng = rng or random
-    reels = [rng.choices(SLOT_SYMBOLS, weights=SLOT_WEIGHTS)[0]
-             for _ in range(3)]
+    reels = [rng.choice(SLOT_SYMBOLS) for _ in range(3)]
     if reels[0] == reels[1] == reels[2]:
-        return reels, SLOT_TRIPLE[reels[0]]
-    if reels.count("cherry") == 2:
-        return reels, 3
+        return reels, 10
     if len(set(reels)) == 2:
         return reels, 2
     return reels, 0
@@ -84,11 +78,51 @@ def parse_cf_args(args, balance: int):
     return amount, choice, None
 
 
-def txx_roll(guess: int, rng=None) -> tuple[list[int], bool]:
-    """Đoán tổng 3 xúc xắc 3-18, trúng nhận 1:10 (gồm vốn x11)."""
+def txx_roll(guess: int, rng=None) -> tuple[int, bool]:
+    """Đoán mặt 1 xúc xắc 1-6 như mẫu thật, trúng nhận x6 gồm vốn."""
     rng = rng or random
-    dice = [rng.randint(1, 6) for _ in range(3)]
-    return dice, sum(dice) == guess
+    face = rng.randint(1, 6)
+    return face, face == guess
+
+
+# -- Lì xì / Monopoly ---------------------------------------------------------
+LIXI_MAX = 250_000
+LIXI_SECONDS = 60
+MONOPOLY_MIN, MONOPOLY_MAX = 100, 250_000
+
+
+def lixi_share(remaining: int, claim_index: int, rng=None) -> int:
+    """Phần lì xì cho người nhận thứ ``claim_index`` (0 = đầu tiên).
+
+    Người đến sớm nhận nhiều hơn: tỉ lệ lấy từ phần còn lại giảm dần
+    theo lượt nhận, tổng các phần không bao giờ vượt bao, dư không hoàn.
+    """
+    rng = rng or random
+    remaining = int(remaining)
+    if remaining <= 0:
+        return 0
+    fraction = rng.uniform(0.18, 0.35) / (1 + 0.35 * max(0, claim_index))
+    return max(1, min(remaining, round(remaining * fraction)))
+
+
+def monopoly_payout(bet: int, rng=None) -> int:
+    """Tiền nhận Monopoly: quay 6 số, trọng số nhà cái (kỳ vọng ~0.79x
+    cược), hiếm jackpot lớn. Trả số nguyên 0..999999."""
+    rng = rng or random
+    roll = rng.random()
+    if roll < 0.45:
+        mult = rng.uniform(0, 0.4)
+    elif roll < 0.80:
+        mult = rng.uniform(0.4, 0.9)
+    elif roll < 0.94:
+        mult = rng.uniform(0.9, 1.8)
+    elif roll < 0.99:
+        mult = rng.uniform(1.8, 4)
+    elif roll < 0.999:
+        mult = rng.uniform(4, 15)
+    else:
+        mult = rng.uniform(15, 80)
+    return min(999_999, int(bet * mult))
 
 
 # -- Xù xì (kéo búa bao) -------------------------------------------------------
@@ -289,7 +323,7 @@ BAG_MAX = 20
 
 def fish_of(user: dict) -> dict:
     return user.setdefault("fish", {"rod": "tre", "rods": ["tre"], "bag": {},
-                                    "autosell": False, "last": 0,
+                                    "autosell": True, "last": 0, "locked": [],
                                     "army": [], "caught": 0})
 
 
@@ -315,10 +349,12 @@ def catch_fish(user: dict, now: float, rng=None) -> tuple[str | None, str | None
 
 
 def sell_fish(user: dict) -> int:
+    """Bán cá trong túi, né cá đã khóa (lock) như mẫu thật."""
     data = fish_of(user)
+    locked = set(data.get("locked", []))
     total = sum(FISH[k]["sell"] * int(q) for k, q in data["bag"].items()
-                if k in FISH)
-    data["bag"] = {}
+                if k in FISH and k not in locked)
+    data["bag"] = {k: q for k, q in data["bag"].items() if k in locked}
     if total:
         add_gold(user, total)
     return total
@@ -366,9 +402,14 @@ def week_key(now: datetime) -> str:
 def new_boss(now: datetime, rng=None) -> dict:
     rng = rng or random
     hp = rng.randint(8000, 15000)
+    element, weak, resist = rng.choice((
+        ("Fire", "Water", "Fire"), ("Water", "Lightning", "Water"),
+        ("Earth", "Wind", "Earth"), ("Wind", "Fire", "Wind")))
     return {"week": week_key(now), "name": rng.choice(BOSS_NAMES),
             "hp": hp, "max_hp": hp, "damage": {}, "killed_by": None,
-            "reward_pool": 200_000}
+            "atk": rng.randint(300, 600), "def": rng.randint(100, 250),
+            "element": element, "weak": weak, "resist": resist,
+            "reward_pool": rng.randint(1_000_000, 5_000_000)}
 
 
 def boss_hit(boss: dict, user: dict, now: float, rng=None) -> tuple[int, str | None]:

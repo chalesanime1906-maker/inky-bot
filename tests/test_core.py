@@ -236,8 +236,16 @@ def test_baucua_slot_cf_txx():
     assert gl.parse_cf_args(("6000", "ngua"), 5000)[2] is not None
     assert gl.parse_cf_args(("all",), 0)[2] is not None
     assert gl.parse_cf_args(("abc",), 5000)[2] is not None
-    dice, won = gl.txx_roll(11, random.Random(2))
-    assert won == (sum(dice) == 11)
+    # Slot mặt bầu cua: đôi x2, ba giống x10.
+    assert set(gl.SLOT_SYMBOLS) == set(gl.BAUCUA)
+    for _ in range(200):
+        reels, mult = gl.slot_spin(random.Random(_))
+        expected = 10 if len(set(reels)) == 1 else \
+            2 if len(set(reels)) == 2 else 0
+        assert mult == expected
+    # Txx một xúc xắc 1-6.
+    face, won = gl.txx_roll(6, random.Random(2))
+    assert 1 <= face <= 6 and won == (face == 6)
 
 
 def test_farm_fish_army_boss_pvp():
@@ -650,3 +658,71 @@ def test_blackjack_logic():
     # Bộ bài đủ 52 lá không trùng.
     deck = gl.bj_deck(random.Random(1))
     assert len(deck) == 52 and len(set(deck)) == 52
+
+
+def test_lixi_monopoly_give_cap_learned_rmbg():
+    import io as _io
+    import random as _r
+    from datetime import date as _date
+    from PIL import Image as _Image
+    from inky import games_logic as gl, neko_logic as nk
+    from inky.cogs_extra import add_learned_word, remove_background
+    from inky.store import MemoryStore
+    # Lì xì: tổng không vượt bao, phần đầu kỳ vọng lớn hơn phần sau.
+    for seed in range(50):
+        remaining, total = 10_000, 0
+        for i in range(30):
+            share = gl.lixi_share(remaining, i, _r.Random(seed * 31 + i))
+            assert 0 <= share <= remaining
+            remaining -= share
+            total += share
+        assert total <= 10_000
+    first = sum(gl.lixi_share(100_000, 0, _r.Random(i))
+                for i in range(200)) / 200
+    later = sum(gl.lixi_share(100_000, 5, _r.Random(i))
+                for i in range(200)) / 200
+    assert first > later
+    # Monopoly: kỳ vọng nhà cái < cược, không âm, trần 999999.
+    payouts = [gl.monopoly_payout(1000, _r.Random(i)) for i in range(4000)]
+    assert all(0 <= p <= 999_999 for p in payouts)
+    assert sum(payouts) / len(payouts) < 900
+    # Give trần nhận 100k/ngày, sang ngày mới reset.
+    sender = {"_id": "1", "gold": 500_000}
+    receiver = {"_id": "2", "gold": 0}
+    assert nk.transfer_gold(sender, receiver, 90_000,
+                            today=_date(2026, 12, 24)) is None
+    err = nk.transfer_gold(sender, receiver, 20_000,
+                           today=_date(2026, 12, 24))
+    assert err and "10,000" in err
+    assert nk.gold_of(receiver) == 90_000
+    assert nk.transfer_gold(sender, receiver, 20_000,
+                            today=_date(2026, 12, 25)) is None
+    # Thêm từ học: hợp lệ 2 âm tiết vào kho dùng ngay, sai dạng bị chặn.
+    store = MemoryStore()
+    assert add_learned_word(store, "Mèo Nổ") == "mèo nổ"
+    from inky import noi_tu as _nt
+    assert _nt.is_valid("mèo nổ")
+    # Dọn khỏi kho cache để test đếm kho gốc không lệch thứ tự chạy.
+    if "mèo nổ" in _nt.load_dict().get("mèo", []):
+        _nt.load_dict()["mèo"].remove("mèo nổ")
+    assert add_learned_word(store, "một") is None
+    assert add_learned_word(store, "ba từ này") is None
+    # Rmbg: nền trắng thành trong suốt, vật đỏ giữ alpha.
+    img = _Image.new("RGB", (40, 40), (255, 255, 255))
+    for x in range(15, 25):
+        for y in range(15, 25):
+            img.putpixel((x, y), (255, 0, 0))
+    buf = _io.BytesIO()
+    img.save(buf, "PNG")
+    out = _Image.open(_io.BytesIO(remove_background(buf.getvalue())))
+    assert out.mode == "RGBA"
+    assert out.getpixel((0, 0))[3] == 0
+    assert out.getpixel((20, 20))[3] == 255
+    # Fish autosell mặc định bật, bán né cá khóa.
+    user = {"_id": "9", "gold": 0}
+    data = gl.fish_of(user)
+    assert data["autosell"] is True
+    data["bag"] = {"ca_chep": 2, "ca_ro": 1}
+    data["locked"] = ["ca_chep"]
+    assert gl.sell_fish(user) == gl.FISH["ca_ro"]["sell"]
+    assert data["bag"] == {"ca_chep": 2}

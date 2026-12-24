@@ -211,6 +211,20 @@ class Games(commands.Cog):
                                self._lobby_timeout(kind,
                                                    lobby["channel_id"],
                                                    max(0, left)))
+        for record in self.store.list_all("lixi_events"):
+            if not record.get("done"):
+                self._schedule(
+                    f"lixi:{record['_id']}",
+                    self._lixi_timeout(
+                        record["_id"],
+                        float(record.get("deadline", 0)) - time.time()))
+        for record in self.store.list_all("anxin_requests"):
+            if not record.get("done"):
+                self._schedule(
+                    f"anxin:{record['_id']}",
+                    self._anxin_timeout(
+                        record["_id"],
+                        float(record.get("deadline", 0)) - time.time()))
         if not self._restored:
             self._restored = True
             self._restore_games()
@@ -321,7 +335,6 @@ class Games(commands.Cog):
                 description="Đã hết thời gian đặt cược. Đang lắc "
                             "bầu cua...",
                 color=TX_BLUE)
-            e.set_footer(text="Chờ mở từng con 1-2-3 • Bầu Cua")
             return e
         faces = " ".join(
             f"{self.em('yan12_' + c, guild)} **{gl.BAUCUA_LABELS[c]}**"
@@ -344,8 +357,6 @@ class Games(commands.Cog):
             value="Không spam bấm nút để tránh lập form làm độn "
                   "tiền cược!",
             inline=False)
-        e.set_footer(text="30 giây đặt cược • 10 giây cuối đếm từng "
-                          "số ở tin dưới • Bầu Cua Inky")
         return e
 
     def baucua_room_by_message(self, message_id):
@@ -550,32 +561,36 @@ class Games(commands.Cog):
         user, amount = await self._take_bet(ctx, cuoc)
         if user is None:
             return
+        self._save(user)
+        spin = " | ".join([self.em("yan14_baucua_roll", ctx.guild)] * 3)
+        e = discord.Embed(
+            title="Slot Game",
+            description=f"{ctx.author.mention} cược **{amount:,}** "
+                        f"{self.gold(ctx.guild)}\n## {spin}\nĐang quay...",
+            color=GREEN)
+        view = BoardView().set_board(e)
+        message = await ctx.send(view=view)
+        await asyncio.sleep(1.2)
         reels, mult = gl.slot_spin()
         payout = amount * mult
+        user = self._user(ctx.author.id)
         if payout:
             nk.add_gold(user, payout)
         self._save(user)
-        icons = " | ".join(self.em(f"yan5_{s}", ctx.guild)
-                            if s != "seven" else "7️⃣" for s in reels)
-        result = (f"{self.em('yan5_trophy', ctx.guild)} Thắng "
-                  f"**+{payout - amount:,}** {self.gold(ctx.guild)} "
-                  f"(x{mult})" if mult else
-                  f"{self.em('yan10_cross', ctx.guild)} Toạch **{amount:,}** "
-                  f"{self.gold(ctx.guild)}")
+        icons = " | ".join(self.em(f"yan12_{r}", ctx.guild) for r in reels)
+        result = (f"Bạn **TRÚNG x{mult}** ⇒ lụm **{payout:,}** "
+                  f"{self.gold(ctx.guild)}" if mult else
+                  f"Bạn thua **{amount:,}** {self.gold(ctx.guild)}")
         e = discord.Embed(
-            title=f"{self.em('yan5_star', ctx.guild)} Slot Inky",
-            description=f"## {icons}",
-            color=GREEN if mult else RED)
-        e.add_field(name="👤 Người quay", value=ctx.author.mention,
-                    inline=True)
-        e.add_field(name="💰 Cược",
-                    value=f"**{amount:,}** {self.gold(ctx.guild)}",
-                    inline=True)
-        e.add_field(name="🎁 Kết quả", value=result, inline=False)
-        e.add_field(name="👛 Số dư",
-                    value=f"**{nk.gold_of(user):,}** Gold", inline=True)
-        e.set_footer(text="3 giống nhau ăn đậm • Slot Inky")
-        await ctx.send(embed=e)
+            title="Slot Game",
+            description=f"{ctx.author.mention} cược **{amount:,}** "
+                        f"{self.gold(ctx.guild)}\n## {icons}\n{result}"
+                        "\nĐôi x2 • Ba giống x10",
+            color=GREEN)
+        try:
+            await message.edit(**board_kwargs(BoardView().set_board(e)))
+        except discord.HTTPException:
+            await ctx.send(view=BoardView().set_board(e))
 
     @commands.hybrid_command(name="cf", description="Lật xu Ngửa/Úp kiểu OwO")
     @discord.app_commands.describe(
@@ -616,25 +631,302 @@ class Games(commands.Cog):
         except discord.HTTPException:
             await ctx.send(final)
 
-    @commands.hybrid_command(name="txx", description="Đoán tổng 3 xúc xắc")
+    @commands.hybrid_command(name="txx", description="Đoán mặt 1 xúc xắc 1-6")
+    @discord.app_commands.describe(so="Mặt đoán 1-6", cuoc="Số Gold cược")
     async def txx(self, ctx, so: int, cuoc: int):
-        if not 3 <= so <= 18:
-            return await ctx.send("Đoán số từ 3 đến 18: `iy txx 11 1000`")
-        user, amount = await self._take_bet(ctx, cuoc)
+        # Mẫu thật: iytxx <mặt> <cược>; gõ ngược <cược> <mặt> cũng nhận
+        # khi số đầu > 6 và số sau là mặt hợp lệ.
+        face_guess, bet = so, cuoc
+        if so > 6 and 1 <= cuoc <= 6:
+            face_guess, bet = cuoc, so
+        if not 1 <= face_guess <= 6:
+            return await ctx.send(
+                "Đoán mặt từ 1 đến 6: `iytxx 6 1000`")
+        user, amount = await self._take_bet(ctx, bet)
         if user is None:
             return
-        dice, won = gl.txx_roll(so)
-        if won:
-            nk.add_gold(user, amount * 11)
         self._save(user)
-        faces = " ".join(self.em(f"yan12_dice{d}", ctx.guild) for d in dice)
-        await ctx.send(
-            f"{self.em('yan5_dice', ctx.guild)} {faces} = **{sum(dice)}** "
-            f"(cậu đoán {so})\n{ctx.author.mention} "
-            + (f"trúng! Thắng **+{amount * 10:,}** {self.gold(ctx.guild)}"
-               if won else
-               f"toạch **{amount:,}** {self.gold(ctx.guild)}")
-            + f" • Số dư **{nk.gold_of(user):,}** Gold")
+        roll = self.em("yan13_dice", ctx.guild)
+        message = await ctx.send(
+            f"{roll} {ctx.author.mention} đã cược **{amount:,}** "
+            f"{self.gold(ctx.guild)} và chọn mặt **{face_guess}**. "
+            "Đang tung xúc xắc...")
+        await asyncio.sleep(1.2)
+        face, won = gl.txx_roll(face_guess)
+        user = self._user(ctx.author.id)
+        if won:
+            nk.add_gold(user, amount * 6)
+        self._save(user)
+        final = (f"{self.em(f'yan12_dice{face}', ctx.guild)} Xúc xắc ra "
+                 f"mặt **{face}**! {ctx.author.mention} "
+                 + (f"đã thắng **{amount * 6:,}** {self.gold(ctx.guild)} "
+                    f"(lời +{amount * 5:,})" if won else
+                    f"đã thua **{amount:,}** {self.gold(ctx.guild)}"))
+        try:
+            await message.edit(content=final)
+        except discord.HTTPException:
+            await ctx.send(final)
+
+    # -- Lì xì ---------------------------------------------------------------------
+    @commands.hybrid_command(name="lixi", description="Tung bao lì xì 1 phút")
+    @discord.app_commands.describe(amount="Tổng Gold trong bao, tối đa 250,000")
+    async def lixi(self, ctx, amount: int):
+        user = self._user(ctx.author.id)
+        value, error = parse_amount(amount, nk.gold_of(user),
+                                    maximum=gl.LIXI_MAX)
+        if error:
+            return await ctx.send(error, ephemeral=True)
+        nk.add_gold(user, -value)
+        self._save(user)
+        deadline = time.time() + gl.LIXI_SECONDS
+        view = LixiView(self, board=self.lixi_board(
+            ctx.author.id, value, deadline, ctx.guild))
+        message = await ctx.send(view=view)
+        self.store.put("lixi_events", str(message.id), {
+            "owner": ctx.author.id, "total": value, "remaining": value,
+            "claimed": {}, "channel_id": ctx.channel.id,
+            "deadline": deadline, "done": False})
+        self._schedule(f"lixi:{message.id}",
+                       self._lixi_timeout(str(message.id),
+                                          gl.LIXI_SECONDS))
+        if ctx.interaction:
+            await ctx.send(
+                f"Bạn đã tung bao lì xì trị giá {value:,} "
+                f"{self.gold(ctx.guild)}", ephemeral=True)
+
+    def lixi_board(self, owner_id, total, deadline, guild=None,
+                   claimed_count=None, done=False):
+        if done:
+            text = (f"Sự kiện lì xì của <@{owner_id}> đã kết thúc! "
+                    f"Có {claimed_count or 0} người đã nhận lì xì")
+        else:
+            text = (f"<@{owner_id}> đã tung bao lì xì, hãy mau vào nhận "
+                    f"lì xì nào! {self.em('yan16_lixi', guild)}\n"
+                    "Nhấn nút dưới đây để nhận.\n"
+                    f"Thời gian còn lại: <t:{int(deadline)}:R>")
+        return discord.Embed(description=text, color=RED)
+
+    async def lixi_claim(self, interaction):
+        await self._ack(interaction)
+        record = self.store.get("lixi_events",
+                                str(interaction.message.id))
+        if not record or record.get("done") \
+                or time.time() >= float(record.get("deadline", 0)):
+            return await self._ephemeral(
+                interaction, "Bao lì xì này kết thúc rồi.")
+        uid = interaction.user.id
+        if uid == record["owner"]:
+            return await self._ephemeral(
+                interaction,
+                "Bạn không thể tự nhận lì xì của chính mình!")
+        claimed = record.setdefault("claimed", {})
+        if str(uid) in claimed:
+            return await self._ephemeral(
+                interaction, "Bạn nhận lì xì này rồi, mỗi người 1 lần thôi!")
+        share = gl.lixi_share(record["remaining"], len(claimed))
+        if share <= 0:
+            return await self._ephemeral(
+                interaction, "Bao lì xì hết Gold rồi!")
+        record["remaining"] = int(record["remaining"]) - share
+        claimed[str(uid)] = share
+        self.store.put("lixi_events", str(interaction.message.id), record)
+        user = self._user(uid)
+        nk.add_gold(user, share)
+        self._save(user)
+        await self._ephemeral(
+            interaction,
+            f"{self.em('yan16_lixi', interaction.guild)} Bạn nhận được "
+            f"**{share:,}** {self.gold(interaction.guild)} từ bao lì xì! "
+            f"Số dư **{nk.gold_of(user):,}** Gold.")
+
+    async def _lixi_timeout(self, message_id, delay):
+        await asyncio.sleep(max(0, delay))
+        record = self.store.get("lixi_events", message_id)
+        if not record or record.get("done"):
+            return
+        record["done"] = True
+        self.store.put("lixi_events", message_id, record)
+        channel = await self._fetch_channel(record["channel_id"])
+        if channel is None:
+            return
+        try:
+            msg = await channel.fetch_message(int(message_id))
+            view = LixiView(self, board=self.lixi_board(
+                record["owner"], record["total"], record["deadline"],
+                channel.guild,
+                claimed_count=len(record.get("claimed", {})), done=True))
+            await msg.edit(**board_kwargs(view.disable_all()))
+        except discord.HTTPException:
+            pass
+
+    # -- Monopoly ------------------------------------------------------------------
+    @commands.hybrid_command(
+        name="monopoly", aliases=["mnpl"],
+        description="Monopoly quay 6 số nhận Gold")
+    async def monopoly(self, ctx, cuoc: int):
+        if cuoc < gl.MONOPOLY_MIN:
+            return await ctx.send(
+                "Số cược không hợp lệ. Số cược tối thiểu là 100 gold.")
+        user, amount = await self._take_bet(
+            ctx, cuoc) if cuoc <= gl.MONOPOLY_MAX else (None, None)
+        if cuoc > gl.MONOPOLY_MAX:
+            return await ctx.send(
+                f"Cược tối đa {gl.MONOPOLY_MAX:,} Gold thôi.")
+        if user is None:
+            return
+        self._save(user)
+        spin = " ".join(random.choice(
+            ["0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣",
+             "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"]) for _ in range(6))
+        message = await ctx.send(
+            f"{ctx.author.mention} đã cược **{amount:,}** để chơi Monopoly")
+        await asyncio.sleep(0.8)
+        try:
+            await message.edit(
+                content=f"{spin} {self.gold(ctx.guild)}")
+        except discord.HTTPException:
+            pass
+        await asyncio.sleep(1.2)
+        payout = gl.monopoly_payout(amount)
+        user = self._user(ctx.author.id)
+        if payout:
+            nk.add_gold(user, payout)
+        self._save(user)
+        faces = ["0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣",
+                 "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"]
+        shown = " ".join(faces[int(d)] for d in f"{payout:06d}")
+        final = (f"{shown} {self.gold(ctx.guild)}\n"
+                 f"{ctx.author.mention} nhận **{payout:,}** "
+                 f"{self.gold(ctx.guild)}"
+                 + (f" (lời +{payout - amount:,})" if payout > amount
+                    else f" (lỗ {amount - payout:,})" if payout < amount
+                    else " (hòa vốn)"))
+        try:
+            await message.edit(content=final)
+        except discord.HTTPException:
+            await ctx.send(final)
+
+    # -- Ăn xin ----------------------------------------------------------------------
+    @commands.hybrid_command(
+        name="anxin", description="Xin Gold/ticket của người khác")
+    @discord.app_commands.describe(
+        member="Người bị xin", loai="gold hoặc ticket",
+        amount="Số muốn xin")
+    @discord.app_commands.choices(loai=[
+        discord.app_commands.Choice(name="Gold", value="gold"),
+        discord.app_commands.Choice(name="Ticket", value="ticket")])
+    async def anxin(self, ctx, member: discord.Member = None,
+                    loai: str = "gold", amount: int = 0):
+        if member is None:
+            return await ctx.send("Bạn cần tag người muốn xin!")
+        if member.id == ctx.author.id:
+            return await ctx.send("Bro ăn xin chính bản thân mình à?")
+        if member.bot:
+            return await ctx.send("Bot không có Gold cho xin đâu.")
+        kind = loai.strip().lower()
+        if kind not in ("gold", "ticket") or amount <= 0:
+            return await ctx.send(
+                "Cú pháp: `iyanxin @user gold 1000` hoặc "
+                "`iyanxin @user ticket 1`")
+        unit = self.gold(ctx.guild) if kind == "gold" else \
+            self.em("yan12_ticket", ctx.guild)
+        e = discord.Embed(
+            title="🙏 Ăn Xin",
+            description=f"{ctx.author.mention} xin {member.mention} "
+                        f"**{amount:,}** {unit}.\n"
+                        f"{member.mention} đồng ý không? (60 giây)",
+            color=YELLOW)
+        view = AnxinView(self, board=e)
+        message = await ctx.send(view=view)
+        self.store.put("anxin_requests", str(message.id), {
+            "asker": ctx.author.id, "target": member.id, "kind": kind,
+            "amount": amount, "channel_id": ctx.channel.id,
+            "deadline": time.time() + 60, "done": False})
+        self._schedule(f"anxin:{message.id}",
+                       self._anxin_timeout(str(message.id), 60))
+
+    async def anxin_answer(self, interaction, accepted: bool):
+        await self._ack(interaction)
+        record = self.store.get("anxin_requests",
+                                str(interaction.message.id))
+        if not record or record.get("done"):
+            return await self._ephemeral(
+                interaction, "Lời xin này kết thúc rồi.")
+        if interaction.user.id != record["target"]:
+            return await self._ephemeral(
+                interaction, "Chỉ người bị xin mới bấm được.")
+        record["done"] = True
+        self.store.put("anxin_requests",
+                       str(interaction.message.id), record)
+        asker, target = record["asker"], record["target"]
+        amount, kind = int(record["amount"]), record["kind"]
+        unit = self.gold(interaction.guild) if kind == "gold" else \
+            self.em("yan12_ticket", interaction.guild)
+        if not accepted:
+            text = (f"{self.em('yan10_cross', interaction.guild)} "
+                    f"<@{target}> từ chối cho <@{asker}> "
+                    f"**{amount:,}** {unit}.")
+            color = RED
+        else:
+            giver, receiver = self._user(target), self._user(asker)
+            if kind == "gold":
+                # Ăn xin không tính trần give/ngày: chuyển thẳng nếu đủ.
+                error = None
+                if nk.gold_of(giver) < amount:
+                    error = (f"<@{target}> chỉ có "
+                             f"{nk.gold_of(giver):,} Gold, không đủ cho.")
+                else:
+                    nk.add_gold(giver, -amount)
+                    nk.add_gold(receiver, amount)
+            else:
+                have = int(giver.get("ticket_neko",
+                                     giver.get("tickets", 0)) or 0)
+                if have < amount:
+                    error = f"<@{target}> chỉ có {have:,} ticket."
+                else:
+                    giver["ticket_neko"] = have - amount
+                    receiver["ticket_neko"] = int(
+                        receiver.get("ticket_neko",
+                                     receiver.get("tickets", 0)) or 0) \
+                        + amount
+                    error = None
+            if error:
+                text = (f"{self.em('yan10_cross', interaction.guild)} "
+                        f"{error}")
+                color = RED
+            else:
+                self._save(giver)
+                self._save(receiver)
+                text = (f"{self.em('yan10_tick', interaction.guild)} "
+                        f"<@{target}> đã cho <@{asker}> "
+                        f"**{amount:,}** {unit}!")
+                color = GREEN
+        e = discord.Embed(title="🙏 Ăn Xin", description=text, color=color)
+        view = AnxinView(self, board=e)
+        await self._edit(interaction,
+                         **board_kwargs(view.disable_all()))
+
+    async def _anxin_timeout(self, message_id, delay):
+        await asyncio.sleep(max(0, delay))
+        record = self.store.get("anxin_requests", message_id)
+        if not record or record.get("done"):
+            return
+        record["done"] = True
+        self.store.put("anxin_requests", message_id, record)
+        channel = await self._fetch_channel(record["channel_id"])
+        if channel is None:
+            return
+        try:
+            msg = await channel.fetch_message(int(message_id))
+            e = discord.Embed(
+                title="🙏 Ăn Xin",
+                description=f"⏰ Hết 60 giây, <@{record['target']}> "
+                            "không trả lời lời xin.",
+                color=YELLOW)
+            view = AnxinView(self, board=e)
+            await msg.edit(**board_kwargs(view.disable_all()))
+        except discord.HTTPException:
+            pass
 
     # -- Xù xì (kéo búa bao) -------------------------------------------------------
     @commands.hybrid_command(
@@ -666,7 +958,6 @@ class Games(commands.Cog):
                         value="Chỉ người gọi lệnh được chọn. Bấm "
                               "**Búa / Kéo / Bao** bên dưới!",
                         inline=False)
-            e.set_footer(text="Thắng x2 • Hòa hoàn vốn • Xù Xì Inky")
             view = XuxiView(self, ctx.author.id, cuoc, board=e)
             seconds = gl.XUXI_SECONDS
         else:
@@ -679,7 +970,6 @@ class Games(commands.Cog):
                               "bấm chọn sau để phân thắng thua. "
                               "Không cược Gold.",
                         inline=False)
-            e.set_footer(text="Hết 2 phút không ai đấu thì hủy • Xù Xì")
             view = XuxiView(self, ctx.author.id, 0, board=e)
             seconds = 120
         view.message = await ctx.send(view=view)
@@ -767,7 +1057,6 @@ class Games(commands.Cog):
                         inline=True)
             e.add_field(name="💰 Mức cược", value=f"**{bet:,}**",
                         inline=True)
-            e.set_footer(text="Xù Xì 1vs1 với Bot • Inky")
             done_view = XuxiView(self, owner, bet, board=e)
             return await self._edit(
                 interaction, **board_kwargs(done_view.disable_all()))
@@ -806,7 +1095,6 @@ class Games(commands.Cog):
         e.add_field(name=f"<@{uid}> chọn",
                     value=f"{gl.XUXI_EMOJI[choice]} "
                           f"**{gl.XUXI_LABELS[choice]}**", inline=True)
-        e.set_footer(text="Xù Xì đấu người • Inky")
         done_view = XuxiView(self, owner, 0, board=e)
         await self._edit(interaction,
                          **board_kwargs(done_view.disable_all()))
@@ -865,8 +1153,6 @@ class Games(commands.Cog):
         e.add_field(name="💰 Cược giữ",
                     value=f"**{game['bet']:,}** {self.gold(guild)}",
                     inline=True)
-        e.set_footer(text="Thắng x2 • Blackjack x2.5 • Hòa hoàn vốn "
-                          "• Dealer rút tới ≥17")
         return e
 
     async def _bj_timeout(self, message_id, delay):
@@ -1032,8 +1318,11 @@ class Games(commands.Cog):
             inline=False)
         channel = guild.get_channel(lobby["channel_id"]) if guild else None
         where = f"#{channel.name}" if channel else "kênh này"
-        e.set_footer(text=f"Phòng tự đóng sau {minutes} phút • {label} "
-                          f"• Kênh: {where}")
+        e.add_field(
+            name="​",
+            value=f"*Phòng tự đóng sau {minutes} phút • {label} "
+                  f"• Kênh: {where}*",
+            inline=False)
         return e
 
     def ek_lobby_embed(self, lobby, guild=None):
@@ -1134,9 +1423,11 @@ class Games(commands.Cog):
                     value="Ván 1v1 đầu hàng/AFK: không thưởng, "
                           "chỉ ghi thống kê.",
                     inline=False)
-        e.set_footer(text="Xem bài/Đánh bài riêng tư • Bỏ cuộc phạt "
-                          "2,000 Gold + cấm 5 phút • "
-                          "iymeono stop dừng khẩn")
+        e.add_field(
+            name="📌 Lưu ý",
+            value="Xem bài/Đánh bài riêng tư • Bỏ cuộc phạt "
+                  "2,000 Gold + cấm 5 phút • `iymeono stop` dừng khẩn",
+            inline=False)
         return e
 
     async def _ek_begin(self, channel, players, host=None):
@@ -1481,8 +1772,6 @@ class Games(commands.Cog):
                     value=(crops or "*(trống)*")
                           + "\n`iy farm sell` bán hết",
                     inline=True)
-        e.set_footer(text="Thu hoạch trước khi cây héo • "
-                          "Shop đổi mới mỗi giờ • Nông trại Inky")
         return e
 
     @commands.hybrid_group(name="farm", description="Trồng trọt kiếm Gold",
@@ -1510,9 +1799,12 @@ class Games(commands.Cog):
                       f" • ⏳ Lớn {self._grow_text(crop['grow'])}"
                       f" • 🧺 Bán {crop['sell']:,}/cái x{crop['yield']}",
                 inline=False)
-        e.set_footer(text=f"Refresh shop {gl.FARM_REFRESH_COST:,} Gold "
-                          "• Cửa hàng Inky")
         return e
+
+
+    @farm.command(name="help", description="Hướng dẫn nông trại/câu cá/boss 9 trang")
+    async def farm_help(self, ctx):
+        await ctx.send(view=FarmHelpView(self, 0))
 
     @farm.command(name="shop", description="Shop hạt đổi mới mỗi giờ")
     async def farm_shop(self, ctx):
@@ -1756,33 +2048,66 @@ class Games(commands.Cog):
                        f"**{fish['label']}** (sức mạnh {fish['power']}), "
                        f"{tail}.")
 
-    @fish.command(name="bag", description="Xem túi cá")
+    @fish.command(name="bag", aliases=["inv"], description="Xem kho cá")
     async def fish_bag(self, ctx):
         user = self._user(ctx.author.id)
         data = gl.fish_of(user)
+        locked = set(data.get("locked", []))
         lines = [f"{self.em('yan5_fish', ctx.guild)} "
                  f"**{gl.FISH[k]['label']}** x{q} — bán "
                  f"{gl.FISH[k]['sell']:,}/con • sức mạnh "
                  f"{gl.FISH[k]['power']}"
+                 + (" 🔒 đã khóa" if k in locked else "")
                  for k, q in data["bag"].items() if q]
         e = discord.Embed(
-            title=f"{self.em('yan12_bag', ctx.guild)} Túi cá của "
-                  f"{ctx.author.display_name}",
+            title="📦 Kho Cá — Fish Inventory",
+            description=("Auto-sell: "
+                         + (f"{self.em('yan10_tick', ctx.guild)} **Bật**"
+                            if data.get("autosell") else
+                            f"{self.em('yan10_cross', ctx.guild)} **Tắt**")
+                         + " (`iy fish autosell on/off`)"),
             color=BLUE)
-        e.add_field(name="🐟 Cá trong túi",
-                    value="\n".join(lines) or "*(Túi trống — gõ "
-                          "`iy fish` câu cá nhé)*",
+        e.add_field(name="🐟 Cá trong kho",
+                    value="\n".join(lines) or "*(Kho trống — gõ "
+                          "`iy fish` câu cá nhé. Muốn giữ cá cho đội "
+                          "thì tắt autosell trước)*",
                     inline=False)
         e.add_field(name="🎣 Cần câu",
                     value=f"**{gl.RODS[data['rod']]['label']}**",
                     inline=True)
-        e.add_field(name="💰 Autosell",
-                    value=f"**{'bật' if data.get('autosell') else 'tắt'}**"
-                          " (`iy fish autosell`)",
-                    inline=True)
-        e.set_footer(text="iy fish sell bán hết • iy army add <cá> "
-                          "cho vào đội")
         await ctx.send(embed=e)
+
+    @fish.command(name="lock", description="Khóa cá khỏi bị bán")
+    async def fish_lock(self, ctx, ca: str):
+        user = self._user(ctx.author.id)
+        data = gl.fish_of(user)
+        locked = set(data.get("locked", []))
+        if ca == "all":
+            locked |= {k for k, q in data["bag"].items() if q}
+        elif ca in gl.FISH:
+            locked.add(ca)
+        else:
+            return await ctx.send("Cá: " + " ".join(
+                f"`{k}`" for k in gl.FISH) + " hoặc `all`")
+        data["locked"] = sorted(locked)
+        self._save(user)
+        await ctx.send(f"🔒 Đã khóa: {', '.join(sorted(locked)) or '—'}")
+
+    @fish.command(name="unlock", description="Mở khóa cá")
+    async def fish_unlock(self, ctx, ca: str):
+        user = self._user(ctx.author.id)
+        data = gl.fish_of(user)
+        locked = set(data.get("locked", []))
+        if ca == "all":
+            locked = set()
+        elif ca in gl.FISH:
+            locked.discard(ca)
+        else:
+            return await ctx.send("Cá: " + " ".join(
+                f"`{k}`" for k in gl.FISH) + " hoặc `all`")
+        data["locked"] = sorted(locked)
+        self._save(user)
+        await ctx.send(f"🔓 Còn khóa: {', '.join(sorted(locked)) or '—'}")
 
     @fish.command(name="sell", description="Bán hết cá trong túi")
     async def fish_sell(self, ctx):
@@ -1796,10 +2121,16 @@ class Games(commands.Cog):
                        f"Số dư **{nk.gold_of(user):,}** Gold.")
 
     @fish.command(name="autosell", description="Bật/tắt tự bán cá")
-    async def fish_autosell(self, ctx):
+    async def fish_autosell(self, ctx, trang_thai: str = ""):
         user = self._user(ctx.author.id)
         data = gl.fish_of(user)
-        data["autosell"] = not data.get("autosell")
+        state = trang_thai.strip().lower()
+        if state in ("on", "bat", "bật"):
+            data["autosell"] = True
+        elif state in ("off", "tat", "tắt"):
+            data["autosell"] = False
+        else:
+            data["autosell"] = not data.get("autosell")
         self._save(user)
         await ctx.send(f"Autosell: **{'bật' if data['autosell'] else 'tắt'}**"
                        " — câu được cá là bán luôn lấy Gold.")
@@ -1811,21 +2142,31 @@ class Games(commands.Cog):
         member = member or ctx.author
         user = self._user(member.id)
         data = gl.fish_of(user)
-        lines = [f"{i + 1}. {self.em('yan5_fish', ctx.guild)} "
-                 f"**{gl.FISH[k]['label']}** "
-                 f"(sức mạnh {gl.FISH[k]['power']})"
-                 for i, k in enumerate(data["army"])]
+        slots = []
+        for i in range(5):
+            if i < len(data["army"]):
+                k = data["army"][i]
+                slots.append(
+                    f"{i + 1}. {self.em('yan5_fish', ctx.guild)} "
+                    f"**{gl.FISH[k]['label']}** — ⚔️ {gl.FISH[k]['power']} "
+                    f"ATK | ❤️ {gl.FISH[k]['power'] * 10} HP")
+            else:
+                slots.append(f"{i + 1}. 🟧 Slot trống")
+        power = gl.army_power(user)
         e = discord.Embed(
-            title=f"{self.em('yan5_shield', ctx.guild)} Đội cá của "
-                  f"{member.display_name}",
-            color=PURPLE)
-        e.add_field(name=f"🐟 Đội hình ({len(lines)}/5)",
-                    value="\n".join(lines) or "*(Chưa có cá trong đội)*",
+            title=f"⚔️ ĐỘI QUÂN CỦA {member.display_name.upper()} "
+                  "[ĐỘI 1/3]",
+            color=BLUE)
+        e.set_thumbnail(url=member.display_avatar.url)
+        e.add_field(name="🐟 Đội hình", value="\n".join(slots),
                     inline=False)
-        e.add_field(name="⚔️ Tổng sức mạnh",
-                    value=f"**{gl.army_power(user)}**", inline=True)
-        e.set_footer(text="iy army add <cá> • iy army remove <cá> "
-                          "• tối đa 5 con")
+        e.add_field(name="Tổng Lực Chiến (Đội 1)",
+                    value=f"⚔️ **{power}** ATK | ❤️ **{power * 10}** HP",
+                    inline=True)
+        e.add_field(name="Thành tích Boss",
+                    value=f"**{int(user.get('boss_wins', 0))}W / "
+                          f"{int(user.get('boss_losses', 0))}L**",
+                    inline=True)
         await ctx.send(embed=e)
 
     @army.command(name="add", description="Cho cá vào đội")
@@ -1865,21 +2206,33 @@ class Games(commands.Cog):
         boss = self._boss()
         top = sorted(boss["damage"].items(),
                      key=lambda kv: -int(kv[1]))[:5]
+        pool = int(boss.get("reward_pool", 0))
+        pct = min(100, pool * 100 // 5_000_000)
+        bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
         e = discord.Embed(
-            title=f"{self.em('yan5_shark', ctx.guild)} Boss tuần: "
-                  f"{boss['name']}",
+            title="🐉 Boss Hôm Nay",
             description=(f"{self.em('yan5_trophy', ctx.guild)} Đã bị hạ "
                          f"bởi <@{boss['killed_by']}>."
                          if boss.get("killed_by") else
                          "Tập hợp đội cá, hạ boss chia quỹ thưởng!"),
-            color=RED)
-        e.add_field(name="❤️ HP",
-                    value=f"**{boss['hp']:,}/{boss['max_hp']:,}**",
-                    inline=True)
-        e.add_field(name="💰 Quỹ thưởng",
-                    value=f"**{boss['reward_pool']:,}** "
-                          f"{self.gold(ctx.guild)} chia theo sát thương",
-                    inline=True)
+            color=ORANGE)
+        e.add_field(
+            name="Boss",
+            value=f"**{boss['name']}**\nHP **{boss['hp']:,}/"
+                  f"{boss['max_hp']:,}** | ATK **{boss.get('atk', 450)}** "
+                  f"| DEF **{boss.get('def', 150)}** | Element: "
+                  f"**{boss.get('element', 'Fire')}**",
+            inline=False)
+        e.add_field(
+            name="Quỹ Gold Server",
+            value=f"{bar} **{pool:,} / 5,000,000 ({pct}%)** "
+                  f"{self.gold(ctx.guild)} chia theo sát thương",
+            inline=False)
+        e.add_field(
+            name="Điểm yếu / Kháng",
+            value=f"Yếu: **{boss.get('weak', 'Water')} (+50% DMG)** • "
+                  f"Kháng: **{boss.get('resist', 'Fire')} (-30% DMG)**",
+            inline=False)
         if top:
             e.add_field(
                 name="🏆 Top sát thương",
@@ -1887,8 +2240,6 @@ class Games(commands.Cog):
                     f"**{i}.** <@{uid}> — {int(dmg):,} sát thương"
                     for i, (uid, dmg) in enumerate(top, 1)),
                 inline=False)
-        e.set_footer(text="iy boss fight đánh boss • sức mạnh đội cá "
-                          "quyết định")
         await ctx.send(embed=e)
 
     @boss.command(name="fight", description="Đánh boss tuần")
@@ -1908,6 +2259,7 @@ class Games(commands.Cog):
             lines = []
             for uid, gold in rewards.items():
                 winner = self._user(int(uid))
+                winner["boss_wins"] = int(winner.get("boss_wins", 0)) + 1
                 nk.add_gold(winner, gold)
                 self._save(winner)
                 lines.append(f"<@{uid}> +**{gold:,}** {self.gold(ctx.guild)}")
@@ -2568,7 +2920,6 @@ class Games(commands.Cog):
                     value="\n".join(f"• <@{uid}>"
                                      for uid in game["alive"]),
                     inline=False)
-        e.set_footer(text=f"Vote {game['vote_seconds']} giây • Spyfall")
         await channel.send(view=SpyView(
             self, channel.id, game["alive"], guild=channel.guild,
             show_guess=(game["mode"] != "csbd1"), board=e))
@@ -3412,6 +3763,165 @@ class MineCashoutView(discord.ui.View):
         await self.cog.mine_cashout(interaction, self.game_id)
 
 
+class LixiView(BoardView):
+    """Bao lì xì: nút blurple chỉ emoji nohu gốc trong container,
+    custom_id cố định, trạng thái tra store theo message_id."""
+
+    def __init__(self, cog, board=None):
+        super().__init__(timeout=None)
+        self.cog = cog
+        raw = cog.em("yan16_nohu") if cog else ""
+        button = discord.ui.Button(
+            style=discord.ButtonStyle.primary,
+            emoji=(discord.PartialEmoji.from_str(raw)
+                   if raw.startswith("<") else "🧧"),
+            custom_id="inky_lixi:claim")
+        button.callback = self._claim
+        self.set_board(board, rows=[[button]])
+
+    async def _claim(self, interaction):
+        await self.cog.lixi_claim(interaction)
+
+
+class AnxinView(BoardView):
+    """Lời xin Gold/ticket: Đồng ý/Từ chối trong container, chỉ
+    người bị xin bấm được, trạng thái tra store theo message_id."""
+
+    def __init__(self, cog, board=None):
+        super().__init__(timeout=None)
+        self.cog = cog
+        yes = discord.ui.Button(
+            label="Đồng ý", style=discord.ButtonStyle.success,
+            custom_id="inky_anxin:yes")
+        no = discord.ui.Button(
+            label="Từ chối", style=discord.ButtonStyle.danger,
+            custom_id="inky_anxin:no")
+        yes.callback = self._make(True)
+        no.callback = self._make(False)
+        self.set_board(board, rows=[[yes, no]])
+
+    def _make(self, accepted):
+        async def callback(interaction):
+            await self.cog.anxin_answer(interaction, accepted)
+        return callback
+
+
+FARM_HELP_PAGES = [
+    ("🌾 Nông Trại", ORANGE,
+     "`iyfarm` xem vườn • `iy farm shop` shop hạt đổi mỗi giờ • "
+     "`iy farm buy <1-4> <số>` mua hạt • `iy farm plant <hạt>` trồng • "
+     "`iy farm harvest` thu hoạch • `iy farm sell` bán nông sản • "
+     "`iy farm land` mua đất 1 ticket/ô (3 → tối đa 10 ô) • "
+     "`iycraft <cần>` chế cần câu • `iy farm help` bảng này."),
+    ("🌱 Trồng & Thu Hoạch", ORANGE,
+     "Cây chín thì thu hoạch; để quá lâu cây héo mất trắng. "
+     "Cây quả/củ bán lấy Gold và có thể rơi Giun làm mồi câu. "
+     "Cây gỗ thu Gỗ để chế cần câu tốt hơn. "
+     "Nhổ cây bằng `iy farm uproot <ô>` (không hoàn hạt)."),
+    ("🌰 Bảng Hạt Giống", ORANGE,
+     "Lúa 100g/10p bán 160 • Cà chua 800g/2h bán 500x3 • "
+     "Cà rốt 2,000g/6h bán 4,200 • Dâu 10,000g/24h bán 6,000x5 • "
+     "Gỗ thường 500/30p • Gỗ sồi 3,000/4h • Gỗ lim 15,000/12h • "
+     "Gỗ thần 50,000/48h. Shop hiện 4 món ngẫu nhiên mỗi giờ, "
+     "refresh 10,000 Gold."),
+    ("✨ Chất Lượng & Đào", ORANGE,
+     "Thu hoạch ra chất lượng: Thường 55% x1 • Tốt 25% x1.5 • "
+     "Cao cấp 15% x2 • Siêu hiếm 5% x3.5. Rơi Giun theo chất lượng "
+     "30/15/5/1%. Xẻng đào trượt 40/30/23/10% theo cấp; "
+     "Máy đào giá 1 Ticket đào bền hơn."),
+    ("🎣 Câu Cá", BLUE,
+     "`iycraft <1-4>` chế cần: thường 5 / tốt 15 / cao cấp 40 / "
+     "huyền thoại 100 lượt. `iyfish` câu cá (cần cần + mồi) • "
+     "`iy fish inv` kho cá • `iy fish lock <cá/all>` khóa cá • "
+     "`iy fish unlock <cá/all>` mở khóa • `iy fish sell` bán né cá "
+     "khóa • `iy fish autosell on/off` tự bán khi câu (mặc định bật)."),
+    ("🐟 Bảng Cá", BLUE,
+     "Giày rách 10g • Cá thường 300g • Cá nhiệt đới 1,500g • "
+     "Cá nóc vàng 8,000g • Cá voi xanh 50,000g • "
+     "Rương kho báu 100,000g (5% với giun siêu hiếm). "
+     "Cá mạnh cho vào đội đánh boss/PvP, nhớ tắt autosell và khóa "
+     "cá muốn giữ."),
+    ("⚔️ Đội Quân Cá", BLUE,
+     "`iyarmy` xem đội đang kích hoạt (3 đội hình, 5 slot) • "
+     "đổi đội phí 20,000 Gold • `iy army add <cá>` thêm cá từ kho • "
+     "`iy army remove <cá>` rút cá về kho • cho cá ăn buff HP/ATK, "
+     "chữa lành cá trọng thương trước khi đánh boss."),
+    ("🐉 World Boss", ORANGE,
+     "Quỹ Gold Server 1M–5M sinh mỗi kỳ, thắng trừ quỹ, quỹ cạn "
+     "thưởng 1,000. `iyboss` xem boss/quỹ/điểm yếu • "
+     "`iy boss fight` đánh boss bằng đội cá, chia thưởng theo "
+     "sát thương."),
+    ("🥊 PvP Arena", PURPLE,
+     "`iypvp @user` thách đấu đội cá nhận EXP & Elo Rating • "
+     "`iypvptop` top Elo • `iypvpinfo` hồ sơ PvP. "
+     "Đội cá càng mạnh, Elo càng cao thì cửa thắng càng lớn."),
+]
+
+
+def farm_help_embed(page: int) -> discord.Embed:
+    page = max(0, min(page, len(FARM_HELP_PAGES) - 1))
+    title, color, body = FARM_HELP_PAGES[page]
+    e = discord.Embed(
+        title=title,
+        description=body + f"\n\nTrang {page + 1}/"
+                           f"{len(FARM_HELP_PAGES)}",
+        color=color)
+    return e
+
+
+class FarmHelpView(BoardView):
+    """Farm help 9 trang, nút ◀ ▶ trong container; trang đầu bỏ ◀,
+    trang cuối bỏ ▶ như mẫu. custom_id chứa trang đích nên bảng cũ
+    bấm tiếp được sau restart qua DynamicItem."""
+
+    def __init__(self, cog, page=0):
+        super().__init__(timeout=None)
+        self.cog, self.page = cog, page
+        buttons = []
+        if page > 0:
+            prev = discord.ui.Button(
+                label="◀", style=discord.ButtonStyle.secondary,
+                custom_id=f"inky_farmhelp:{page - 1}")
+            prev.callback = self._make(page - 1)
+            buttons.append(prev)
+        if page < len(FARM_HELP_PAGES) - 1:
+            nxt = discord.ui.Button(
+                label="▶", style=discord.ButtonStyle.secondary,
+                custom_id=f"inky_farmhelp:{page + 1}")
+            nxt.callback = self._make(page + 1)
+            buttons.append(nxt)
+        self.set_board(farm_help_embed(page), rows=[buttons])
+
+    def _make(self, page):
+        async def callback(interaction):
+            await interaction.response.defer()
+            view = FarmHelpView(self.cog, page)
+            await interaction.edit_original_response(
+                **board_kwargs(view))
+        return callback
+
+
+class FarmHelpButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_farmhelp:(?P<page>[0-9]+)"):
+    def __init__(self, page):
+        super().__init__(discord.ui.Button(
+            label="▶", style=discord.ButtonStyle.secondary,
+            custom_id=f"inky_farmhelp:{page}"))
+        self.page = page
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["page"]))
+
+    async def callback(self, interaction):
+        cog = _games_cog(interaction)
+        await interaction.response.defer()
+        view = FarmHelpView(cog, self.page)
+        await interaction.edit_original_response(**board_kwargs(view))
+
+
+
 # -- DynamicItem: nút/select cũ sau restart khớp custom_id mẫu --------------
 # Bảng tạo trước bản persistent (custom_id chứa uid/kênh/game_id) cũng
 # bấm tiếp được nhờ các mẫu này; trạng thái luôn đọc từ store.
@@ -3569,4 +4079,4 @@ class MineCashButton(
 
 DYNAMIC_ITEMS = (SpyVoteButton, WwTargetSelect, WwRolePickButton,
                  EkPlaySelect, EkTargetSelect, MineCellButton,
-                 MineCashButton)
+                 MineCashButton, FarmHelpButton)

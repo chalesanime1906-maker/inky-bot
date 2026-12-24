@@ -434,7 +434,6 @@ class Neko(commands.Cog):
                           f"Thắng: **{stats.get('wins', 0)}**\n"
                           f"Lãi/lỗ: **{stats.get('net', 0):,}** Gold",
                     inline=True)
-        e.set_footer(text="✿ Động Yan của Inky ♡")
         await ctx.send(embed=e)
 
     # -- Tài xỉu: phòng cược 20 nút, đếm ngược 45s ---------------------------
@@ -485,7 +484,6 @@ class Neko(commands.Cog):
                 description="Đã hết 45 giây đặt cược. Đang mở bát "
                             "và tính kết quả...",
                 color=TX_BLUE)
-            e.set_footer(text="Chờ xúc xắc mở từng viên 1-2-3 • Tài Xỉu")
             return e
         e = discord.Embed(
             title="# 🎲 Tài Xỉu Inky - Nhà cái Châu Á",
@@ -505,8 +503,6 @@ class Neko(commands.Cog):
             value="Không spam bấm nút để tránh lập form làm độn "
                   "tiền cược!",
             inline=False)
-        e.set_footer(text="45 giây đặt cược • 10 giây cuối đếm từng "
-                          "số ở tin dưới • Tài Xỉu Inky")
         return e
 
     def room_by_message(self, message_id: int) -> dict | None:
@@ -737,7 +733,6 @@ class Neko(commands.Cog):
                     inline=True)
         e.add_field(name="Lãi/lỗ",
                     value=f"{stats.get('net', 0):,} Gold", inline=True)
-        e.set_footer(text="✿ Động Yan của Inky ♡")
         return e
 
     @commands.hybrid_command(name="taixiustats",
@@ -926,7 +921,6 @@ class Neko(commands.Cog):
                         "gõ đáp án vào kênh! Đúng +500 Gold.",
             color=PINK)
         e.set_image(url="attachment://vua.png")
-        e.set_footer(text="✿ Động Yan của Inky ♡")
         await channel.send(file=discord.File(io.BytesIO(png), "vua.png"),
                            embed=e, reference=reference,
                            mention_author=False)
@@ -961,7 +955,6 @@ class Neko(commands.Cog):
                          f"<@{winner}> là Vua Tiếng Việt!")
         e = discord.Embed(title="Vua Tiếng Việt — kết quả",
                           description="\n".join(lines), color=PINK)
-        e.set_footer(text="✿ Động Yan của Inky ♡")
         await channel.send(embed=e)
 
     # -- Chấm nước đi trong kênh ---------------------------------------------

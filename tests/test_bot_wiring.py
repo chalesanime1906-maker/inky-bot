@@ -17,7 +17,8 @@ EXPECTED_COMMANDS = {
     "daily", "bal", "give", "goldtop", "taixiu", "taixiustats", "vua", "me",
     "baucua", "slot", "cf", "txx", "farm", "fish", "craft", "army",
     "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mine",
-    "xu-xi", "meono", "bj", "rank",
+    "xu-xi", "meono", "bj", "rank", "lixi", "monopoly", "anxin",
+    "report", "them-tu", "check-var", "rmbg",
 }
 REMOVED_COMMANDS = {"top", "quest", "topweek", "level"}
 
@@ -42,7 +43,8 @@ def test_bot_builds_with_all_commands():
     bot = _ready_bot()
     names = {c.name for c in bot.commands}
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
-    assert set(bot.cogs) == {"Moderation", "Community", "Stats", "Neko", "Games"}
+    assert set(bot.cogs) == {"Moderation", "Community", "Stats",
+                             "Neko", "Games", "Extra"}
     assert not (REMOVED_COMMANDS & names)
     # Slash toàn cục: mọi server dùng được, không còn bản riêng guild (tránh trùng)
     import discord
@@ -157,7 +159,7 @@ def test_neko_layout_embeds_and_buttons():
     assert [f.name for f in e.fields] == [
         "🏆 Tỉ lệ trả thưởng", "⚠️ Lưu ý"]
     assert "250,000" in e.description
-    assert "Tài Xỉu" in e.footer.text
+    assert not e.footer.text  # không dòng footer mờ cuối bảng
     locked = neko.taixiu_embed(room, locked=True)
     assert locked.title == "# 🎲 Tài Xỉu Inky - Đã khóa cược!"
     assert "Đã hết 45 giây đặt cược" in locked.description
@@ -165,7 +167,7 @@ def test_neko_layout_embeds_and_buttons():
     assert be.title.endswith("Bầu Cua Inky - Nhà cái Việt Nam")
     assert [f.name for f in be.fields] == [
         "🎲 Sáu con", "🏆 Trả thưởng", "⚠️ Lưu ý"]
-    assert "Bầu Cua" in be.footer.text
+    assert not be.footer.text
     assert games.baucua_embed(room, locked=True).title.endswith(
         "Bầu Cua Inky - Đã khóa cược!")
     styles = [b.style for b in TaiXiuView(neko).items]
@@ -906,7 +908,8 @@ def test_meono_board_blackjack_spy_views():
         "🃏 Bộ bài", "🎯 Lượt rút", "👥 Người chơi"]
     assert "Còn **" in field_text and "Hướng vòng" in field_text
     assert "Chồng bỏ" in field_text and "Gỡ Bom x1" in field_text
-    assert "nmn stop" not in embed.footer.text
+    assert "nmn stop" not in field_text
+    assert not embed.footer.text
     # Đang chờ Nope: nút Nope bật, Đánh/Rút tắt.
     state["hands"]["1"] = ["bo_luot"]
     assert gl.ek_declare(state, 1, "bo_luot") is None
@@ -999,8 +1002,9 @@ def test_help_board_neko_style():
     assert "iybaucua" in bodies["baucua"] and "iyxuxi" in bodies["xuxi"]
     assert "/mute" in bodies["khac"] and "/confess" in bodies["khac"]
     joined = "\n".join(bodies.values()).lower()
-    for fake in ("rmbg", "lixi", "monopoly"):
-        assert fake not in joined
+    for cmd in ("rmbg", "lixi", "monopoly", "anxin", "check-var",
+                "them-tu", "report", "farmhelp"):
+        assert cmd in joined, cmd
     # Help hiển thị cho người dùng không nhắc Neko
     visible = (home.description + "\n" + joined + "\n" + "\n".join(
         f"{o.label} {o.description}" for o in select.options)).lower()
@@ -1207,27 +1211,29 @@ def test_beauty_lobby_boards_kitsune_style():
     assert "trò chơi sinh tồn đầy kịch tính **Mèo Nổ**" in e.description
     assert e.fields[0].name == "👥 Người chơi hiện tại (2/10):"
     assert e.fields[0].value.splitlines()[0] == "1. <@1> 👑 [Chủ phòng]"
-    assert "*(Yêu cầu tối thiểu 2 người" in e.fields[-1].value
-    assert "> ⏳ Phòng sẽ tự đóng sau **2 phút**" in e.fields[-1].value
-    assert e.footer.text.startswith(
-        "Phòng tự đóng sau 2 phút • Mèo Nổ • Kênh:")
+    assert "*(Yêu cầu tối thiểu 2 người" in e.fields[-2].value
+    assert "> ⏳ Phòng sẽ tự đóng sau **2 phút**" in e.fields[-2].value
+    # Kênh/phòng tự đóng là chữ thường trong nội dung, không footer mờ.
+    assert e.fields[-1].value.startswith(
+        "*Phòng tự đóng sau 2 phút • Mèo Nổ • Kênh:")
+    assert not e.footer.text
     for embed, title in (
             (games.spy_lobby_embed(lobby), "PHÒNG CHỜ SPYFALL"),
             (games.ww_lobby_embed(lobby), "PHÒNG CHỜ MA SÓI")):
         assert title in embed.title
         assert embed.fields[0].name.startswith("👥 Người chơi hiện tại")
-        assert "> ⏳ Phòng sẽ tự đóng sau" in embed.fields[-1].value
-        assert "Kênh:" in embed.footer.text
+        assert "> ⏳ Phòng sẽ tự đóng sau" in embed.fields[-2].value
+        assert "Kênh:" in embed.fields[-1].value
+        assert not embed.footer.text
     # Bàn EK: field tách rõ, footer gọn không nmn.
     state = gl.ek_new([1, 2], _r.Random(3))
     games._ek[777001] = state
     board = games.ek_embed(777001)
     assert [f.name for f in board.fields] == [
-        "🃏 Bộ bài", "🎯 Lượt rút", "👥 Người chơi"]
+        "🃏 Bộ bài", "🎯 Lượt rút", "👥 Người chơi", "📌 Lưu ý"]
     assert "▶️ <@1>" in board.fields[2].value
-    assert board.footer.text == (
-        "Xem bài/Đánh bài riêng tư • Bỏ cuộc phạt 2,000 Gold + "
-        "cấm 5 phút • iymeono stop dừng khẩn")
+    assert "Bỏ cuộc phạt 2,000 Gold" in board.fields[-1].value
+    assert not board.footer.text
     games._ek.pop(777001, None)
 
 
@@ -1485,7 +1491,7 @@ def test_persistent_views_survive_restart_simulation():
     # Mọi view persistent đã đăng ký trong setup_hook + dynamic items
     import discord as _d
     from inky.cogs_games import DYNAMIC_ITEMS
-    assert len(DYNAMIC_ITEMS) == 7
+    assert len(DYNAMIC_ITEMS) == 8
     assert all(issubclass(c, _d.ui.DynamicItem) for c in DYNAMIC_ITEMS)
 
 
@@ -1665,3 +1671,43 @@ def test_boards_are_components_v2_containers():
         assert kinds.index(14) < kinds.index(1), name
         assert view.is_persistent(), name
         assert all(i.custom_id for i in view.items), name
+
+
+def test_no_muted_footer_in_containers():
+    """Kou chê dòng footer mờ cuối bảng: container không còn -#,
+    help/rank/tài xỉu/bầu cua/lobby/bàn game chỉ nội dung + nút."""
+    from inky.bot import HelpView
+    from inky.cogs_games import BauCuaView, FarmHelpView, LixiView
+    from inky.cogs_neko import RankView, TaiXiuView, rank_embed
+    bot = _ready_bot()
+    neko, games = bot.get_cog("Neko"), bot.get_cog("Games")
+    room = {"deadline": 9999999999, "bets": []}
+    views = [HelpView(), RankView(neko, board=rank_embed([], "vn")),
+             TaiXiuView(neko, board=neko.taixiu_embed(room)),
+             TaiXiuView(neko, board=neko.taixiu_embed(room, locked=True)),
+             BauCuaView(games, board=games.baucua_embed(room)),
+             BauCuaView(games, board=games.baucua_embed(room, locked=True)),
+             LixiView(games), FarmHelpView(games, 0)]
+    for view in views:
+        text = _board_text(view)
+        assert "-#" not in text, text
+        assert "Chờ xúc xắc" not in text
+        assert "Chờ mở từng con" not in text
+        assert "giây đặt cược •" not in text
+        assert "Động Yan của Inky ♡" not in text
+        # Không separator thừa ở cuối container: thành phần cuối
+        # phải là hàng nút/select (type 1), không phải separator (14).
+        for comp in view.to_components():
+            children = comp.get("components", [])
+            if children:
+                assert children[-1]["type"] != 14, children
+    # Farm help 9 trang: trang đầu chỉ ▶, cuối chỉ ◀, số trang chữ thường.
+    first = FarmHelpView(games, 0)
+    assert [b.label for b in first.items] == ["▶"]
+    assert "Trang 1/9" in _board_text(first)
+    last = FarmHelpView(games, 8)
+    assert [b.label for b in last.items] == ["◀"]
+    assert "Trang 9/9" in _board_text(last)
+    # Lì xì nút chỉ emoji trong container, custom_id persistent.
+    lixi = LixiView(games)
+    assert [b.custom_id for b in lixi.items] == ["inky_lixi:claim"]

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import discord
 from discord.ext import commands, tasks
 
-from . import cards, config, util
+from . import cards, config, neko_logic as nk, util
 from .common import embed, find_channel, find_role, staff_only
 
 TICKET_TYPES = {
@@ -126,33 +126,50 @@ class Community(commands.Cog):
             view=PickRolesView())
 
     # -- confession -------------------------------------------------------
-    @commands.hybrid_command(name="confess", description="Gửi confession ẩn danh", aliases=["confession"])
-    async def confess(self, ctx, *, text: str):
-        if ctx.interaction:
-            await ctx.defer(ephemeral=True)
-        else:
-            try:
-                await ctx.message.delete()
-            except discord.Forbidden:
-                pass
+    # Slash /confess (media/kênh, phí 100k) ở cogs_extra; prefix
+    # iyconfess text miễn phí, kèm ảnh thì phí 100k như slash.
+    @commands.command(name="confess", aliases=["confession"])
+    async def confess(self, ctx, *, text: str = ""):
+        attachment = ctx.message.attachments[0] \
+            if ctx.message.attachments else None
+        if not text and attachment is None:
+            return await ctx.send(
+                "Gõ nội dung: `iyconfess <nội dung>`", delete_after=5)
+        fee = 100_000 if attachment is not None else 0
+        if fee:
+            user = self.store.user(ctx.author.id)
+            if nk.gold_of(user) < fee:
+                return await ctx.send(
+                    f"Confess kèm media cần {fee:,} Gold.",
+                    delete_after=5)
+            nk.add_gold(user, -fee)
+            self.store.save_user(user)
+        try:
+            await ctx.message.delete()
+        except discord.Forbidden:
+            pass
         channel = find_channel(ctx.guild, "confession")
         if not channel:
+            if fee:
+                user = self.store.user(ctx.author.id)
+                nk.add_gold(user, fee)
+                self.store.save_user(user)
             return await ctx.send("Chưa tìm thấy kênh confession.",
-                                  ephemeral=bool(ctx.interaction),
-                                  delete_after=None if ctx.interaction else 5)
+                                  delete_after=5)
         counter = self.store.get("config", "confession_counter") or {"n": 0}
         counter["n"] += 1
         self.store.put("config", "confession_counter", counter)
+        file = await attachment.to_file() if attachment else None
         await channel.send(embed=embed(f"Confession #{counter['n']}", text,
-                                       footer="Ẩn danh • Động Yan của Inky "))
+                                       footer="Ẩn danh • Động Yan của Inky "),
+                           file=file)
         log = find_channel(ctx.guild, "log")
         if log:  # chống lạm dụng: chỉ Ban kỷ luật xem được kênh log
             await log.send(embed=embed(
                 "Confession (log riêng)",
                 f"#{counter['n']} bởi {ctx.author.mention}: {text[:500]}"))
-        if ctx.interaction:
-            await ctx.send(f"Đã đăng confession #{counter['n']} ẩn danh.",
-                           ephemeral=True)
+        await ctx.send(f"Đã đăng confession #{counter['n']} ẩn danh.",
+                       delete_after=5)
 
     # -- sinh nhật --------------------------------------------------------
     @commands.hybrid_command(name="birthday", description="Đăng ký sinh nhật DD/MM", aliases=["sinhnhat"])

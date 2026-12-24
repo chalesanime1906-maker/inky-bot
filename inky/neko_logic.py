@@ -165,12 +165,23 @@ def parse_give_amount(text) -> int | None:
     return int(raw) * mult
 
 
+GIVE_RECEIVE_CAP = 100_000  # trần Gold một người nhận được mỗi ngày
+
+
+def give_received_today(receiver: dict, today=None) -> int:
+    today = today or date.today()
+    if receiver.get("give_received_date") != today.isoformat():
+        return 0
+    return int(receiver.get("give_received_amount", 0))
+
+
 def transfer_gold(sender: dict, receiver: dict,
-                  amount: int) -> str | None:
+                  amount: int, today=None) -> str | None:
     """Chuyển Gold người gửi -> người nhận; trả lỗi hoặc None nếu xong.
 
-    Chặn số <= 0 và không đủ số dư, không sửa gì khi lỗi. Tự give / bot
-    nhận do cog chặn theo ID trước khi gọi.
+    Chặn số <= 0, không đủ số dư và trần nhận 100,000 Gold/ngày của
+    người nhận (mẫu thật); không sửa gì khi lỗi. Tự give / bot nhận do
+    cog chặn theo ID trước khi gọi.
     """
     amount = int(amount)
     if amount <= 0:
@@ -178,8 +189,17 @@ def transfer_gold(sender: dict, receiver: dict,
     if gold_of(sender) < amount:
         return (f"Không đủ Gold: cậu có {gold_of(sender):,}, "
                 f"không tặng được {amount:,}.")
+    today = today or date.today()
+    received = give_received_today(receiver, today)
+    left = GIVE_RECEIVE_CAP - received
+    if amount > left:
+        return (f"Người nhận hôm nay chỉ có thể nhận thêm "
+                f"{max(0, left):,} Gold nữa thôi (trần "
+                f"{GIVE_RECEIVE_CAP:,}/ngày).")
     add_gold(sender, -amount)
     add_gold(receiver, amount)
+    receiver["give_received_date"] = today.isoformat()
+    receiver["give_received_amount"] = received + amount
     return None
 
 

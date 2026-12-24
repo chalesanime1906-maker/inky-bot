@@ -75,7 +75,8 @@ def embed(title: str, description: str = "", *, fields=None,
                       timestamp=datetime.now(timezone.utc))
     for name, value, inline in (fields or []):
         e.add_field(name=name, value=value, inline=inline)
-    e.set_footer(text=footer or FOOTER)
+    if footer:
+        e.set_footer(text=footer)
     if thumbnail:
         e.set_thumbnail(url=thumbnail)
     if image:
@@ -99,8 +100,9 @@ def _embed_blocks(e: discord.Embed) -> list[str]:
         name = (field.name or "").strip("​ ")
         blocks.append(f"**{name}**\n{field.value}" if name
                       else str(field.value))
-    if e.footer and e.footer.text:
-        blocks.append(f"-# {e.footer.text}")
+    # Không render footer: Kou chê dòng mờ cuối bảng, chỉ giữ nội
+    # dung chính + nút trong khung. Thông tin cần thiết nằm trong
+    # description/field chữ thường.
     return blocks
 
 

@@ -7,9 +7,11 @@ from discord.ext import commands
 from . import config
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
-from .cogs_games import (BauCuaView, BlackjackView, DYNAMIC_ITEMS, EkSurrenderView,
-                         EkView, FarmPlantView, FarmShopView, FarmUprootView,
-                         FarmView, Games, LobbyView, MineCashoutView, MineView,
+from .cogs_extra import Extra
+from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
+                         EkSurrenderView, EkView, FarmHelpView, FarmPlantView,
+                         FarmShopView, FarmUprootView, FarmView, Games,
+                         LixiView, LobbyView, MineCashoutView, MineView,
                          SpyView, XuxiView)
 from .cogs_neko import Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
@@ -46,12 +48,15 @@ HELP_CATEGORIES = [
      "**`/xu-xi cuoc:<số>`** · `iyxuxi <cược>` — Xù xì kéo búa bao với bot, thắng x2\n"
      "**`iycf <số/all> [ngua/up]`** · `/cf` — Lật xu kiểu OwO, xu quay 10 giây\n"
      "**`iyslot <cược>`** · `/slot` — Quay slot\n"
-     "**`iytxx <số> <cược>`** · `/txx` — Đoán tổng 3 xúc xắc\n"
+     "**`iytxx <mặt 1-6> <cược>`** · `/txx` — Đoán mặt 1 xúc xắc, trúng x6\n"
+     "**`/lixi <số>`** · `iylixi <số>` — Tung bao lì xì 1 phút, đến sớm nhận nhiều\n"
+     "**`iymonopoly <cược>`** · `iymnpl` — Monopoly quay 6 số (tối thiểu 100)\n"
+     "**`iyanxin @user gold/ticket <số>`** — Xin Gold/ticket, chờ người kia đồng ý\n"
      "**`iymine <cược> <mìn>`** · `/mine` — Dò mìn, rút tiền bất cứ lúc nào\n"
      "**`/meono`** · `iymeono` — Mèo Nổ 2-10 người: Favor/Nope/combo mèo\n"
      "**`/spyfall`** · `iyspyfall` — Spyfall 3 chế độ\n"
      "**`/masoi`** · `iymasoi` — Ma sói 8-35 người\n"
-     "**`iyfarm`** — Nông trại: shop hạt đổi mỗi giờ, trồng/thu/nhổ, đất 1 ticket\n"
+     "**`iyfarm`** · `iyfarmhelp` — Nông trại + hướng dẫn 9 trang farm/cá/boss/PvP\n"
      "**`iyfish`** · `iycraft` — Câu cá, chế cần câu\n"
      "**`iyarmy`** · `iyboss fight` · `iypvp @user` — Đội cá, boss tuần, đấu PvP"),
     ("noitu", "Chơi nối từ", "Nối từ tiếng Việt kiếm Gold",
@@ -76,7 +81,7 @@ HELP_CATEGORIES = [
      "**`/daily`** · `iydaily` — Điểm danh nhận Gold mỗi ngày, giữ chuỗi ngày\n"
      "**`/bal`** · `iybal` — Xem số dư Gold và vé\n"
      "**`/me`** · `iyme` — Hồ sơ: Gold, vé, thắng nối từ/Vua, chuỗi daily\n"
-     "**`/give @user <số>`** · `iygive @user <số>` — Tặng Gold (vd `2k`, `2.000`)\n"
+     "**`/give @user <số>`** · `iygive @user <số>` — Tặng Gold (vd `2k`; người nhận trần 100.000/ngày)\n"
      "**`/goldtop`** · `iygoldtop` — Bảng xếp hạng Gold\n"
      "Kiếm thêm: nối từ +300/từ đúng, Vua Tiếng Việt +500/vòng, farm/câu cá bán lấy Gold."),
     ("baucua", "Game Bầu Cua", "Cược Nai Bầu Gà Cá Cua Tôm",
@@ -91,7 +96,9 @@ HELP_CATEGORIES = [
      "Không nhập cược thì đấu với người khác cho vui."),
     ("khac", "Tính năng khác", "Quản lý, cộng đồng, thông báo",
      "**Quản lý** (Ban kỷ luật): `/mute` `/unmute` `/clear` `/lock` `/unlock` · `/trigger add`\n"
-     "**Cộng đồng**: `/confess` ẩn danh · `/birthday` `/birthdays` · `/pickroles` chọn role\n"
+     "**Cộng đồng**: `/confess` ẩn danh (media/kênh khác +100k) · `/birthday` `/birthdays` · `/pickroles`\n"
+     "**Từ điển**: `/report <từ>` báo cáo từ · `/them-tu <từ>` thêm từ nối từ dùng ngay\n"
+     "**Ảnh**: `/check-var @user` xem avatar tự xóa (20s 50k/1p 20k) · `/rmbg` xóa nền 200 Gold\n"
      "**Ticket & giveaway**: `/ticketpanel` · `/close` · `/giveaway` · `/reroll`\n"
      "**Thông báo**: `/announce` · `/schedule` hẹn giờ · `/schedules` · `/unschedule`\n"
      "**Khác**: `/snipe` tin vừa xóa · `/tag` · `/stats` thống kê kênh · `/yt` kênh YouTube · `/ping`"),
@@ -112,7 +119,6 @@ def help_home_embed() -> discord.Embed:
                 inline=True)
     e.add_field(name="Hỗ trợ", value="Động Yan của Inky", inline=True)
     e.add_field(name="Donate", value="Chưa mở donate", inline=True)
-    e.set_footer(text="✿ Động Yan của Inky ♡")
     return e
 
 
@@ -124,7 +130,6 @@ def help_category_embed(value: str) -> discord.Embed:
             e = discord.Embed(
                 description=f"{heading}\n{body}",
                 color=HELP_RED)
-            e.set_footer(text="✿ Động Yan của Inky ♡")
             return e
     return help_home_embed()
 
@@ -206,6 +211,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(community)
         await self.add_cog(games)
         await self.add_cog(Stats(self))
+        await self.add_cog(Extra(self))
         # View persistent để nút/select sống qua restart.
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
@@ -231,6 +237,9 @@ class InkyBot(commands.Bot):
         self.add_view(FarmUprootView(
             games, 0, [{"crop": "lua", "ready": 0}]))
         self.add_view(FarmShopView(games, 0))
+        self.add_view(LixiView(games))
+        self.add_view(AnxinView(games))
+        self.add_view(FarmHelpView(games, 0))
         # Nút/select custom_id chứa uid/kênh/game_id (kể cả bảng cũ
         # tạo trước bản persistent) khớp mẫu DynamicItem.
         self.add_dynamic_items(*DYNAMIC_ITEMS)
