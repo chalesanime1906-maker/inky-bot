@@ -2814,6 +2814,57 @@ def test_xocdia_room_settle_once_and_casino_block():
     assert nk.gold_of(bot.store.user(42)) == 100_000 + 2000
 
 
+def test_xocdia_open_expired_reveals_and_stuck_locked_resumes():
+    # Regression ván kẹt 24/12: _shake_frame staticmethod dùng self
+    # -> NameError giết reveal sau khi khóa, xu đứng 🪙, không tổng kết.
+    from inky import neko_logic as nk
+    from inky.cogs_minigames import Minigames
+    bot, cog, edits, sent, interaction, seed, put_game, _time = \
+        _mini_harness()
+    seed(42)
+    assert cog._shake_frame(1).count("🔴") + \
+        cog._shake_frame(1).count("⚪") == 4
+    # Phòng open đã hết giờ, không ai cược thêm: countdown phải tự
+    # khóa -> lắc -> lộ từng đồng -> tổng kết -> xóa phòng.
+    bot.store.put("xocdia_rooms", "xd-open", {
+        "channel_id": 777, "status": "open",
+        "deadline": _time.time() - 1, "message_id": 555,
+        "countdown_id": 556, "coins_id": 557,
+        "bets": [{"user_id": 42, "choice": "chan", "amount": 100}]})
+    asyncio.run(cog._xocdia_countdown("xd-open"))
+    assert bot.store.get("xocdia_rooms", "xd-open") is None
+    summaries = [x for x in sent if x and "Tổng kết" in str(x)]
+    assert len(summaries) == 1
+    # Xu ngoài khung là yan18 (fallback 🔴/⚪ trong test), không 🪙 unicode
+    assert not any(str(e).strip() == "🪙 🪙 🪙 🪙" for e in edits if e)
+    assert any("🔴" in str(e) or "⚪" in str(e) for e in edits if e)
+    gold_after_open = nk.gold_of(bot.store.user(42))
+    assert gold_after_open in (100_000, 100_200)  # thua giữ nguyên/thắng x2
+    # Phòng locked kẹt từ bản cũ: restart (cog mới on_ready) chốt nốt,
+    # trả đúng một lần, không kẹt tiền.
+    edits.clear(); sent.clear()
+    bot.store.put("xocdia_rooms", "xd-stuck", {
+        "channel_id": 777, "status": "locked",
+        "deadline": _time.time() - 60, "message_id": 555,
+        "countdown_id": 556, "coins_id": 557,
+        "coins": [True, False, False, False],
+        "bets": [{"user_id": 42, "choice": "le", "amount": 100}]})
+    cog2 = Minigames(bot)
+
+    async def resume_and_drain():
+        await cog2.on_ready()
+        tasks = [t for t in cog2._tasks.values() if not t.done()]
+        if tasks:
+            await asyncio.gather(*tasks)
+
+    asyncio.run(resume_and_drain())
+    assert bot.store.get("xocdia_rooms", "xd-stuck") is None
+    # 1 đỏ 3 trắng = Lẻ x2 -> +200 đúng một lần
+    assert nk.gold_of(bot.store.user(42)) == gold_after_open + 200
+    summaries = [x for x in sent if x and "Tổng kết" in str(x)]
+    assert len(summaries) == 1 and "thắng **+100**" in summaries[0]
+
+
 def test_no_broken_mention_missing_gt():
     import re
     for path in Path("inky").glob("*.py"):

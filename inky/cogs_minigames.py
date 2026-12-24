@@ -88,18 +88,30 @@ class Minigames(commands.Cog):
         else:
             await interaction.response.edit_message(**board_kwargs(view))
 
+    def _spawn(self, key, coro):
+        task = asyncio.create_task(coro)
+
+        def _log(t, key=key):
+            if not t.cancelled() and t.exception() is not None:
+                print(f"[inky] Task {key} chết: "
+                      f"{type(t.exception()).__name__}: "
+                      f"{t.exception()}")
+
+        task.add_done_callback(_log)
+        self._tasks[key] = task
+
     def _schedule(self, key, coro):
         old = self._tasks.get(key)
         if old and not old.done():
             old.cancel()
-        self._tasks[key] = asyncio.create_task(coro)
+        self._spawn(key, coro)
 
     def _schedule_once(self, key, coro):
         old = self._tasks.get(key)
         if old and not old.done():
             coro.close()
             return
-        self._tasks[key] = asyncio.create_task(coro)
+        self._spawn(key, coro)
 
     def _lock(self, game_id):
         return self._locks.setdefault(game_id, asyncio.Lock())
@@ -712,7 +724,7 @@ class Minigames(commands.Cog):
                 self, board=self.xocdia_embed(room)))
             countdown = await ctx.channel.send(
                 f"Đếm ngược: {gl.XOCDIA_SECONDS} giây")
-            coins = await ctx.channel.send("🪙 🪙 🪙 🪙")
+            coins = await ctx.channel.send(self._shake_frame())
             room.update(message_id=msg.id, countdown_id=countdown.id,
                         coins_id=coins.id)
             self.store.put("xocdia_rooms", room_id, room)
@@ -796,12 +808,12 @@ class Minigames(commands.Cog):
                 f"Đếm ngược: {left} giây")
             room["countdown_id"] = found["countdown_id"].id
         if found["coins_id"] is None:
-            found["coins_id"] = await channel.send("🪙 🪙 🪙 🪙")
+            found["coins_id"] = await channel.send(
+                self._shake_frame())
             room["coins_id"] = found["coins_id"].id
         return found["countdown_id"], found["coins_id"]
 
-    @staticmethod
-    def _shake_frame(offset=0):
+    def _shake_frame(self, offset=0):
         """Đĩa lắc ngoài khung: 4 đồng xu đỏ/trắng đảo ngẫu nhiên
         theo nhịp đếm ngược (jumbo vì tin chỉ có emoji)."""
         rng = random.Random(offset * 7919 + int(time.time()))
@@ -902,8 +914,9 @@ class Minigames(commands.Cog):
                         await coins_msg.edit(
                             content=self._shake_frame(offset=i + 1))
                         await asyncio.sleep(0.4)
-            except discord.HTTPException:
-                pass
+            except Exception as exc:  # lắc lỗi không được chặn chốt
+                print(f"[inky] Xóc đĩa lắc đĩa lỗi {room_id}: "
+                      f"{type(exc).__name__}: {exc}")
             if room.get("payout_done") and room.get("result_text"):
                 result = room["result_text"]
             else:
@@ -915,7 +928,8 @@ class Minigames(commands.Cog):
             faces = [(self.em("yan18_coin_red") or "🔴") if c
                      else (self.em("yan18_coin_white") or "⚪")
                      for c in coins]
-            frames = util.reveal_frames(faces, "🪙")
+            frames = util.reveal_frames(
+                faces, self.em("yan18_coin_white") or "⚪")
             revealed = coins_msg is not None and \
                 await util.reveal_steps(coins_msg, frames)
             if not room.get("summary_sent"):

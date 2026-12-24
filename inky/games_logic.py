@@ -1130,7 +1130,7 @@ MINI_HOUSE_EDGE = 0.94
 # phối P(nổ >= m) = 0.96/m -> ~4% nổ ngay ở 1.00x, rút ở m kỳ vọng
 # nhận 0.96 lần cược (nhà ăn 4%).
 CRASH_TICK_SECONDS = 0.5
-CRASH_GROWTH = 1.06
+CRASH_GROWTH = 1.03
 CRASH_MAX_MULT = 100.0
 
 
