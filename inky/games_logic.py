@@ -3,6 +3,7 @@ boss tuần, pvp elo, ma sói, spyfall, mine. Tách Discord để test offline.
 Dữ liệu người chơi nằm trong store ``users`` (bền trên Pika)."""
 import random
 import time
+from math import comb
 from datetime import datetime, timedelta, timezone
 
 from .neko_logic import add_gold, gold_of
@@ -654,44 +655,69 @@ def spy_tally(votes: dict, alive: list) -> int | None:
     return winners[0] if len(winners) == 1 else None
 
 
-# -- Mine (dò mìn cược Gold) ---------------------------------------------------------
-MINE_SIZE = 5           # lưới 5x5
-MINE_MAX = 10
+# -- Mines kiểu OwO (lưới 3x3, cash out bất cứ lúc nào) ----------------------
+MINE_SIZE = 3           # lưới 3x3 = 9 ô như OwO
+MINE_CELLS = MINE_SIZE * MINE_SIZE
+MINE_MAX = MINE_CELLS - 1
+MINE_HOUSE_EDGE = 0.94  # nhà ăn 6%, khớp hệ số video OwO
 
 
 def mine_new(bet: int, mines: int, rng=None) -> dict:
     rng = rng or random
-    cells = rng.sample(range(MINE_SIZE * MINE_SIZE), mines)
-    return {"bet": bet, "mines": sorted(cells), "opened": [], "done": False}
+    cells = rng.sample(range(MINE_CELLS), mines)
+    return {"v": 2, "bet": bet, "mines": sorted(cells), "opened": [],
+            "done": False, "result": None, "payout": 0}
 
 
 def mine_multiplier(mines: int, opened: int) -> float:
-    """Hệ số nhận về: càng mở nhiều ô an toàn càng cao (nhà ăn ~5%)."""
-    total = MINE_SIZE * MINE_SIZE
-    mult = 1.0
-    for i in range(opened):
-        mult *= (total - i) / (total - mines - i)
-    return round(mult * 0.95, 2)
+    """Hệ số nhận về gồm vốn sau ``opened`` ô an toàn.
+
+    C(9,k)/C(9-mines,k)*0.94 — 3 bom: k=1 -> 1.41x, k=2 -> 2.26x,
+    k=3 -> 3.95x, k=4 -> 7.90x đúng video OwO. Chưa mở ô nào thì
+    Cash Out = 0 (0.00x) như OwO.
+    """
+    if opened <= 0:
+        return 0.0
+    return comb(MINE_CELLS, opened) / comb(MINE_CELLS - mines,
+                                           opened) * MINE_HOUSE_EDGE
+
+
+def mine_payout(bet: int, mines: int, opened: int) -> int:
+    """Tiền nhận khi cash out, làm tròn xuống (225,599 ở k=2 cược
+    100k/3 bom như video, do float 225599.999...)."""
+    return int(bet * mine_multiplier(mines, opened))
+
+
+def mine_cashout(game: dict) -> int:
+    return mine_payout(game["bet"], len(game["mines"]),
+                       len(game["opened"]))
+
+
+def mine_next(game: dict):
+    """(tiền, hệ số) nếu mở thêm 1 ô an toàn; hết ô an toàn -> None."""
+    opened = len(game["opened"])
+    if opened >= MINE_CELLS - len(game["mines"]):
+        return None
+    return (mine_payout(game["bet"], len(game["mines"]), opened + 1),
+            mine_multiplier(len(game["mines"]), opened + 1))
 
 
 def mine_open(game: dict, cell: int) -> str:
-    """'boom' | 'safe' | 'done'."""
+    """'boom' | 'safe' | 'done'. Mở hết ô an toàn thì done=True
+    (cog tự cash out); trúng bom done=True, payout 0."""
     if game["done"] or cell in game["opened"]:
         return "done"
     if cell in game["mines"]:
         game["done"] = True
+        game["result"] = "boom"
+        game["boom_cell"] = cell
         return "boom"
     game["opened"].append(cell)
-    if len(game["opened"]) >= MINE_SIZE * MINE_SIZE - len(game["mines"]):
+    if len(game["opened"]) >= MINE_CELLS - len(game["mines"]):
         game["done"] = True
+        game["result"] = "cashed"
+        game["payout"] = mine_cashout(game)
     return "safe"
-
-
-def mine_cashout(game: dict) -> int:
-    if not game["opened"]:
-        return game["bet"]
-    return int(game["bet"] * mine_multiplier(len(game["mines"]),
-                                              len(game["opened"])))
 
 
 # -- Mèo Nổ (Exploding Kittens, kênh neko・bùm) --------------------------------

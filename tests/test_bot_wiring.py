@@ -16,7 +16,7 @@ EXPECTED_COMMANDS = {
     "mute", "unmute", "clear", "lock", "unlock",
     "daily", "bal", "give", "goldtop", "taixiu", "taixiustats", "vua", "me",
     "baucua", "slot", "cf", "txx", "farm", "fish", "craft", "army",
-    "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mine",
+    "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mines",
     "xu-xi", "meono", "bj", "rank", "lixi", "monopoly", "anxin",
     "report", "them-tu", "check-var", "rmbg",
 }
@@ -1007,7 +1007,7 @@ def test_help_board_neko_style():
     assert "+500 Gold" in bodies["vua"]
     for cmd in ("iydaily", "iybal", "iygive", "iyme"):
         assert cmd in bodies["gold"]
-    for cmd in ("iytaixiu", "iybj", "iycf", "iyslot", "iymine",
+    for cmd in ("iytaixiu", "iybj", "iycf", "iyslot", "iymines",
                 "iymeono", "iyspyfall", "iymasoi", "iyfarm", "iyfish",
                 "iyarmy", "iyboss", "iypvp"):
         assert cmd in bodies["minigame"], cmd
@@ -1259,7 +1259,8 @@ def test_persistent_views_survive_restart_simulation():
     import re as _re
     import time as _t
     from inky import games_logic as gl
-    from inky.cogs_games import (EkView, Games, LobbyView, MineCellButton,
+    from inky.cogs_games import (EkView, Games, LobbyView, MineCashButton,
+                                MineCellButton,
                                 SpyVoteButton, WwTargetSelect, XuxiView)
     from inky.cogs_neko import TaiXiuView
     bot = _ready_bot()
@@ -1485,17 +1486,74 @@ def test_persistent_views_survive_restart_simulation():
         await stand.callback(inter)
         assert store.get("bj_games", "9600") is None
         assert store.user(44)["gold"] >= 1000  # 19 thắng 17 nhận x2
+        # Mines OwO: ván cũ trong store, cog mới (restart) bấm tiếp
+        # qua DynamicItem; người khác bấm bị chặn ephemeral.
+        user = store.user(44)
+        user["gold"] = 0  # cược 100k coi như đã trừ trước
+        store.save_user(user)
         store.put("mine_games", "abc123def0", {
-            "bet": 100, "mines": [0], "opened": [], "done": False,
-            "owner": 44, "message_id": 9700,
-            "cashout_message_id": 9701})
-        match = MineCellButton.__discord_ui_compiled_template__.fullmatch(
-            "inky_mine:abc123def0:5")
-        item = await MineCellButton.from_custom_id(None, None, match)
-        inter = interaction(44, 61006, 9700)
-        await item.callback(inter)
-        assert store.get("mine_games", "abc123def0")["opened"] == [5]
-        store.delete("mine_games", "abc123def0")
+            "v": 2, "bet": 100_000, "mines": [0, 1, 2], "opened": [],
+            "done": False, "result": None, "payout": 0,
+            "owner": 44, "message_id": 9700})
+
+        async def click_mine(uid, custom_id):
+            cls = (MineCashButton if "cash" in custom_id
+                   else MineCellButton)
+            match = cls.__discord_ui_compiled_template__.fullmatch(
+                custom_id)
+            assert match, custom_id
+            item = await cls.from_custom_id(None, None, match)
+            inter = interaction(uid, 61006, 9700)
+            await item.callback(inter)
+            return inter
+
+        inter = await click_mine(45, "inky_mine:abc123def0:5")
+        assert any(e[0] == "followup" and e[2].get("ephemeral")
+                   for e in inter.events)
+        assert store.get("mine_games", "abc123def0")["opened"] == []
+        # Mở 3 ô an toàn: Cash Out/Next khớp video OwO
+        for cell, cash, nxt in ((5, "141,000", "225,599"),
+                                (6, "225,599", "394,800"),
+                                (7, "394,800", "789,600")):
+            inter = await click_mine(44, f"inky_mine:abc123def0:{cell}")
+            view = [e[1]["view"] for e in inter.events
+                    if e[0] == "edit"][-1]
+            text = _board_text(view)
+            assert "is playing a mines game." in text
+            assert f"**Cash Out:** {cash}" in text, text
+            assert f"**Next:** {nxt}" in text, text
+            assert "-#" not in text
+        assert store.get("mine_games", "abc123def0")["opened"] == [5, 6, 7]
+        # Cash Out nhận đúng một lần, bảng cuối lộ lưới + khóa nút
+        inter = await click_mine(44, "inky_mine_cash:abc123def0")
+        assert store.user(44)["gold"] == 394_800
+        assert store.get("mine_games", "abc123def0") is None
+        view = [e[1]["view"] for e in inter.events if e[0] == "edit"][-1]
+        text = _board_text(view)
+        assert "cashed out!" in text and "**Winnings:** 394,800" in text
+        assert "(3.95x)" in text
+        assert len(view.items) == 10
+        assert all(b.disabled for b in view.items)
+        assert view.items[-1].label == "Cash Out"
+        inter = await click_mine(44, "inky_mine_cash:abc123def0")
+        assert any(e[0] == "followup" and e[2].get("ephemeral")
+                   for e in inter.events)
+        assert store.user(44)["gold"] == 394_800  # không nhận đôi
+        # Trúng bom: mất cược, lộ hết, nút khóa
+        store.put("mine_games", "def456abc0", {
+            "v": 2, "bet": 100_000, "mines": [0, 1, 2], "opened": [5],
+            "done": False, "result": None, "payout": 0,
+            "owner": 44, "message_id": 9700})
+        inter = await click_mine(44, "inky_mine:def456abc0:0")
+        assert store.user(44)["gold"] == 394_800
+        assert store.get("mine_games", "def456abc0") is None
+        view = [e[1]["view"] for e in inter.events if e[0] == "edit"][-1]
+        text = _board_text(view)
+        assert "touched a mine!" in text
+        assert "**Winnings:** 0" in text and "(0.00x)" in text
+        assert all(b.disabled for b in view.items)
+        emojis = [str(b.emoji) for b in view.items[:9]]
+        assert emojis.count("💣") == 3 and emojis.count("💎") == 6, emojis
         for task in cog7._tasks.values():
             task.cancel()
 

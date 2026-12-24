@@ -11,7 +11,7 @@ from .cogs_extra import Extra
 from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
                          EkSurrenderView, EkView, FarmPlantView,
                          FarmShopView, FarmUprootView, FarmView, Games,
-                         LixiView, LobbyView, MineCashoutView, MineView,
+                         LixiView, LobbyView, MinesView,
                          SpyView, XuxiView)
 from .cogs_neko import Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
@@ -52,7 +52,7 @@ HELP_CATEGORIES = [
      "**`/lixi <số>`** · `iylixi <số>` — Tung bao lì xì 1 phút, đến sớm nhận nhiều\n"
      "**`iymonopoly <cược>`** · `iymnpl` — Monopoly quay 6 số (tối thiểu 100)\n"
      "**`iyanxin @user gold/ticket <số>`** — Xin Gold/ticket, chờ người kia đồng ý\n"
-     "**`iymine <cược> <mìn>`** · `/mine` — Dò mìn, rút tiền bất cứ lúc nào\n"
+     "**`iymines <cược> [bom]`** · `/mines` — Mines 3x3 kiểu OwO, mở ô tránh bom, Cash Out bất cứ lúc nào\n"
      "**`/meono`** · `iymeono` — Mèo Nổ 2-10 người: Favor/Nope/combo mèo\n"
      "**`/spyfall`** · `iyspyfall` — Spyfall 3 chế độ\n"
      "**`/masoi`** · `iymasoi` — Ma sói 8-35 người\n"
@@ -230,8 +230,9 @@ class InkyBot(commands.Bot):
         self.add_view(SpyView(games, 0, [], show_guess=True))
         self.add_view(XuxiView(games, 0, 0))
         self.add_view(BlackjackView(games, 0))
-        self.add_view(MineView(games))
-        self.add_view(MineCashoutView(games))
+        # Mines: nút dispatch qua DynamicItem MineCellButton/
+        # MineCashButton (custom_id chứa game_id), không add_view
+        # MinesView để tránh dispatch đôi defer trùng.
         self.add_view(FarmView(games, 0))
         self.add_view(FarmPlantView(games, 0, [("lua", 1)]))
         self.add_view(FarmUprootView(

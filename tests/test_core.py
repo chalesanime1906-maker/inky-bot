@@ -298,12 +298,29 @@ def test_masoi_spyfall_mine():
     assert gl.ww_day_vote({1: 9, 2: 9, 3: 8}) == 9
     spy, place = gl.spy_assign([1, 2, 3, 4], random.Random(6))
     assert spy in (1, 2, 3, 4) and place in gl.SPY_PLACES
-    game = gl.mine_new(1000, 3, random.Random(7))
-    safe = next(c for c in range(25) if c not in game["mines"])
-    assert gl.mine_open(game, safe) == "safe"
-    assert gl.mine_cashout(game) > 900
+    # Mines OwO 3x3, 3 bom, cược 100k: hệ số/tiền khớp video
+    assert [gl.mine_payout(100_000, 3, k) for k in range(5)] == [
+        0, 141_000, 225_599, 394_800, 789_600]
+    assert [f"{gl.mine_multiplier(3, k):.2f}" for k in range(5)] == [
+        "0.00", "1.41", "2.26", "3.95", "7.90"]
+    game = gl.mine_new(100_000, 3, random.Random(7))
+    assert len(game["mines"]) == 3
+    assert all(0 <= c < 9 for c in game["mines"])
+    safe = [c for c in range(9) if c not in game["mines"]]
+    assert gl.mine_next(game) == (141_000, gl.mine_multiplier(3, 1))
+    for cell in safe[:3]:
+        assert gl.mine_open(game, cell) == "safe"
+    assert gl.mine_cashout(game) == 394_800
+    assert gl.mine_next(game)[0] == 789_600
     assert gl.mine_open(game, game["mines"][0]) == "boom"
-    assert gl.mine_multiplier(3, 5) > gl.mine_multiplier(3, 1) > 0
+    assert game["done"] and game["result"] == "boom"
+    # Mở hết ô an toàn: tự cash out, hết Next
+    game = gl.mine_new(1000, 8, random.Random(1))
+    only_safe = next(c for c in range(9) if c not in game["mines"])
+    assert gl.mine_open(game, only_safe) == "safe"
+    assert game["done"] and game["result"] == "cashed"
+    assert game["payout"] == gl.mine_payout(1000, 8, 1) > 1000
+    assert gl.mine_next(game) is None
 
 
 def test_noitu_move_and_win_gold_persists(tmp_path):

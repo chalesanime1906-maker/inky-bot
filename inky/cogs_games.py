@@ -3260,28 +3260,30 @@ class Games(commands.Cog):
             await self._spy_finish(channel, True,
                                    "Gián điệp đoán sai địa điểm!")
 
-    # -- Mine dò mìn ---------------------------------------------------------------------
-    @commands.hybrid_command(name="mine", description="Dò mìn cược Gold")
-    async def mine(self, ctx, cuoc: int, so_min: int = 3):
-        if not 1 <= so_min <= gl.MINE_MAX:
-            return await ctx.send(f"Số mìn 1-{gl.MINE_MAX}: `iy mine 1000 3`")
+    # -- Mines kiểu OwO --------------------------------------------------------
+    @commands.hybrid_command(
+        name="mines", aliases=["mine"],
+        description="Mines 3x3 kiểu OwO: mở ô tránh bom, Cash Out bất cứ lúc nào")
+    @discord.app_commands.describe(
+        cuoc="Số Gold cược", so_bom="Số bom trong lưới 3x3 (mặc định 3)")
+    async def mines(self, ctx, cuoc: int, so_bom: int = 3):
+        if not 1 <= so_bom <= gl.MINE_MAX:
+            return await ctx.send(
+                f"Mines must be between 1 and {gl.MINE_MAX}: "
+                "`iymines 100000 3`")
         user, amount = await self._take_bet(ctx, cuoc)
         if user is None:
             return
         self._save(user)
-        game = gl.mine_new(amount, so_min)
+        game = gl.mine_new(amount, so_bom)
         game["owner"] = ctx.author.id
         game_id = uuid.uuid4().hex[:10]
-        msg = await ctx.send(
-            f"{self.em('yan5_bomb', ctx.guild)} **Mine** — "
-            f"{ctx.author.mention} cược **{amount:,}** "
-            f"{self.gold(ctx.guild)}, **{so_min} mìn** trong lưới "
-            f"{gl.MINE_SIZE}x{gl.MINE_SIZE}. Bấm ô để mở, rút tiền bằng "
-            "nút bên dưới.",
-            view=MineView(self, game_id, game))
+        # Lưu trước khi gửi bảng: bấm ô ngay cũng tra được ván, và
+        # restart giữa ván nút cũ vẫn chơi tiếp theo game_id.
+        self.store.put("mine_games", game_id, game)
+        msg = await ctx.send(view=MinesView(self, game_id, game,
+                                            ctx.guild))
         game["message_id"] = msg.id
-        cash_msg = await ctx.send(view=MineCashoutView(self, game_id))
-        game["cashout_message_id"] = cash_msg.id
         self.store.put("mine_games", game_id, game)
 
     def _mine_by_message(self, message_id, game_id=None):
@@ -3294,68 +3296,113 @@ class Games(commands.Cog):
                 return game["_id"], game
         return None, None
 
-    async def mine_open_cell(self, interaction, cell, game_id=None):
-        await self._ack(interaction)
+    async def _mine_load(self, interaction, game_id):
+        """Ván mines từ nút bấm; ván mine 5x5 cũ (trước bản OwO)
+        hoàn cược + đóng ván thay vì sửa thành lưới 3x3 sai bom."""
         game_id, game = self._mine_by_message(interaction.message.id,
                                               game_id)
+        if game and game.get("v") != 2:
+            self.store.delete("mine_games", game_id)
+            if not game.get("done"):
+                user = self._user(game["owner"])
+                nk.add_gold(user, game["bet"])
+                self._save(user)
+            await self._edit(interaction, **board_kwargs(text_board(
+                f"💣 Mines updated to the OwO 3x3 board — "
+                f"<@{game['owner']}>'s bet of **{game['bet']:,}** "
+                f"{self.gold(interaction.guild)} was refunded. "
+                "Start a new game with `iymines <bet> [mines]`.",
+                accent=BLUE)))
+            return game_id, None
+        return game_id, game
+
+    async def _mine_guard(self, interaction, game):
+        """None nếu được chơi tiếp; không thì đã báo ephemeral."""
         if not game or game["done"]:
-            return await self._ephemeral(interaction,
-                                         "Ván mine kết thúc rồi.")
+            await self._ephemeral(interaction,
+                                  "This mines game has ended.")
+            return False
         if interaction.user.id != game["owner"]:
-            return await self._ephemeral(interaction, "Ván của người khác.")
+            await self._ephemeral(
+                interaction,
+                f"This is <@{game['owner']}>'s mines game.")
+            return False
+        return True
+
+    async def mine_open_cell(self, interaction, cell, game_id=None):
+        await self._ack(interaction)
+        game_id, game = await self._mine_load(interaction, game_id)
+        if game is None and game_id is not None:
+            return  # ván mine cũ đã hoàn cược + sửa bảng ở _mine_load
+        if not await self._mine_guard(interaction, game):
+            return
         result = gl.mine_open(game, cell)
-        if result == "boom":
-            self.store.delete("mine_games", game_id)
-            return await self._edit(
-                interaction,
-                content=f"{self.em('yan5_bomb', interaction.guild)} "
-                        f"**BÙM!** <@{game['owner']}> đạp mìn, mất "
-                        f"**{game['bet']:,}** Gold.",
-                view=MineView(self, game_id, game))
+        if result == "done":
+            return await self._ephemeral(interaction,
+                                         "That tile is already open.")
         if game["done"]:
-            payout = gl.mine_cashout(game)
-            user = self._user(game["owner"])
-            nk.add_gold(user, payout)
-            self._save(user)
+            # Trúng bom (payout 0) hoặc mở hết ô an toàn (tự cash out):
+            # chốt tiền đúng một lần rồi xóa ván, bảng cuối lộ hết lưới.
+            payout = game.get("payout", 0)
+            if payout:
+                user = self._user(game["owner"])
+                nk.add_gold(user, payout)
+                self._save(user)
             self.store.delete("mine_games", game_id)
-            return await self._edit(
-                interaction,
-                content=f"{self.em('yan5_trophy', interaction.guild)} "
-                        f"Mở sạch lưới! <@{game['owner']}> nhận "
-                        f"**{payout:,}** Gold.",
-                view=MineView(self, game_id, game))
-        self.store.put("mine_games", game_id, game)
-        await self._edit(
-            interaction,
-            content=self.mine_view_text(game, interaction.guild),
-            view=MineView(self, game_id, game))
+        else:
+            self.store.put("mine_games", game_id, game)
+        await self._edit(interaction, **board_kwargs(
+            MinesView(self, game_id, game, interaction.guild)))
 
     async def mine_cashout(self, interaction, game_id=None):
         await self._ack(interaction)
-        game_id, game = self._mine_by_message(interaction.message.id,
-                                              game_id)
-        if not game or game["done"]:
-            return await self._ephemeral(interaction,
-                                         "Ván mine kết thúc rồi.")
-        if interaction.user.id != game["owner"]:
-            return await self._ephemeral(interaction, "Ván của người khác.")
+        game_id, game = await self._mine_load(interaction, game_id)
+        if game is None and game_id is not None:
+            return
+        if not await self._mine_guard(interaction, game):
+            return
         payout = gl.mine_cashout(game)
         game["done"] = True
-        user = self._user(game["owner"])
-        nk.add_gold(user, payout)
-        self._save(user)
+        game["result"] = "cashed"
+        game["payout"] = payout
+        if payout:
+            user = self._user(game["owner"])
+            nk.add_gold(user, payout)
+            self._save(user)
         self.store.delete("mine_games", game_id)
-        await self._edit(
-            interaction,
-            content=f"{self.em('yan12_bag', interaction.guild)} "
-                    f"<@{game['owner']}> rút **{payout:,}** Gold "
-                    f"(cược {game['bet']:,}).", view=None)
+        await self._edit(interaction, **board_kwargs(
+            MinesView(self, game_id, game, interaction.guild)))
 
-    def mine_view_text(self, game, guild=None):
-        mult = gl.mine_multiplier(len(game["mines"]), len(game["opened"]))
-        return (f"{self.em('yan5_bomb', guild)} Đã mở "
-                f"**{len(game['opened'])}** ô an toàn • hệ số **x{mult}** • "
-                f"rút được **{gl.mine_cashout(game):,}** Gold")
+    def mines_board_text(self, game, guild=None):
+        """Chữ bảng Mines tiếng Anh như OwO, không footer mờ."""
+        gold = self.gold(guild)
+        mention = f"<@{game['owner']}>"
+        opened = len(game["opened"])
+        lines = []
+        if game.get("result") == "boom":
+            lines.append(f"# 💥 {mention} touched a mine!")
+        elif game.get("result") == "cashed":
+            lines.append(f"# 💎 {mention} cashed out!")
+        elif opened:
+            lines.append(f"# {mention} is playing a mines game.")
+        else:
+            lines.append(f"# {mention} started a mines game.")
+        lines.append(f"**Bet:** {game['bet']:,} {gold}")
+        lines.append(f"**Mines:** {len(game['mines'])}")
+        if game["done"]:
+            mult = gl.mine_multiplier(len(game["mines"]), opened) \
+                if game.get("result") == "cashed" else 0.0
+            lines.append(f"**Winnings:** {game.get('payout', 0):,} "
+                         f"{gold} ({mult:.2f}x)")
+        else:
+            cash = gl.mine_cashout(game)
+            mult = gl.mine_multiplier(len(game["mines"]), opened)
+            lines.append(f"**Cash Out:** {cash:,} {gold} ({mult:.2f}x)")
+            nxt = gl.mine_next(game)
+            if nxt:
+                lines.append(f"**Next:** {nxt[0]:,} {gold} "
+                             f"({nxt[1]:.2f}x)")
+        return "\n".join(lines)
 
 
 class BauCuaModal(discord.ui.Modal):
@@ -3914,51 +3961,62 @@ class FarmShopView(discord.ui.View):
         await self.cog.farm_shop_action(interaction, "refresh")
 
 
-class MineView(discord.ui.View):
-    """Lưới 5x5 dò mìn. custom_id cố định theo ô, ván tra store theo
-    message_id nên bảng cũ sống qua restart."""
+class MinesView(BoardView):
+    """Bảng Mines OwO trong container: lưới nút 3x3 dấu ? + nút
+    Cash Out xanh lá dưới, tất cả trong khung. custom_id chứa
+    game_id, dispatch qua DynamicItem MineCellButton/MineCashButton
+    nên bảng cũ sống qua restart (không add_view thêm, tránh
+    dispatch đôi defer trùng như FarmHelp)."""
 
-    def __init__(self, cog, game_id=None, game=None):
+    def __init__(self, cog, game_id=None, game=None, guild=None):
         super().__init__(timeout=None)
         self.cog, self.game_id = cog, game_id
-        opened_cells = game["opened"] if game else []
-        mines = game["mines"] if game else []
-        done = bool(game and game["done"])
-        for cell in range(gl.MINE_SIZE * gl.MINE_SIZE):
-            opened = cell in opened_cells
-            boom = done and cell in mines
-            bomb = cog.em("yan5_bomb")
-            tick = cog.em("yan10_tick")
-            button = discord.ui.Button(
-                label="✕" if boom else "✓" if opened else "·",
-                emoji=(discord.PartialEmoji.from_str(bomb)
-                       if boom and bomb.startswith("<")
-                       else discord.PartialEmoji.from_str(tick)
-                       if opened and tick.startswith("<") else None),
-                style=(discord.ButtonStyle.danger if boom else
-                       discord.ButtonStyle.success if opened else
-                       discord.ButtonStyle.secondary),
-                custom_id=f"inky_mine:{cell}",
-                row=cell // gl.MINE_SIZE,
-                disabled=opened or done)
-            button.callback = self._make(cell)
-            self.add_item(button)
+        game = game or {"bet": 0, "mines": [], "opened": [],
+                        "done": True, "owner": 0}
+        done = bool(game["done"])
+        rows = []
+        for r in range(gl.MINE_SIZE):
+            row = []
+            for cell in range(r * gl.MINE_SIZE, (r + 1) * gl.MINE_SIZE):
+                opened = cell in game["opened"]
+                is_mine = cell in game["mines"]
+                if done and is_mine:
+                    label, emoji = None, "💣"
+                    style = (discord.ButtonStyle.danger
+                             if game.get("boom_cell") == cell
+                             else discord.ButtonStyle.secondary)
+                elif opened or done:
+                    label, emoji = None, "💎"
+                    style = discord.ButtonStyle.secondary
+                else:
+                    label, emoji = "?", None
+                    style = discord.ButtonStyle.secondary
+                button = discord.ui.Button(
+                    label=label, emoji=emoji, style=style,
+                    custom_id=f"inky_mine:{game_id}:{cell}",
+                    disabled=opened or done)
+                button.callback = self._make(cell)
+                row.append(button)
+            rows.append(row)
+        cash = discord.ui.Button(
+            label="Cash Out", style=discord.ButtonStyle.success,
+            custom_id=f"inky_mine_cash:{game_id}", disabled=done)
+        cash.callback = self._cashout
+        rows.append([cash])
+        if game.get("result") == "boom":
+            accent = RED
+        elif done or game["opened"]:
+            accent = GREEN
+        else:
+            accent = TX_BLUE
+        self.set_board(text=cog.mines_board_text(game, guild),
+                       accent=accent, rows=rows)
 
     def _make(self, cell):
         async def callback(interaction):
-            await self.cog.mine_open_cell(interaction, cell, self.game_id)
+            await self.cog.mine_open_cell(interaction, cell,
+                                          self.game_id)
         return callback
-
-
-class MineCashoutView(discord.ui.View):
-    def __init__(self, cog, game_id=None):
-        super().__init__(timeout=None)
-        self.cog, self.game_id = cog, game_id
-        button = discord.ui.Button(
-            label="💰 Rút tiền", style=discord.ButtonStyle.success,
-            custom_id="inky_mine_cash")
-        button.callback = self._cashout
-        self.add_item(button)
 
     async def _cashout(self, interaction):
         await self.cog.mine_cashout(interaction, self.game_id)
@@ -4232,7 +4290,7 @@ class MineCellButton(
         template=r"inky_mine:(?:(?P<gid>[0-9a-f]{6,}):)?(?P<cell>[0-9]+)"):
     def __init__(self, cell, game_id=None):
         super().__init__(discord.ui.Button(
-            label="·", style=discord.ButtonStyle.secondary,
+            label="?", style=discord.ButtonStyle.secondary,
             custom_id=f"inky_mine:{cell}"))
         self.cell, self.game_id = cell, game_id
 
@@ -4252,7 +4310,7 @@ class MineCashButton(
         template=r"inky_mine_cash(?::(?P<gid>[0-9a-f]{6,}))?"):
     def __init__(self, game_id=None):
         super().__init__(discord.ui.Button(
-            label="💰 Rút tiền", style=discord.ButtonStyle.success,
+            label="Cash Out", style=discord.ButtonStyle.success,
             custom_id="inky_mine_cash"))
         self.game_id = game_id
 
