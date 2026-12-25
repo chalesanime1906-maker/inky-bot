@@ -22,7 +22,8 @@ from .common import (BoardView, CasinoBalButton, CasinoDetailButton,
                      _btn_emoji, ack_interaction, board_kwargs,
                      casino_rows, casino_summary_embed,
                      casino_summary_view, claim_response,
-                     reply_ephemeral, send_room_summary)
+                     extend_restart_deadline, reply_ephemeral,
+                     restart_notice_text, send_room_summary)
 
 BLUE = discord.Color.from_rgb(0, 168, 255)
 GREEN = discord.Color.from_rgb(46, 204, 113)
@@ -239,6 +240,10 @@ class Minigames(commands.Cog):
             if room.get("settled") and room.get("summary_sent"):
                 self.store.delete("xocdia_rooms", room["_id"])
             elif room.get("status") in ("open", "locked"):
+                if room.get("status") == "open":
+                    extend_restart_deadline(
+                        self.store, "xocdia_rooms", room,
+                        round_seconds=gl.XOCDIA_SECONDS)
                 self._schedule_once(f"xd:{room['_id']}",
                                     self._xocdia_countdown(room["_id"]))
 
@@ -778,6 +783,7 @@ class Minigames(commands.Cog):
             await prepare()
             room_id = uuid.uuid4().hex[:10]
             room = {"channel_id": channel.id, "status": "open",
+                    "opened_at": time.time(),
                     "deadline": time.time() + gl.XOCDIA_SECONDS,
                     "bets": []}
             self.store.put("xocdia_rooms", room_id, room)
@@ -903,6 +909,12 @@ class Minigames(commands.Cog):
             countdown_msg, coins_msg = await self._ensure_xocdia_msgs(
                 room, channel)
             self.store.put("xocdia_rooms", room_id, room)
+            notice = restart_notice_text(room)
+            if notice and countdown_msg is not None:
+                try:
+                    await countdown_msg.edit(content=notice)
+                except discord.HTTPException:
+                    pass
 
         async def tick(mark):
             nonlocal countdown_msg, coins_msg
@@ -917,8 +929,10 @@ class Minigames(commands.Cog):
                     countdown_msg, coins_msg = \
                         await self._ensure_xocdia_msgs(current, channel)
                     self.store.put("xocdia_rooms", room_id, current)
-                await countdown_msg.edit(
-                    content=f"Đếm ngược: {mark} giây")
+                notice = restart_notice_text(current)
+                await countdown_msg.edit(content=(
+                    f"{notice}\nĐếm ngược: {mark} giây" if notice
+                    else f"Đếm ngược: {mark} giây"))
                 await coins_msg.edit(
                     content=self._shake_frame(offset=mark))
             except discord.HTTPException:

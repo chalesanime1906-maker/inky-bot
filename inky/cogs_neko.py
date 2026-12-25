@@ -23,8 +23,9 @@ from .common import (BoardView, CasinoDetailButton, _btn_emoji,
                      ack_interaction, board_kwargs, casino_rows,
                      casino_summary_embed, casino_summary_view,
                      claim_response, embed, find_channel,
-                     reply_ephemeral, send_room_summary, text_board,
-                     resolve_prefix_command)
+                     extend_restart_deadline, reply_ephemeral,
+                     restart_notice_text, send_room_summary,
+                     text_board, resolve_prefix_command)
 
 EMOJI_FALLBACK = {name: "" for name in (
     "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_head", "yan15_coin_tail", "yan15_coin_spin", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun",
@@ -726,7 +727,14 @@ class Neko(commands.Cog):
                 # Đã chốt + đã (claim) tổng kết: reconnect/on_ready
                 # bắn lại không hẹn chốt nữa, chỉ dọn room.
                 self.store.delete("taixiu_rooms", room["_id"])
-            elif room.get("status") in ("open", "locked"):
+            elif room.get("status") == "open":
+                # Restart không ăn giờ cược: còn tối thiểu 30s
+                # sau online, đếm ngược báo gia hạn.
+                extend_restart_deadline(
+                    self.store, "taixiu_rooms", room,
+                    round_seconds=nk.TAIXIU_SECONDS)
+                self._schedule_room(room["_id"])
+            elif room.get("status") == "locked":
                 self._schedule_room(room["_id"])
 
     # -- Daily / bal: text thường kiểu Neko --------------------------------
@@ -1119,6 +1127,7 @@ class Neko(commands.Cog):
             await prepare()
             room_id = uuid.uuid4().hex[:10]
             room = {"channel_id": channel.id, "status": "open",
+                    "opened_at": time.time(),
                     "deadline": time.time() + nk.TAIXIU_SECONDS,
                     "bets": []}
             self.store.put("taixiu_rooms", room_id, room)
@@ -1265,6 +1274,12 @@ class Neko(commands.Cog):
             countdown_msg, _dice = await self._ensure_room_msgs(
                 room, channel)
             self.store.put("taixiu_rooms", room_id, room)
+            notice = restart_notice_text(room)
+            if notice and countdown_msg is not None:
+                try:
+                    await countdown_msg.edit(content=notice)
+                except discord.HTTPException:
+                    pass
 
         async def tick(mark):
             # Sửa tin "Đếm ngược: N giây" NGOÀI container; tin xúc
@@ -1281,8 +1296,10 @@ class Neko(commands.Cog):
                     countdown_msg, _d = await self._ensure_room_msgs(
                         current, channel)
                     self.store.put("taixiu_rooms", room_id, current)
-                await countdown_msg.edit(
-                    content=f"Đếm ngược: {mark} giây")
+                notice = restart_notice_text(current)
+                await countdown_msg.edit(content=(
+                    f"{notice}\nĐếm ngược: {mark} giây" if notice
+                    else f"Đếm ngược: {mark} giây"))
             except discord.HTTPException:
                 countdown_msg = None  # bỏ nhịp này, mốc sau thử lại
             return True

@@ -210,7 +210,28 @@ def donate_file() -> discord.File:
 _DONATE_CDN = {"url": None, "expires": 0.0}
 
 
-def _remember_donate_url(message) -> None:
+def _donate_cache_fresh() -> bool:
+    return bool(_DONATE_CDN["url"]) and \
+        _DONATE_CDN["expires"] > time.time() + 600
+
+
+def _load_donate_cache(store) -> None:
+    """Cache URL QR bền trong store: restart không mất, help đầu
+    tiên sau restart đã dùng CDN thay vì upload lại 182KB."""
+    if store is None or _donate_cache_fresh():
+        return
+    try:
+        doc = store.get("meta", "donate_cdn") or {}
+    except Exception:
+        return
+    if doc.get("url"):
+        _DONATE_CDN["url"] = doc["url"]
+        _DONATE_CDN["expires"] = float(doc.get("expires", 0) or 0)
+
+
+def _remember_donate_url(message, store=None) -> bool:
+    """Học URL CDN thẻ QR từ attachments một tin; True nếu học được.
+    Học xong ghi bền store kèm expiry (ex hex epoch của Discord)."""
     for att in getattr(message, "attachments", None) or []:
         name = getattr(att, "filename", "") or ""
         url = getattr(att, "url", "") or ""
@@ -225,15 +246,56 @@ def _remember_donate_url(message) -> None:
         # vì expires=0 làm upload lại mọi lần quay Trang chính.
         _DONATE_CDN["expires"] = int(m.group(1), 16) if m \
             else time.time() + 3600
-        return
+        if store is not None:
+            try:
+                store.put("meta", "donate_cdn",
+                          {"url": url,
+                           "expires": _DONATE_CDN["expires"]})
+            except Exception:
+                pass
+        return True
+    return False
 
 
-def donate_image():
+async def _learn_donate_url(interaction=None, message=None,
+                            store=None) -> bool:
+    """Học URL QR sau send/edit: object trả về của edit_original_
+    response/ctx.send có lúc attachments rỗng/cũ (Components V2
+    MediaGallery) nên fetch lại tin thật qua original_response +
+    channel.fetch_message mới thấy attachment CDN."""
+    if _remember_donate_url(message, store):
+        return True
+    if interaction is None:
+        return False
+    if _remember_donate_url(getattr(interaction, "message", None),
+                            store):
+        return True
+    candidates = []
+    try:
+        candidates.append(await interaction.original_response())
+    except Exception:
+        pass
+    msg = getattr(interaction, "message", None)
+    channel = getattr(interaction, "channel", None)
+    if channel is not None and getattr(msg, "id", None):
+        try:
+            candidates.append(
+                await channel.fetch_message(msg.id))
+        except Exception:
+            pass
+    for cand in candidates:
+        if _remember_donate_url(cand, store):
+            return True
+    return False
+
+
+def donate_image(store=None):
     """(image cho MediaGallery, files đính kèm): URL CDN còn hạn
-    thì không file; chưa có/hết hạn thì attachment + file upload."""
-    url = _DONATE_CDN["url"]
-    if url and _DONATE_CDN["expires"] > time.time() + 600:
-        return url, []
+    (bộ nhớ hoặc cache bền store) thì không file; chưa có/hết hạn
+    thì attachment + file upload."""
+    _load_donate_cache(store)
+    if _donate_cache_fresh():
+        return _DONATE_CDN["url"], []
     return "donate_card.png", [donate_file()]
 
 
@@ -247,10 +309,22 @@ def _resolve_help_icons(body: str, emoji=None) -> str:
     return re.sub(r"\{em:([a-z0-9_]+)\}", sub, body)
 
 
+_HELP_EMBED_CACHE: dict = {}
+
+
+def _help_cache_key(kind, emoji, names):
+    marks = tuple(
+        (emoji(n) if emoji else "") or "" for n in names)
+    return (kind, marks)
+
+
 def help_home_embed(emoji=None) -> discord.Embed:
     """Trang đầu help đúng layout Kou chỉ: heading, dòng chọn mục,
     Invite / Hỗ trợ / Donate; thẻ QR MediaGallery hiện NGAY dưới
     mục Donate (thay dòng 'Chưa mở donate'), select ở cuối."""
+    key = _help_cache_key("home", emoji, ("yan31_sparkles",))
+    if key in _HELP_EMBED_CACHE:
+        return _HELP_EMBED_CACHE[key]
     e = discord.Embed(
         description=_help_heading("yan31_sparkles",
                                   "Hướng dẫn sử dụng BOT", emoji)
@@ -264,15 +338,21 @@ def help_home_embed(emoji=None) -> discord.Embed:
     e.add_field(name="Donate",
                 value="Ủng hộ Inky • Quét VietQR/Napas 247",
                 inline=False)
+    _HELP_EMBED_CACHE[key] = e
     return e
 
 
 def donate_embed(emoji=None) -> discord.Embed:
     """Board donate riêng (iydonate): 2 dòng + thẻ QR lớn."""
-    return discord.Embed(
-        description=_help_heading("yan5_heart", "Ủng hộ Inky", emoji)
-        + "\nQuét VietQR/Napas 247 • Động Yan cảm ơn cậu rất nhiều",
-        color=HELP_RED)
+    key = _help_cache_key("donate", emoji, ("yan5_heart",))
+    if key not in _HELP_EMBED_CACHE:
+        _HELP_EMBED_CACHE[key] = discord.Embed(
+            description=_help_heading("yan5_heart", "Ủng hộ Inky",
+                                      emoji)
+            + "\nQuét VietQR/Napas 247 • Động Yan cảm ơn cậu "
+              "rất nhiều",
+            color=HELP_RED)
+    return _HELP_EMBED_CACHE[key]
 
 
 def help_category_embed(value: str, emoji=None) -> discord.Embed:
@@ -281,12 +361,16 @@ def help_category_embed(value: str, emoji=None) -> discord.Embed:
         if key == value:
             icon, title = HELP_HEADINGS.get(
                 key, ("yan31_sparkles", label))
-            heading = _help_heading(icon, title, emoji)
-            e = discord.Embed(
-                description=f"{heading}\n"
-                            f"{_resolve_help_icons(body, emoji)}",
-                color=HELP_RED)
-            return e
+            names = (icon,) + tuple(
+                re.findall(r"\{em:([a-z0-9_]+)\}", body))
+            ckey = _help_cache_key(key, emoji, names)
+            if ckey not in _HELP_EMBED_CACHE:
+                heading = _help_heading(icon, title, emoji)
+                _HELP_EMBED_CACHE[ckey] = discord.Embed(
+                    description=f"{heading}\n"
+                                f"{_resolve_help_icons(body, emoji)}",
+                    color=HELP_RED)
+            return _HELP_EMBED_CACHE[ckey]
     return help_home_embed(emoji)
 
 
@@ -303,10 +387,11 @@ class HelpView(BoardView):
     """
 
     def __init__(self, author_id: int | None = None, board=None,
-                 emoji=None, initial="home"):
+                 emoji=None, initial="home", store=None):
         super().__init__(timeout=None)
         self.author_id = author_id  # giữ tương thích, không khóa người bấm
         self._emoji = emoji  # callable tên -> markup emoji custom
+        self._store = store  # cache URL QR bền qua restart
         options = [discord.SelectOption(
             label="Trang chính • Donate",
             description="QR ủng hộ Inky, invite và hỗ trợ",
@@ -322,11 +407,11 @@ class HelpView(BoardView):
         if board is not None:
             self.set_board(board, rows=[[select]])
         elif initial == "donate":
-            image, self.donate_files = donate_image()
+            image, self.donate_files = donate_image(store)
             self.set_board(donate_embed(self._emoji),
                            image=image, rows=[[select]])
         else:
-            image, self.donate_files = donate_image()
+            image, self.donate_files = donate_image(store)
             self.set_board(help_home_embed(self._emoji),
                            image=image, rows=[[select]])
 
@@ -338,11 +423,12 @@ class HelpView(BoardView):
         value = interaction.data["values"][0]
         # Học URL CDN thẻ QR từ tin hiện tại trước khi edit gỡ
         # attachment, để quay lại Trang chính khỏi upload lại.
-        _remember_donate_url(getattr(interaction, "message", None))
+        _remember_donate_url(getattr(interaction, "message", None),
+                             self._store)
         source = value
         try:
             if value in ("home", "donate"):
-                image, files = donate_image()
+                image, files = donate_image(self._store)
                 source = "upload-qr" if files else "cdn-cache"
                 self.set_board(help_home_embed(self._emoji),
                                image=image)
@@ -355,12 +441,13 @@ class HelpView(BoardView):
                 self.set_board(help_category_embed(value, self._emoji))
                 kwargs = board_kwargs(self, files=[])
             edited = await interaction.edit_original_response(**kwargs)
-            # Học URL CDN từ tin SAU edit upload: trước đây chỉ học
-            # từ tin trước edit (đã gỡ attachment ở mục khác) nên
-            # cache hết hạn/chưa có là upload lại mọi lần về home.
-            _remember_donate_url(edited)
-            _remember_donate_url(
-                getattr(interaction, "message", None))
+            # Học URL CDN sau edit upload bằng fetch tin thật:
+            # object edit trả về attachments rỗng/cũ với MediaGallery
+            # nên cache không bao giờ học được, upload lại mọi lần.
+            # Chỉ fetch khi vừa upload (cdn-cache khỏi tốn API).
+            if value in ("home", "donate") and files:
+                await _learn_donate_url(interaction, edited,
+                                        self._store)
         except Exception as exc:
             print(f"[inky] Help select {value} lỗi sau "
                   f"{time.perf_counter() - started:.2f}s: "
@@ -438,7 +525,7 @@ class InkyBot(commands.Bot):
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
         self.add_view(CloseTicketView(community))
-        self.add_view(HelpView(emoji=neko.emoji.get))
+        self.add_view(HelpView(emoji=neko.emoji.get, store=self.store))
         self.add_view(RankView(neko))
         self.add_view(TaiXiuView(neko))
         self.add_view(BauCuaView(games))
@@ -526,18 +613,32 @@ def build_bot() -> InkyBot:
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
         neko = bot.get_cog("Neko")
-        view = HelpView(emoji=neko.emoji.get if neko else None)
+        view = HelpView(emoji=neko.emoji.get if neko else None,
+                        store=bot.store)
         msg = await ctx.send(view=view, files=view.donate_files)
-        _remember_donate_url(msg)
+        if view.donate_files and not _remember_donate_url(
+                msg, bot.store):
+            # Attachments tin gửi rỗng/cũ: fetch lại tin thật.
+            try:
+                fresh = await ctx.channel.fetch_message(msg.id)
+                _remember_donate_url(fresh, bot.store)
+            except Exception:
+                pass
 
     @bot.hybrid_command(name="donate", aliases=["ungho"],
                         description="Thẻ QR ủng hộ Inky (VietQR/Napas 247)")
     async def donate_cmd(ctx):
         neko = bot.get_cog("Neko")
         view = HelpView(emoji=neko.emoji.get if neko else None,
-                        initial="donate")
+                        initial="donate", store=bot.store)
         msg = await ctx.send(view=view, files=view.donate_files)
-        _remember_donate_url(msg)
+        if view.donate_files and not _remember_donate_url(
+                msg, bot.store):
+            try:
+                fresh = await ctx.channel.fetch_message(msg.id)
+                _remember_donate_url(fresh, bot.store)
+            except Exception:
+                pass
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):

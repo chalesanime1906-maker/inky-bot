@@ -17,7 +17,8 @@ from . import neko_logic as nk
 from .cards import render_bingo_card
 from .common import (BoardView, CasinoBalButton, _btn_emoji,
                      ack_interaction, board_kwargs,
-                     send_room_summary)
+                     extend_restart_deadline,
+                     restart_notice_text, send_room_summary)
 
 TICKET_DEFAULT = 1_000
 TICKET_MIN, TICKET_MAX = 100, 50_000
@@ -153,6 +154,15 @@ class Bingo(commands.Cog):
     async def on_ready(self):
         for room in self.store.list_all("bingo_rooms"):
             if room.get("status") in ("waiting", "drawing", "grace"):
+                if room.get("status") == "waiting":
+                    # Phòng chờ vắt restart: còn tối thiểu 30s
+                    # vào vé, board sửa timestamp + dòng gia hạn.
+                    if extend_restart_deadline(
+                            self.store, "bingo_rooms", room,
+                            round_seconds=WAIT_SECONDS):
+                        room = self.store.get(
+                            "bingo_rooms", room["_id"]) or room
+                        asyncio.create_task(self._edit_board(room))
                 self._schedule(room["_id"])
             elif room.get("status") == "done" \
                     and room.get("summary_sent"):
@@ -209,6 +219,7 @@ class Bingo(commands.Cog):
                 "guild_id": guild.id if guild else None,
                 "host_id": host_id, "ticket_price": int(price),
                 "status": "waiting", "players": {},
+                "opened_at": time.time(),
                 "drawn": [], "deadline": time.time() + WAIT_SECONDS,
                 "next_draw_at": None, "grace_deadline": None,
                 "complete_since": {}, "bingo_lock_until": {},
@@ -249,7 +260,9 @@ class Bingo(commands.Cog):
                 f"⏳ Quay số <t:{int(room['deadline'])}:R> — cần "
                 f"tối thiểu **2 người**, thiếu người hoàn vé 100%.\n"
                 f"Bấm **Tham gia** mua vé nhận thẻ 5x5, đủ hàng "
-                f"ngang/dọc/chéo thì hô **BINGO!**")
+                f"ngang/dọc/chéo thì hô **BINGO!**"
+                + (f"\n{restart_notice_text(room)}"
+                   if restart_notice_text(room) else ""))
             return discord.Embed(
                 title=f"# {cage} BINGO — PHÒNG CHỜ",
                 description=desc, color=PINK)

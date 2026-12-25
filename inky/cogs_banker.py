@@ -19,7 +19,8 @@ from . import neko_logic as nk, util
 from .common import (BoardView, CasinoBalButton, CasinoDetailButton,
                      _btn_emoji, ack_interaction, board_kwargs,
                      casino_rows, casino_summary_embed,
-                     claim_response, reply_ephemeral,
+                     claim_response, extend_restart_deadline,
+                     reply_ephemeral, restart_notice_text,
                      send_room_summary, text_board)
 
 POOL_MIN, POOL_MAX = 1_000, 1_000_000
@@ -206,6 +207,10 @@ class Banker(commands.Cog):
                 else:
                     self._schedule(room["_id"])
             elif room.get("status") in ("open", "locked", "between"):
+                if room.get("status") == "open":
+                    extend_restart_deadline(
+                        self.store, "nhacai_rooms", room,
+                        round_seconds=ROUND_SECONDS)
                 self._schedule(room["_id"])
 
     # -- lệnh mở sòng ---------------------------------------------------
@@ -362,6 +367,10 @@ class Banker(commands.Cog):
         # (trước đây deadline tính từ lúc gõ lệnh, gửi 3 tin mất
         # vài giây, đếm ngược số cứng lệch timestamp board).
         room["deadline"] = time.time() + ROUND_SECONDS
+        room["opened_at"] = time.time()
+        room.pop("restart_notice", None)
+        room.pop("restart_notice_until", None)
+        room.pop("restart_extended_at", None)
         self.store.put("nhacai_rooms", room["_id"], room)
         msg = await send(view=self.board_view(room, channel.guild))
         roll = self.em("yan13_dice", channel.guild)
@@ -592,6 +601,18 @@ class Banker(commands.Cog):
 
     async def _countdown(self, room):
         room_id = room["_id"]
+        room = self.store.get("nhacai_rooms", room_id) or room
+        if restart_notice_text(room):
+            # Board/tin đếm ngược mang timestamp deadline mới.
+            await self._edit_board(room)
+            channel0 = self.bot.get_channel(room["channel_id"])
+            if channel0 is not None and room.get("countdown_id"):
+                try:
+                    cmsg = await channel0.fetch_message(
+                        room["countdown_id"])
+                    await cmsg.edit(content=restart_notice_text(room))
+                except discord.HTTPException:
+                    pass
         channel = self.bot.get_channel(room["channel_id"])
         countdown_msg = None
         if channel is not None and room.get("countdown_id"):
@@ -608,10 +629,12 @@ class Banker(commands.Cog):
             # Trước 10 giây cuối tin đếm ngược là timestamp tự
             # chạy cùng mốc board; 10 giây cuối mới sửa số từng
             # giây cho hồi hộp, vẫn khớp deadline đó.
-            if countdown_msg is not None and mark <= 10:
+            notice = restart_notice_text(current)
+            if countdown_msg is not None and (mark <= 10 or notice):
                 try:
-                    await countdown_msg.edit(
-                        content=f"Đếm ngược: {mark} giây")
+                    await countdown_msg.edit(content=(
+                        f"{notice}\nĐếm ngược: {mark} giây"
+                        if notice else f"Đếm ngược: {mark} giây"))
                 except discord.HTTPException:
                     pass
             return True

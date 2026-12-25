@@ -4,6 +4,7 @@ Mọi embed của bot đi qua ``embed()`` để đồng bộ: viền sakura past
 rõ kèm icon, footer Động Yan + giờ. Không rank/XP.
 """
 import re
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -27,6 +28,66 @@ FOOTER = "✿ Động Yan của Inky ♡"
 # chỉ giữ trong lúc await defer (object còn được caller giữ nên id
 # không bị tái dùng); defer xong is_done() đã bật, bỏ claim.
 _ACK_CLAIMS = set()
+
+
+# Mốc process này khởi động (import common): phòng mở trước mốc này
+# mà còn open lúc on_ready đầu tiên = ván vắt qua restart.
+PROCESS_STARTED_AT = time.time()
+RESTART_MIN_LEFT = 30  # giây cược tối thiểu còn lại sau online
+
+
+def extend_restart_deadline(store, coll, room, *, round_seconds,
+                            field="deadline", min_left=RESTART_MIN_LEFT,
+                            now=None, process_started=None):
+    """Gia hạn deadline phòng open vắt qua restart, trả số giây thêm.
+
+    Restart ăn gần hết giờ cược (45s tài xỉu, bot online lại chỉ còn
+    vài giây, gửi modal ván đã khóa): cộng thời gian boot ước tính
+    (now - mốc process start, trần tổng còn lại = round_seconds) và
+    đảm bảo còn tối thiểu ``min_left`` giây sau online. Chỉ phòng mở
+    TRƯỚC process này (opened_at, thiếu thì suy từ deadline-round)
+    và mỗi process gia hạn đúng một lần (marker restart_extended_at)
+    nên reconnect/on_ready bắn lại không cộng dồn; phòng mở trong
+    process này không đụng. Caller chỉ gọi cho status open/waiting/
+    lobby — locked/settled không bao giờ qua đây. Đặt cờ
+    restart_notice để countdown/board báo 'gia hạn cược' một lần.
+    """
+    now = time.time() if now is None else now
+    started = PROCESS_STARTED_AT if process_started is None \
+        else process_started
+    if room.get("restart_extended_at") == started:
+        return 0.0
+    old = float(room.get(field, 0) or 0)
+    if not old:
+        return 0.0
+    opened = float(room.get("opened_at", 0) or 0) \
+        or old - float(round_seconds)
+    if opened >= started:
+        return 0.0  # mở trong process này: reconnect không gia hạn
+    boot = max(0.0, now - started)
+    cap = now + max(float(round_seconds), float(min_left))
+    new = min(max(old + boot, now + min_left), cap)
+    room["opened_at"] = opened
+    room["restart_extended_at"] = started
+    added = new - old
+    if added <= 0.5:
+        store.put(coll, room["_id"], room)
+        return 0.0
+    room[field] = new
+    room["restart_notice"] = True
+    room["restart_notice_until"] = now + 12
+    store.put(coll, room["_id"], room)
+    return added
+
+
+def restart_notice_text(room):
+    """Dòng báo gia hạn gọn cho tin đếm ngược/board, '' nếu không."""
+    if not room.get("restart_notice") or \
+            time.time() > float(room.get("restart_notice_until", 0)):
+        return ""
+    left = max(0, int(float(room.get("deadline", 0)) - time.time()))
+    return (f"Bot vừa restart, gia hạn cược còn {left} giây "
+            f"(khóa <t:{int(float(room['deadline']))}:R>)")
 
 
 async def ack_interaction(interaction, ephemeral=False):

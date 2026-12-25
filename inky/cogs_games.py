@@ -16,8 +16,10 @@ from . import cards, games_logic as gl, neko_logic as nk, util
 from .common import (BoardView, CasinoBalButton, CasinoDetailButton,
                      ack_interaction, board_kwargs, casino_rows,
                      casino_summary_embed, casino_summary_view,
-                     claim_response, embed, reply_ephemeral,
-                     send_room_summary, text_board)
+                     claim_response, embed,
+                     extend_restart_deadline, reply_ephemeral,
+                     restart_notice_text, send_room_summary,
+                     text_board)
 
 BLUE = discord.Color.from_rgb(125, 211, 252)
 TX_BLUE = discord.Color.from_rgb(0, 168, 255)  # accent container xanh dương
@@ -245,6 +247,10 @@ class Games(commands.Cog):
                 # chốt lại, chỉ dọn room.
                 self.store.delete("baucua_rooms", room["_id"])
             elif room.get("status") in ("open", "locked"):
+                if room.get("status") == "open":
+                    extend_restart_deadline(
+                        self.store, "baucua_rooms", room,
+                        round_seconds=gl.BAUCUA_SECONDS)
                 # locked = restart giữa reveal/trả tiền: chốt tiếp ngay.
                 self._schedule_once(f"bc:{room['_id']}",
                                     self._baucua_countdown(room["_id"]))
@@ -252,7 +258,20 @@ class Games(commands.Cog):
         for lobby in self.store.list_all("lobbies"):
             kind = str(lobby.get("_id", "")).split(":")[0]
             if kind in LOBBY_RULES and lobby.get("channel_id"):
-                left = LOBBY_RULES[kind]["timeout"] - (
+                timeout = LOBBY_RULES[kind]["timeout"]
+                probe = dict(lobby, deadline=float(lobby.get(
+                                 "created_at", 0)) + timeout,
+                             opened_at=float(lobby.get(
+                                 "created_at", 0)))
+                added = extend_restart_deadline(
+                    self.store, "lobbies", probe,
+                    round_seconds=timeout)
+                if added:
+                    lobby = self.store.get(
+                        "lobbies", lobby["_id"]) or lobby
+                    lobby["created_at"] = probe["deadline"] - timeout
+                    self.store.put("lobbies", lobby["_id"], lobby)
+                left = timeout - (
                     time.time() - float(lobby.get("created_at", 0)))
                 self._schedule_once(f"lobby:{kind}:{lobby['channel_id']}",
                                self._lobby_timeout(kind,
@@ -418,6 +437,7 @@ class Games(commands.Cog):
             await prepare()
             room_id = uuid.uuid4().hex[:10]
             room = {"channel_id": channel.id, "status": "open",
+                    "opened_at": time.time(),
                     "deadline": time.time() + gl.BAUCUA_SECONDS,
                     "bets": []}
             self.store.put("baucua_rooms", room_id, room)
@@ -554,6 +574,12 @@ class Games(commands.Cog):
             countdown_msg, dice_msg = await self._ensure_baucua_msgs(
                 room, channel)
             self.store.put("baucua_rooms", room_id, room)
+            notice = restart_notice_text(room)
+            if notice and countdown_msg is not None:
+                try:
+                    await countdown_msg.edit(content=notice)
+                except discord.HTTPException:
+                    pass
 
         async def tick(mark):
             # Sửa tin "Đếm ngược: N giây" NGOÀI container và lật cặp
@@ -570,8 +596,10 @@ class Games(commands.Cog):
                     countdown_msg, dice_msg = \
                         await self._ensure_baucua_msgs(current, channel)
                     self.store.put("baucua_rooms", room_id, current)
-                await countdown_msg.edit(
-                    content=f"Đếm ngược: {mark} giây")
+                notice = restart_notice_text(current)
+                await countdown_msg.edit(content=(
+                    f"{notice}\nĐếm ngược: {mark} giây" if notice
+                    else f"Đếm ngược: {mark} giây"))
                 await dice_msg.edit(content=self._baucua_shake(
                     channel.guild, offset=mark))
             except discord.HTTPException:

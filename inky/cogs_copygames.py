@@ -19,7 +19,9 @@ from PIL import Image, ImageDraw
 
 from . import copy_logic as cl, neko_logic as nk
 from .cogs_gacha import ANIMAL, _animal_image, _gfont, _gradient, _pill
-from .common import BoardView, _btn_emoji, ack_interaction, board_kwargs
+from .common import (BoardView, _btn_emoji, ack_interaction,
+                     board_kwargs, extend_restart_deadline,
+                     restart_notice_text)
 
 PINK = discord.Color.from_rgb(244, 114, 182)
 GOLD = discord.Color.from_rgb(250, 204, 21)
@@ -219,7 +221,18 @@ class CopyGames(commands.Cog):
 
     async def cog_load(self):
         # Restart: nối lại timer phòng/boss đang dở từ store.
+        # Lobby bài vắt restart còn tối thiểu 30s chờ người;
+        # ván đang chơi (play) không gia hạn deadline lượt.
         for room in self.store.list_all("copy_rooms"):
+            if room.get("phase") == "lobby" and \
+                    extend_restart_deadline(
+                        self.store, "copy_rooms", room,
+                        round_seconds=300):
+                fresh = self.store.get("copy_rooms", room["_id"]) \
+                    or room
+                view, _f = self.room_view(fresh)
+                asyncio.create_task(
+                    self._edit_room_msg(fresh, view))
             self._ensure_task(room["_id"])
         for boss in self.store.list_all("copy_boss"):
             self._ensure_task("boss:" + boss["_id"])
@@ -329,7 +342,9 @@ class CopyGames(commands.Cog):
                     + ("chờ thêm 1 người nữa mới bắt đầu được "
                        "(chờ tối đa 5 phút)."
                        if len(players) < 2 else
-                       "chủ phòng bấm Bắt đầu nhé (chờ 5 phút)."))
+                       "chủ phòng bấm Bắt đầu nhé (chờ 5 phút).")
+                    + (f"\n{restart_notice_text(room)}"
+                       if restart_notice_text(room) else ""))
             rows = [[
                 self._btn(0, "join", "Vào phòng", guild,
                           "yan18_cards", arg=chan,
@@ -424,7 +439,7 @@ class CopyGames(commands.Cog):
             self.store.save_user(user)
             room = {"kind": kind, "host": ctx.author.id,
                     "bet": bet, "players": [ctx.author.id],
-                    "phase": "lobby",
+                    "phase": "lobby", "opened_at": time.time(),
                     "channel_id": str(ctx.channel.id),
                     "deadline": time.time() + 300, "hands": {},
                     "ready": [], "table": [], "passed": [],
