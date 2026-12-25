@@ -133,10 +133,9 @@ PET_DYNAMIC_ITEMS = (PetButton, PetSelect)
 # được đô). Ticket hiện không có nguồn kiếm trong code, chỉ
 # tiêu mua đất farm 1 ticket/ô (3 -> tối đa 10 ô) và xin nhau
 # qua iyanxin; vé gacha shop 450 $ là vật phẩm riêng, không
-# phải ticket này. Giá 20.000 $/ticket: ô đất thêm trồng bí
-# ngô lãi ~3.000 $/giờ nên ~7 giờ hoàn vốn, không rẻ tới mức
-# max farm ngay, và không có đường bán ngược nên không loop.
-TICKET_PRICE = 20_000
+# phải ticket này. Kou chốt giá 1.000.000 $/ticket và không
+# có đường bán ngược nên không loop.
+TICKET_PRICE = 1_000_000
 TICKET_QTYS = (1, 5, 10, 20, 50)
 TICKET_MAX_QTY = 999
 
@@ -989,7 +988,7 @@ class PetLife(commands.Cog):
 
     @commands.hybrid_command(
         name="doiticket",
-        description="Đổi $ lấy ticket (20.000 $/ticket, "
+        description="Đổi $ lấy ticket (1.000.000 $/ticket, "
                     "không đổi ngược)")
     async def doiticket_cmd(self, ctx):
         await ctx.send(view=self.doiticket_view(ctx.author,

@@ -139,7 +139,7 @@ HELP_CATEGORIES = [
      "**`/daily`** · `iydaily` — Điểm danh nhận $ mỗi ngày, giữ chuỗi ngày\n"
      "**`/bal`** · `iybal` — Xem số dư $ và vé\n"
      "**`iydoiticket`** · `/doiticket` — Đổi $ lấy ticket "
-     "(20.000 $/ticket, không đổi ngược ticket lấy $)\n"
+     "(1.000.000 $/ticket, không đổi ngược ticket lấy $)\n"
      "**`/me`** · `iyme` — Hồ sơ: $, vé, thắng nối từ/Vua, chuỗi daily\n"
      "**`/give @user <số>`** · `iygive @user <số>` — Tặng $ (vd `2k`; người nhận trần 100.000/ngày)\n"
      "**`/goldtop`** · `iygoldtop` — Bảng xếp hạng Đô\n"

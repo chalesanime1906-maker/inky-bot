@@ -13,7 +13,7 @@ MEMBER = SimpleNamespace(id=7, mention="<@7>", display_name="Kou")
 OTHER = SimpleNamespace(id=8, mention="<@8>", display_name="Khác")
 
 
-def make(gold=200_000, tickets=0):
+def make(gold=10_000_000, tickets=0):
     store = MemoryStore()
     user = store.user(7)
     user["gold"] = gold
@@ -85,11 +85,11 @@ def arg_of(view, label_part):
 
 
 def test_board_one_way_and_confirm_buy():
-    cog, store = make(gold=200_000, tickets=2)
+    cog, store = make(gold=10_000_000, tickets=2)
     view = cog.doiticket_view(MEMBER)
     text = text_of(view)
-    assert "200,000 $" in text and "2 ticket" in text
-    assert "20,000 $/ticket" in text
+    assert "10,000,000 $" in text and "2 ticket" in text
+    assert "1,000,000 $/ticket" in text
     assert "không đổi ngược" in text
     selects = [i for i in view.items if hasattr(i, "options")]
     assert len(selects) == 1
@@ -102,14 +102,13 @@ def test_board_one_way_and_confirm_buy():
     inter = FakeInteraction()
     asyncio.run(cog.handle_select(inter, 7, "tkqty", "5"))
     confirm = inter.edited[-1]["view"]
-    assert "100,000 $" in text_of(confirm)
-    assert "100,000 $" in text_of(confirm)
+    assert "5,000,000 $" in text_of(confirm)
     assert "7 ticket" in text_of(confirm)
     arg = arg_of(confirm, "Đổi ngay")
     inter = FakeInteraction()
     asyncio.run(cog.handle(inter, 7, "tkok", arg))
     user = store.user(7)
-    assert user["gold"] == 100_000
+    assert user["gold"] == 5_000_000
     assert tickets_of(user) == 7
     assert "Đã đổi" in text_of(inter.edited[-1]["view"])
 
@@ -117,14 +116,14 @@ def test_board_one_way_and_confirm_buy():
     inter = FakeInteraction()
     asyncio.run(cog.handle(inter, 7, "tkok", arg))
     user = store.user(7)
-    assert user["gold"] == 100_000 and tickets_of(user) == 7
+    assert user["gold"] == 5_000_000 and tickets_of(user) == 7
     assert "đã xử lý" in text_of(inter.edited[-1]["view"])
 
 
 def test_cancel_and_insufficient():
-    cog, store = make(gold=30_000)
+    cog, store = make(gold=1_500_000)
     confirm = cog.doiticket_confirm_view(MEMBER, None, 5)
-    assert "Thiếu **70,000 $**" in text_of(confirm)
+    assert "Thiếu **3,500,000 $**" in text_of(confirm)
     main = [i for i in confirm.items
             if "Đổi ngay" in (getattr(i, "label", "") or "")][0]
     assert main.disabled
@@ -132,7 +131,7 @@ def test_cancel_and_insufficient():
     arg = arg_of(confirm, "Đổi ngay")
     inter = FakeInteraction()
     asyncio.run(cog.handle(inter, 7, "tkok", arg))
-    assert store.user(7)["gold"] == 30_000
+    assert store.user(7)["gold"] == 1_500_000
     assert tickets_of(store.user(7)) == 0
 
     confirm = cog.doiticket_confirm_view(MEMBER, None, 1)
@@ -140,7 +139,7 @@ def test_cancel_and_insufficient():
     asyncio.run(cog.handle(inter, 7, "tkhome",
                            arg_of(confirm, "Hủy")))
     assert "Đã hủy" in text_of(inter.edited[-1]["view"])
-    assert store.user(7)["gold"] == 30_000
+    assert store.user(7)["gold"] == 1_500_000
     assert tickets_of(store.user(7)) == 0
 
 
@@ -154,16 +153,16 @@ def test_other_cannot_click_board_and_custom_modal():
     inter = FakeInteraction(user=OTHER)
     asyncio.run(cog.handle(inter, 7, "tkok", "5-abc"))
     assert inter.edited == [] and inter.sent[0][1] is True
-    assert store.user(7)["gold"] == 200_000
+    assert store.user(7)["gold"] == 10_000_000
 
     other_user = store.user(8)
-    other_user["gold"] = 50_000
+    other_user["gold"] = 2_500_000
     store.save_user(other_user)
     confirm = cog.doiticket_confirm_view(OTHER, None, 2)
     inter = FakeInteraction(user=OTHER)
     asyncio.run(cog.handle(inter, 8, "tkok",
                            arg_of(confirm, "Đổi ngay")))
-    assert store.user(8)["gold"] == 10_000
+    assert store.user(8)["gold"] == 500_000
     assert tickets_of(store.user(8)) == 2
 
     # Nhập số khác -> mở modal, không defer trước.
@@ -179,7 +178,7 @@ def test_no_reverse_path_in_logic():
     for bad in (0, -1, 1000, "x", None):
         ok, _ = buy_tickets({"gold": 10**9}, bad)
         assert not ok
-    assert TICKET_PRICE == 20_000
+    assert TICKET_PRICE == 1_000_000
     import inky.cogs_pet as mod
     src = open(mod.__file__, encoding="utf-8").read()
     assert "sell_ticket" not in src and "TICKET_SELL" not in src
