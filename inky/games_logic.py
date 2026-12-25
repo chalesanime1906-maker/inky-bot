@@ -2,6 +2,7 @@
 boss tuần, pvp elo, ma sói, spyfall, mine. Tách Discord để test offline.
 Dữ liệu người chơi nằm trong store ``users`` (bền trên Pika)."""
 import random
+import re
 import time
 from math import comb
 from datetime import datetime, timedelta, timezone
@@ -1695,6 +1696,57 @@ RACE_ANIMALS = ("🐎", "🐇", "🐢", "🦊", "🐼", "🐸")
 RACE_NAMES = ("Ngựa", "Thỏ", "Rùa", "Cáo", "Gấu trúc", "Ếch")
 RACE_TRACK = 12
 RACE_PAYOUT_MULT = 4.5  # 6 con đều nhau, EV 75% (Kou chốt giảm từ x5.4: cược 200k thắng nhận 900k)
+RACE_ROOM_SECONDS = 30  # trường đua chung: thời gian nhận cược
+RACE_EMOJI_NAMES = ("yan18_horse", "yan19_rabbit", "yan25_rua",
+                    "yan25_cao", "yan29_gau_truc", "yan25_ech")
+
+
+def parse_race_picks(raw):
+    """'3', '3 5', '3,5', '3/5' -> [2, 4] (chỉ số 0-based).
+
+    Cược nhiều con cùng lúc như ngoài đời: mỗi số là một vé riêng,
+    trùng số chỉ tính một vé. Sai/thiếu/trong ngoài 1-6 -> None.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)):
+        raw = " ".join(str(x) for x in raw)
+    tokens = [t for t in re.split(r"[\s,;/+]+",
+                                                str(raw).strip()) if t]
+    if not tokens:
+        return None
+    picks = []
+    for token in tokens:
+        if not token.isdigit():
+            return None
+        pick = int(token) - 1
+        if not 0 <= pick < len(RACE_NAMES):
+            return None
+        if pick not in picks:
+            picks.append(pick)
+    return picks
+
+
+def race_multi_payout(bet_per: int, picks, winner: int) -> int:
+    """Nhiều vé cùng một người: chỉ vé con thắng được trả x4.5,
+    các vé còn lại mất như thường (mỗi vé EV 75% độc lập)."""
+    return int(bet_per * RACE_PAYOUT_MULT) if winner in (picks or ()) else 0
+
+
+def race_room_results(bets, winner: int) -> dict:
+    """Vé trường đua chung -> {user_id: {stake, payout, net}}."""
+    results = {}
+    for bet in bets or ():
+        uid = bet["user_id"]
+        amount = int(bet.get("amount", 0) or 0)
+        row = results.setdefault(
+            uid, {"user_id": uid, "stake": 0, "payout": 0, "net": 0})
+        row["stake"] += amount
+        if int(bet.get("pick", -1)) == winner:
+            row["payout"] += int(amount * RACE_PAYOUT_MULT)
+    for row in results.values():
+        row["net"] = row["payout"] - row["stake"]
+    return results
 
 
 def race_tick(positions: list[int], rng=None) -> int | None:

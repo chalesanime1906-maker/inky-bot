@@ -2757,7 +2757,8 @@ def _mini_harness():
         def __init__(self, mid=555):
             self.id = mid
 
-        async def edit(self, content=None, embed=None, view=None):
+        async def edit(self, content=None, embed=None, view=None,
+                       attachments=None):
             edits.append(_board_text(view) if view is not None
                          else content)
             return self
@@ -2780,6 +2781,7 @@ def _mini_harness():
     class FastAsyncio:
         Lock = asyncio.Lock
         create_task = staticmethod(asyncio.create_task)
+        to_thread = staticmethod(asyncio.to_thread)
 
         @staticmethod
         async def sleep(_s):
@@ -2876,11 +2878,15 @@ def test_minigames_hilo_flip_animation_and_cashout():
     seed(42)
     put_game("b11001", "hilo", rank=2, suit="♠", prev_rank=None,
              prev_suit=None, mult=1.0, streak=0)
+    real_draw = cm.gl.hilo_draw
     cm.gl.hilo_draw = lambda rng=None: (10, "♥")
-    other = interaction(99)
-    asyncio.run(cog.hilo_guess(other, "b11001", "cao"))
-    assert other._state["ephemeral"]
-    asyncio.run(cog.hilo_guess(interaction(42), "b11001", "cao"))
+    try:
+        other = interaction(99)
+        asyncio.run(cog.hilo_guess(other, "b11001", "cao"))
+        assert other._state["ephemeral"]
+        asyncio.run(cog.hilo_guess(interaction(42), "b11001", "cao"))
+    finally:
+        cm.gl.hilo_draw = real_draw
     # Animation lật bài: khung úp 🂠 trước, khung mở 10♥ sau
     assert any("🂠" in e for e in edits)
     assert "10♥" in edits[-1] and "Chuỗi: `1`" in edits[-1]
@@ -2954,13 +2960,13 @@ def test_minigames_plinko_roulette_race_animation_sequences():
     assert len(edits) == 9
     assert "🔴 1" in edits[-1] and "Nhận **2,000**" in edits[-1]
     assert nk.gold_of(bot.store.user(42)) == 100_000 + 5600 + 2000
-    # Đua thú: thanh tiến trình nhích từng nhịp tới khi có con về đích
+    # Đua thú ván solo cũ: board ảnh sân đua sửa từng nhịp tới đích
     edits.clear()
     put_game("aace01", "race", pick=0, positions=[0] * 6, winner=None)
     asyncio.run(cog._race_run("aace01"))
     assert len(edits) >= 4
-    assert all("🏁" in e and "▓" in e or "░" in e for e in edits)
-    assert "👑" in edits[-1]
+    assert "ĐUA THÚ" in edits[0] and "Vé:" in edits[0]
+    assert "về nhất" in edits[-1]
     assert bot.store.get("mini_games", "aace01") is None
 
 

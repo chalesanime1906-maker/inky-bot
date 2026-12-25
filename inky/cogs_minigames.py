@@ -6,6 +6,7 @@ restart (nút DynamicItem theo game_id, animation khôi phục từ
 bước đã lưu). Tiếng Việt, cược tối đa 250k, không footer mờ.
 """
 import asyncio
+import io
 import math
 import random
 import re
@@ -59,6 +60,7 @@ class Minigames(commands.Cog):
         self._tasks: dict[str, asyncio.Task] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._room_locks: dict[int, asyncio.Lock] = {}
+        self._race_locks: dict[int, asyncio.Lock] = {}
         self._settling: set[str] = set()
         self._bet_lock = asyncio.Lock()  # serialize cược xóc đĩa
 
@@ -184,12 +186,12 @@ class Minigames(commands.Cog):
         except Exception:
             return None
 
-    async def _edit_board(self, game, view):
+    async def _edit_board(self, game, view, files=None):
         msg = await self._fetch_message(game)
         if msg is None:
             return False
         try:
-            await msg.edit(**board_kwargs(view))
+            await msg.edit(**board_kwargs(view, files=files))
             return True
         except Exception:
             return False
@@ -231,6 +233,23 @@ class Minigames(commands.Cog):
                                     self._caro_timeout(game["_id"]))
                 if game["status"] == "playing":
                     self._caro_schedule_bot(game["_id"], game)
+        for room in self.store.list_all("race_rooms"):
+            rid, status = room["_id"], room.get("status")
+            if status == "open":
+                extend_restart_deadline(
+                    self.store, "race_rooms", room,
+                    round_seconds=gl.RACE_ROOM_SECONDS)
+                self._schedule_once(
+                    f"race-room-count:{rid}",
+                    self._race_room_countdown(rid))
+            elif status == "running":
+                self._schedule_once(f"race-room-run:{rid}",
+                                    self._race_room_run(rid))
+            elif status == "settled":
+                self._schedule_once(f"race-room-run:{rid}",
+                                    self._finish_race_room(rid))
+            elif status == "cancelled":
+                self.store.delete("race_rooms", rid)
         for room in self.store.list_all("xocdia_rooms"):
             if room.get("settled") and room.get("summary_sent"):
                 self.store.delete("xocdia_rooms", room["_id"])
@@ -250,7 +269,14 @@ class Minigames(commands.Cog):
             return
         self._settle(game_id, game, game.get("payout", 0),
                      game.get("result") or "done")
-        await self._edit_board(game, self._final_view(game_id, game))
+        game = self.store.get("mini_games", game_id) or game
+        if game.get("kind") == "race":
+            view, file = self._race_payload(game)
+            await self._edit_board(
+                game, view, files=[file] if file else [])
+        else:
+            await self._edit_board(
+                game, self._final_view(game_id, game))
         self.store.delete("mini_games", game_id)
 
     def _final_view(self, game_id, game):
@@ -621,66 +647,120 @@ class Minigames(commands.Cog):
                 await self._edit_board(
                     game, self.roulette_board(game, shown))
 
-    # -- Đua thú --------------------------------------------------------------
-    @commands.hybrid_command(
-        name="duathu", aliases=["dua-thu"],
-        description="Đua thú: cược 1 trong 6 con, thắng x4.5")
-    @discord.app_commands.describe(
-        cuoc="Số $ cược (tối đa 250.000)", con="Số thứ tự thú 1-6")
-    async def duathu(self, ctx, cuoc: int, con: int):
-        if not 1 <= con <= 6:
-            return await ctx.send(
-                "Chọn thú từ 1 đến 6: `iyduathu 1000 3` "
-                "(1🐎 2🐇 3🐢 4🦊 5🐼 6🐸).")
-        user, amount = await self._take_bet(ctx, cuoc)
-        if user is None:
-            return
-        game_id, game = self._new_game(
-            "race", ctx, amount, pick=con - 1,
-            positions=[0] * 6, winner=None)
-        msg = await ctx.send(view=self.race_board(game))
-        game["message_id"] = msg.id
-        self.store.put("mini_games", game_id, game)
-        self._schedule(f"mini:{game_id}", self._race_run(game_id))
+    # -- Đua thú: solo nhiều vé + trường đua chung nhiều người ----------
+    # `iyduathu`: mở trường đua chung một trường/kênh, 30 giây mọi
+    # người vào vé. `iyduathu 1000 3 5`: 1.000 $/con, tổng trừ
+    # 2.000, chỉ vé con thắng trả x4.5, cược thêm/nhiều con được.
+    # Hết giờ hoặc chủ trường bấm xuất phát thì cả kênh xem cùng
+    # một cuộc đua. Ván solo cũ (mini_games race) chỉ còn đường
+    # chốt tiền cho ván đang chạy lúc deploy bản này.
+    # Board là ảnh sân đua (race_image) sửa mỗi nhịp; render lỗi thì
+    # rơi về làn chữ emoji custom, không để ván chết vì ảnh.
 
-    def race_board(self, game):
-        mention = f"<@{game['owner']}>"
-        pick = game["pick"]
+    def _race_label(self, pick, guild=None):
+        emoji = self.em(gl.RACE_EMOJI_NAMES[pick], guild) \
+            or gl.RACE_ANIMALS[pick]
+        return f"{emoji} {gl.RACE_NAMES[pick]}"
+
+    @staticmethod
+    def _race_game_bets(game):
+        """Ván solo -> list vé {user_id,pick,amount} cho ảnh/tổng kết.
+        Ván cũ trước bản nhiều vé chỉ có pick/bet vẫn đọc được."""
+        picks = game.get("picks") or [game.get("pick", 0)]
+        bet_per = int(game.get("bet_per") or game.get("bet", 0) or 0)
+        return [{"user_id": game.get("owner"), "pick": int(p),
+                 "amount": bet_per} for p in picks]
+
+    def _race_tickets_text(self, bets, guild=None):
+        parts = []
+        for bet in sorted(bets or (), key=lambda b: b["pick"]):
+            parts.append(
+                f"{self._race_label(int(bet['pick']), guild)} "
+                f"**{int(bet['amount']):,} $**")
+        return " • ".join(parts)
+
+    def _race_file(self, positions, bets, *, winner=None,
+                   status="running", countdown=None,
+                   title="TRƯỜNG ĐUA INKY"):
+        try:
+            from .race_image import race_image
+            data = race_image(positions, bets, winner=winner,
+                              status=status, countdown=countdown,
+                              title=title)
+        except Exception as exc:
+            print(f"[inky] Render ảnh đua thú lỗi: "
+                  f"{type(exc).__name__}: {exc}")
+            return None
+        return discord.File(io.BytesIO(data), "race.jpg")
+
+    def _race_fallback_lanes(self, positions, bets, winner, guild):
+        """Ảnh lỗi: làn chữ gọn, thú custom + thanh vị trí, vé ⭐."""
+        picked = {int(b["pick"]) for b in bets or ()}
+        lines = []
+        for i in range(6):
+            pos = max(0, min(gl.RACE_TRACK, int(positions[i] or 0)))
+            bar = "▰" * pos + "▱" * (gl.RACE_TRACK - pos)
+            mark = " ⭐" if i in picked else ""
+            crown = f" {self.em('yan21_crown', guild) or '👑'}" \
+                if winner == i else ""
+            lines.append(
+                f"**{i + 1}** {self._race_label(i, guild)} "
+                f"`{bar}` 🏁"
+                f"{mark}{crown}")
+        return lines
+
+    def race_board(self, game, guild=None, image=True):
+        bets = self._race_game_bets(game)
         winner = game.get("winner")
+        mention = f"<@{game['owner']}>"
+        total = int(game.get("bet", 0) or 0)
         lines = []
         if winner is not None:
-            won = winner == pick
+            payout = int(game.get("payout", 0) or 0)
+            net = payout - total
+            icon = self.em("yan21_trophy", guild) or "🏆"
             lines.append(
-                f"{'🏆' if won else '💥'} **{mention}** cược "
-                f"{gl.RACE_ANIMALS[pick]} {gl.RACE_NAMES[pick]} — "
-                f"{gl.RACE_ANIMALS[winner]} {gl.RACE_NAMES[winner]} "
-                f"về nhất! "
-                + (f"Nhận **{game.get('payout', 0):,}** {self.gold()}"
-                   if won else
-                   f"Mất **{game['bet']:,}** {self.gold()}"))
-            accent = GREEN if won else RED
+                f"# {icon} {self._race_label(winner, guild)} về nhất!")
+            if payout:
+                lines.append(
+                    f"{mention} nhận **{payout:,} $** {self.gold(guild)}"
+                    f" • Tổng vé **{total:,} $** • "
+                    f"{'Lời' if net >= 0 else 'Lỗ'} "
+                    f"**{net:+,} $**")
+            else:
+                lines.append(
+                    f"{mention} mất **{total:,} $** {self.gold(guild)}"
+                    " • Không vé nào trúng")
+            accent = GREEN if payout else RED
+            rows = [[CasinoBalButton(
+                emoji=self.em("yan12_bag", guild))]]
         else:
-            lines.append(f"{self.em('yan18_horse') or '🐎'} **{mention}** cược "
-                         f"{gl.RACE_ANIMALS[pick]} "
-                         f"{gl.RACE_NAMES[pick]} (x4.5) — đua!")
-            lines.append(f"Cược: `{game['bet']:,}`")
+            horse = self.em("yan18_horse", guild) or "🐎"
+            lines.append(f"# {horse} ĐUA THÚ — {mention}")
+            lines.append(
+                f"Vé: {self._race_tickets_text(bets, guild)} • "
+                f"Tổng **{total:,} $** • Vé thắng nhận **x4.5**")
             accent = ORANGE
-        leader = max(game["positions"])
-        for i, animal in enumerate(gl.RACE_ANIMALS):
-            pos = min(gl.RACE_TRACK, game["positions"][i])
-            bar = "▓" * pos + "░" * (gl.RACE_TRACK - pos)
-            dust = "💨" if winner is None and pos == leader and pos \
-                else ""
-            mark = " ⭐" if i == pick else ""
-            crown = " 👑" if winner == i else ""
-            lines.append(f"`{i + 1}` {animal}{dust} `{bar}` 🏁"
-                         f"{mark}{crown}")
-        return BoardView().set_board(text="\n".join(lines),
-                                     accent=accent)
+            rows = []
+        if not image:
+            lines += self._race_fallback_lanes(
+                game.get("positions") or [0] * 6, bets, winner, guild)
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=accent, rows=rows,
+            image="race.jpg" if image else None)
+
+    def _race_payload(self, game, guild=None):
+        bets = self._race_game_bets(game)
+        winner = game.get("winner")
+        file = self._race_file(
+            game.get("positions") or [0] * 6, bets, winner=winner,
+            status="settled" if winner is not None else "running",
+            title="ĐUA THÚ INKY")
+        return self.race_board(game, guild, image=file is not None), file
 
     async def _race_run(self, game_id):
         while True:
-            await asyncio.sleep(0.55)
+            await asyncio.sleep(0.8)
             async with self._lock(game_id):
                 game = self.store.get("mini_games", game_id)
                 if not game or game.get("done"):
@@ -688,16 +768,489 @@ class Minigames(commands.Cog):
                 winner = gl.race_tick(game["positions"])
                 if winner is None:
                     self.store.put("mini_games", game_id, game)
-                    await self._edit_board(game, self.race_board(game))
+                    view, file = self._race_payload(game)
+                    await self._edit_board(
+                        game, view, files=[file] if file else [])
                     continue
                 game["winner"] = winner
-                payout = gl.race_payout(game["bet"], game["pick"],
-                                        winner)
+                bets = self._race_game_bets(game)
+                payout = gl.race_multi_payout(
+                    int(game.get("bet_per") or game["bet"]),
+                    [b["pick"] for b in bets], winner)
                 self._settle(game_id, game, payout,
                              "win" if payout else "lose")
-                await self._edit_board(game, self.race_board(game))
+                game = self.store.get("mini_games", game_id) or game
+                view, file = self._race_payload(game)
+                await self._edit_board(
+                    game, view, files=[file] if file else [])
                 self.store.delete("mini_games", game_id)
                 return
+
+    # -- Trường đua chung -------------------------------------------------
+    def _race_room_lock(self, channel_id):
+        return self._race_locks.setdefault(channel_id, asyncio.Lock())
+
+    def _active_race_room(self, channel_id):
+        for room in self.store.list_all("race_rooms"):
+            if room.get("channel_id") == channel_id and \
+                    room.get("status") in ("open", "running",
+                                           "settled"):
+                return room
+        return None
+
+    def _race_room_board(self, room, guild=None, image=True):
+        status = room.get("status", "open")
+        bets = room.get("bets") or []
+        total = sum(int(b.get("amount", 0) or 0) for b in bets)
+        people = len({b.get("user_id") for b in bets})
+        winner = room.get("winner")
+        lines = []
+        rows = []
+        if status == "open":
+            left = max(0, int(float(room.get("deadline", 0))
+                              - time.time()))
+            flag = self.em("yan18_horse", guild) or "🐎"
+            lines.append(f"# {flag} TRƯỜNG ĐUA INKY — đang nhận cược")
+            lines.append(
+                f"Khóa cược sau **{left} giây** • **{people} người** • "
+                f"Tổng vé **{total:,} $** • Vé thắng **x4.5**")
+            lines.append(
+                "Vào vé nhanh: `iyduathu 1000 3 5` "
+                "(1.000 $/con) hoặc bấm thú bên dưới. "
+                "Cược thêm/nhiều con đều được.")
+            notice = restart_notice_text(room)
+            if notice:
+                lines.append(notice)
+            accent = PINK
+            buttons = []
+            for i in range(6):
+                buttons.append(RaceBetButton(
+                    room["_id"], i,
+                    label=f"{i + 1} {gl.RACE_NAMES[i]}",
+                    emoji=self.em(gl.RACE_EMOJI_NAMES[i], guild)
+                    or gl.RACE_ANIMALS[i]))
+            rows = [buttons[:3], buttons[3:], [
+                RaceActionButton(
+                    "start", room["_id"], "Xuất phát ngay",
+                    discord.ButtonStyle.success,
+                    emoji=self.em("yan18_horse", guild) or "🐎",
+                    disabled=not bets),
+                CasinoBalButton(emoji=self.em("yan12_bag", guild)),
+                RaceActionButton(
+                    "detail", room["_id"], "Chi tiết",
+                    discord.ButtonStyle.secondary,
+                    emoji=self.em("yan31_star", guild) or "⭐"),
+            ]]
+        elif status == "running":
+            horse = self.em("yan18_horse", guild) or "🐎"
+            lines.append(f"# {horse} TRƯỜNG ĐUA INKY — đang đua!")
+            lines.append(
+                f"**{people} người** • Tổng vé **{total:,} $** • "
+                "Con chạm đích trước trả **x4.5** cho vé trúng")
+            accent = ORANGE
+        elif status == "cancelled":
+            lines.append("# Trường đua đã đóng")
+            lines.append("Chưa ai vào vé nên cuộc đua bị hủy, "
+                         "không ai mất tiền.")
+            accent = GREY
+            rows = [[RaceActionButton(
+                "new", room["_id"], "Mở trường mới",
+                discord.ButtonStyle.success,
+                emoji=self.em("yan18_horse", guild) or "🐎"),
+                CasinoBalButton(emoji=self.em("yan12_bag", guild))]]
+        else:  # settled
+            icon = self.em("yan21_trophy", guild) or "🏆"
+            lines.append(
+                f"# {icon} {self._race_label(winner, guild)} về nhất!")
+            lines.append(
+                f"**{people} người** • Tổng vé **{total:,} $** • "
+                f"Đã trả **{int(room.get('total_payout', 0) or 0):,} $**")
+            results = sorted(
+                (room.get("results") or {}).values(),
+                key=lambda r: (-int(r.get("payout", 0)),
+                               -int(r.get("net", 0))))
+            shown = []
+            for row in results[:10]:
+                net = int(row.get("net", 0))
+                if int(row.get("payout", 0)):
+                    shown.append(
+                        f"<@{row['user_id']}> nhận "
+                        f"**{int(row['payout']):,} $** "
+                        f"({net:+,} $)")
+                else:
+                    shown.append(
+                        f"<@{row['user_id']}> mất "
+                        f"**{int(row.get('stake', 0)):,} $**")
+            if shown:
+                lines.append("\n".join(shown))
+            if len(results) > 10:
+                lines.append(f"…và {len(results) - 10} người nữa.")
+            accent = GREEN
+            rows = [[RaceActionButton(
+                "new", room["_id"], "Mở trường mới",
+                discord.ButtonStyle.success,
+                emoji=self.em("yan18_horse", guild) or "🐎"),
+                CasinoBalButton(emoji=self.em("yan12_bag", guild))]]
+        if not image:
+            lines += self._race_fallback_lanes(
+                room.get("positions") or [0] * 6, bets, winner, guild)
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=accent, rows=rows,
+            image="race.jpg" if image else None)
+
+    def _race_room_payload(self, room, guild=None):
+        status = room.get("status", "open")
+        left = None
+        if status == "open":
+            left = max(0, int(float(room.get("deadline", 0))
+                              - time.time()))
+        file = self._race_file(
+            room.get("positions") or [0] * 6, room.get("bets") or [],
+            winner=room.get("winner"),
+            status=status if status in ("open", "running", "settled",
+                                        "cancelled") else "running",
+            countdown=left, title="TRƯỜNG ĐUA INKY")
+        return (self._race_room_board(room, guild,
+                                      image=file is not None), file)
+
+    async def _edit_race_room(self, room, guild=None):
+        view, file = self._race_room_payload(room, guild)
+        return await self._edit_board(
+            room, view, files=[file] if file else [])
+
+    async def _create_race_room(self, channel, guild, host_id,
+                                send_board):
+        """Tạo trường + gửi board. Caller giữ khóa kênh suốt đoạn
+        check-trùng/tạo/gửi để hai lệnh liên tiếp không mở hai trường."""
+        room_id = uuid.uuid4().hex[:10]
+        room = {"channel_id": channel.id,
+                "guild_id": guild.id if guild else None,
+                "host_id": host_id, "status": "open",
+                "opened_at": time.time(),
+                "deadline": time.time() + gl.RACE_ROOM_SECONDS,
+                "positions": [0] * 6, "winner": None, "bets": [],
+                "paid_users": [], "total_payout": 0, "results": {}}
+        self.store.put("race_rooms", room_id, room)
+        room["_id"] = room_id
+        try:
+            view, file = self._race_room_payload(room, guild)
+            msg = await send_board(view=view, file=file)
+        except Exception:
+            self.store.delete("race_rooms", room_id)
+            raise
+        room = self.store.get("race_rooms", room_id) or room
+        room.update(message_id=msg.id,
+                    deadline=time.time() + gl.RACE_ROOM_SECONDS)
+        self.store.put("race_rooms", room_id, room)
+        room["_id"] = room_id
+        self._schedule(f"race-room-count:{room_id}",
+                       self._race_room_countdown(room_id))
+        return room
+
+    def _place_race_bets(self, room, user_id, bet_per, picks):
+        """Trừ tiền + gộp vé một lượt ghi. Caller giữ khóa kênh.
+        Trả (tổng_trừ, lỗi). Trần 250k tính gộp theo người/con."""
+        user = self._user(user_id)
+        balance = nk.gold_of(user)
+        if bet_per <= 0 or bet_per > gl.MINI_MAX_BET:
+            return None, (f"Cược mỗi con từ 1 đến "
+                          f"{gl.MINI_MAX_BET:,} $ nhé.")
+        bets = room.setdefault("bets", [])
+        for pick in picks:
+            already = sum(int(b["amount"]) for b in bets
+                          if b["user_id"] == user_id
+                          and int(b["pick"]) == pick)
+            if already + bet_per > gl.MINI_MAX_BET:
+                return None, (
+                    f"{self._race_label(pick)} bạn đã cược "
+                    f"{already:,} $, tối đa {gl.MINI_MAX_BET:,}/con, "
+                    "chưa trừ đồng nào.")
+        total = bet_per * len(picks)
+        if total > balance:
+            return None, (f"Không đủ $: {len(picks)} vé × "
+                          f"{bet_per:,} = {total:,} $, bạn có "
+                          f"{balance:,} $, chưa trừ đồng nào.")
+        nk.add_gold(user, -total)
+        for pick in picks:
+            for bet in bets:
+                if bet["user_id"] == user_id \
+                        and int(bet["pick"]) == pick:
+                    bet["amount"] = int(bet["amount"]) + bet_per
+                    break
+            else:
+                bets.append({"user_id": user_id, "pick": pick,
+                             "amount": bet_per})
+        self.store.put_many([
+            ("users", user["_id"], user),
+            ("race_rooms", room["_id"], room),
+        ])
+        return total, None
+
+    @commands.hybrid_command(
+        name="duathu", aliases=["dua-thu"],
+        description="Đua thú chung một trường: cược nhiều con, x4.5")
+    @discord.app_commands.describe(
+        cuoc="Số $ cược MỖI con (để trống = chỉ mở trường)",
+        con="Một hoặc nhiều số 1-6, vd: 3 hoặc 3 5")
+    async def duathu(self, ctx, cuoc: int | None = None,
+                        *, con: str | None = None):
+        picks = None
+        if cuoc is not None or con is not None:
+            picks = gl.parse_race_picks(con)
+            if cuoc is None or picks is None:
+                return await ctx.send(
+                    "Vào vé trường đua: `iyduathu 1000 3 5` "
+                    "(1.000 $/con, tổng 2.000 $). Chỉ mở trường "
+                    "thì gõ `iyduathu`.",
+                    ephemeral=bool(ctx.interaction))
+        if ctx.interaction:
+            await ctx.defer()
+        async with self._race_room_lock(ctx.channel.id):
+            room = self._active_race_room(ctx.channel.id)
+            if room is not None and room.get("status") == "settled":
+                # Đã trả tiền xong mà board tổng kết sửa không được
+                # (tin bị xóa): dọn để kênh mở trường mới, không kẹt.
+                await self._finish_race_room(room["_id"])
+                room = self._active_race_room(ctx.channel.id)
+                if room is not None:
+                    self.store.delete("race_rooms", room["_id"])
+                    room = None
+            if room is None:
+                room = await self._create_race_room(
+                    ctx.channel, ctx.guild, ctx.author.id, ctx.send)
+                if picks is None:
+                    return
+            elif picks is None:
+                left = max(0, int(float(room.get("deadline", 0))
+                                  - time.time()))
+                link = ""
+                if room.get("message_id") and ctx.guild:
+                    link = (f"\nhttps://discord.com/channels/"
+                            f"{ctx.guild.id}/{ctx.channel.id}/"
+                            f"{room['message_id']}")
+                status = room.get("status")
+                text = (
+                    f"Trường đua đang "
+                    f"{'nhận cược, còn **' + str(left) + ' giây**' if status == 'open' else 'đua/chốt kết quả'}"
+                    f" ở tin phía trên nhé.{link}\n"
+                    "Vào vé: `iyduathu 1000 3 5` hoặc bấm thú "
+                    "trên board.")
+                return await ctx.send(
+                    text, ephemeral=bool(ctx.interaction))
+            if room.get("status") != "open" \
+                    or time.time() >= float(room.get("deadline", 0)):
+                return await ctx.send(
+                    "Trường này khóa cược rồi, chờ cuộc đua xong "
+                    "rồi mở trường mới nhé. Chưa trừ đồng nào.",
+                    ephemeral=bool(ctx.interaction))
+            total, error = self._place_race_bets(
+                room, ctx.author.id, int(cuoc), picks)
+            if error:
+                return await ctx.send(
+                    error, ephemeral=bool(ctx.interaction))
+            room = self.store.get("race_rooms", room["_id"]) or room
+            await self._edit_race_room(room, ctx.guild)
+            tickets = self._race_tickets_text(
+                [{"pick": p, "amount": int(cuoc)} for p in picks],
+                ctx.guild)
+            text = (f"Đã vào vé {tickets} • Tổng trừ "
+                    f"**{total:,} $**. Vé thắng nhận x4.5.")
+            if ctx.interaction:
+                await ctx.send(text, ephemeral=True)
+            else:
+                await ctx.send(text, delete_after=10)
+
+    async def place_race_room_bet(self, interaction, room_id, pick,
+                                  raw):
+        """Modal bấm thú trên board: ack ngay, khóa kênh, trừ+ghi vé
+        một lượt, sửa board, xác nhận ephemeral."""
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
+        async with self._race_room_lock(interaction.channel.id):
+            room = self.store.get("race_rooms", room_id)
+            if not room or room.get("status") != "open" \
+                    or time.time() >= float(room.get("deadline", 0)):
+                return await reply_ephemeral(
+                    interaction,
+                    "Trường này khóa cược rồi, chưa trừ đồng nào. "
+                    "Chờ đua xong rồi bấm **Mở trường mới** nhé.")
+            user = self._user(interaction.user.id)
+            amount, error = parse_amount(raw, nk.gold_of(user),
+                                         gl.MINI_MAX_BET)
+            if error:
+                return await reply_ephemeral(interaction, error)
+            total, error = self._place_race_bets(
+                room, interaction.user.id, amount, [pick])
+            if error:
+                return await reply_ephemeral(interaction, error)
+            room = self.store.get("race_rooms", room_id) or room
+            await self._edit_race_room(room, interaction.guild)
+            await reply_ephemeral(
+                interaction,
+                f"Đã vào vé {self._race_label(pick, interaction.guild)} "
+                f"**{total:,} $**. Cược thêm con khác cứ bấm tiếp, "
+                "vé thắng nhận x4.5.")
+
+    async def race_room_action(self, interaction, action, room_id):
+        if action == "detail":
+            if not await ack_interaction(interaction, ephemeral=True):
+                return
+            return await reply_ephemeral(
+                interaction,
+                "**Trường đua chung — chi tiết**\n"
+                "• 6 con đều nhau, mỗi con thắng khoảng 1/6. "
+                "Vé trúng nhận **x4.5** (gồm vốn), vé khác mất.\n"
+                "• Cược nhiều con cùng lúc được, cược thêm nhiều "
+                "lần được; tối đa **250.000 $/người/con**.\n"
+                "• `iyduathu 1000 3 5` = 1.000 $/con, tổng "
+                "2.000 $. Bấm thú trên board để nhập số khác nhau "
+                "từng con.\n"
+                "• Nhận cược 30 giây. Chủ trường bấm **Xuất phát "
+                "ngay** để đua sớm khi đã có vé.")
+        if action == "new":
+            if not await ack_interaction(interaction):
+                return
+            async with self._race_room_lock(interaction.channel.id):
+                room = self._active_race_room(interaction.channel.id)
+                if room is not None \
+                        and room.get("status") == "settled":
+                    await self._finish_race_room(room["_id"])
+                    room = self._active_race_room(
+                        interaction.channel.id)
+                    if room is not None:
+                        self.store.delete("race_rooms", room["_id"])
+                        room = None
+                if room is not None:
+                    return await interaction.followup.send(
+                        "Kênh này đang có trường đua chạy rồi, "
+                        "chờ xong đã nhé.", ephemeral=True)
+                await self._create_race_room(
+                    interaction.channel, interaction.guild,
+                    interaction.user.id, interaction.followup.send)
+            return
+        # start: chỉ chủ trường, đã có vé, còn đang nhận cược
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
+        async with self._race_room_lock(interaction.channel.id):
+            room = self.store.get("race_rooms", room_id)
+            if not room or room.get("status") != "open":
+                return await reply_ephemeral(
+                    interaction, "Trường này xuất phát/kết thúc rồi.")
+            if interaction.user.id != room.get("host_id"):
+                return await reply_ephemeral(
+                    interaction,
+                    f"Chỉ chủ trường <@{room.get('host_id')}> mới "
+                    "bấm xuất phát sớm được. Hết giờ bot tự đua.")
+            if not room.get("bets"):
+                return await reply_ephemeral(
+                    interaction,
+                    "Chưa ai vào vé, chưa xuất phát được.")
+            room["status"] = "running"
+            room["positions"] = room.get("positions") or [0] * 6
+            self.store.put("race_rooms", room_id, room)
+            self._schedule_once(f"race-room-run:{room_id}",
+                                self._race_room_run(room_id))
+            await self._edit_race_room(room, interaction.guild)
+            await reply_ephemeral(interaction, "Xuất phát!")
+
+    async def _race_room_countdown(self, room_id):
+        while True:
+            room = self.store.get("race_rooms", room_id)
+            if not room or room.get("status") != "open":
+                return
+            left = float(room.get("deadline", 0)) - time.time()
+            if left > 0:
+                await asyncio.sleep(min(5.0, left))
+                room = self.store.get("race_rooms", room_id)
+                if room and room.get("status") == "open" \
+                        and time.time() < float(room["deadline"]):
+                    await self._edit_race_room(room)
+                continue
+            async with self._race_room_lock(room["channel_id"]):
+                room = self.store.get("race_rooms", room_id)
+                if not room or room.get("status") != "open":
+                    return
+                if time.time() < float(room.get("deadline", 0)):
+                    continue
+                if not room.get("bets"):
+                    room["status"] = "cancelled"
+                    self.store.put("race_rooms", room_id, room)
+                    await self._edit_race_room(room)
+                    self.store.delete("race_rooms", room_id)
+                    return
+                room["status"] = "running"
+                room["positions"] = room.get("positions") or [0] * 6
+                self.store.put("race_rooms", room_id, room)
+            await self._edit_race_room(room)
+            self._schedule_once(f"race-room-run:{room_id}",
+                                self._race_room_run(room_id))
+            return
+
+    def _settle_race_room(self, room, winner):
+        """Chốt tiền trường chung đúng một lần/người: ghi kết quả +
+        danh sách đã trả vào room trước, trả từng người kèm marker
+        trong cùng lượt ghi, restart giữa chừng không trả đôi."""
+        room_id = room["_id"]
+        results = gl.race_room_results(room.get("bets") or [], winner)
+        room.update(
+            status="settled", winner=winner,
+            results={str(uid): row for uid, row in results.items()},
+            total_payout=sum(row["payout"]
+                             for row in results.values()))
+        paid = [int(uid) for uid in room.get("paid_users") or []]
+        room["paid_users"] = paid
+        self.store.put("race_rooms", room_id, room)
+        for uid, row in results.items():
+            if row["payout"] <= 0 or int(uid) in paid:
+                continue
+            user = self._user(int(uid))
+            nk.add_gold(user, int(row["payout"]))
+            paid.append(int(uid))
+            room["paid_users"] = paid
+            self.store.put_many([
+                ("users", user["_id"], user),
+                ("race_rooms", room_id, room),
+            ])
+        return room
+
+    async def _finish_race_room(self, room_id):
+        room = self.store.get("race_rooms", room_id)
+        if not room:
+            return
+        if room.get("status") == "running" \
+                and room.get("winner") is not None:
+            room = self._settle_race_room(room, room["winner"])
+        elif room.get("status") == "settled":
+            room = self._settle_race_room(room, room["winner"])
+        else:
+            return
+        if await self._edit_race_room(room):
+            self.store.delete("race_rooms", room_id)
+
+    async def _race_room_run(self, room_id):
+        while True:
+            await asyncio.sleep(0.8)
+            async with self._lock(f"race-room:{room_id}"):
+                room = self.store.get("race_rooms", room_id)
+                if not room:
+                    return
+                if room.get("status") == "settled":
+                    await self._finish_race_room(room_id)
+                    return
+                if room.get("status") != "running":
+                    return
+                winner = gl.race_tick(room["positions"])
+                if winner is None:
+                    self.store.put("race_rooms", room_id, room)
+                    await self._edit_race_room(room)
+                    continue
+                room["winner"] = winner
+                self.store.put("race_rooms", room_id, room)
+                room = self._settle_race_room(room, winner)
+                if await self._edit_race_room(room):
+                    self.store.delete("race_rooms", room_id)
+                return
+
 
     # -- Xóc đĩa: phòng chung kênh như tài xỉu/bầu cua ---------------------
     def _active_casino_room(self, channel_id):
@@ -2050,6 +2603,94 @@ class CaroView(BoardView):
                        accent=cog.caro_accent(game), rows=rows)
 
 
+class RaceBetModal(discord.ui.Modal):
+    def __init__(self, cog, room_id, pick):
+        super().__init__(
+            title=f"Cược {pick + 1} {gl.RACE_NAMES[pick]} — x4.5")
+        self.cog, self.room_id, self.pick = cog, room_id, pick
+        self.amount = discord.ui.TextInput(
+            label="Số $ muốn cược con này",
+            placeholder=f"Tối đa {gl.MINI_MAX_BET:,} $/con",
+            max_length=9, required=True)
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction):
+        await self.cog.place_race_room_bet(
+            interaction, self.room_id, self.pick, self.amount.value)
+
+
+class RaceBetButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_race_bet:(?P<room>[A-Za-z0-9_-]+):"
+                 r"(?P<pick>[0-5])"):
+    """Nút thú trên board trường đua chung: mở modal nhập cược ngay,
+    room_id+con nằm trong custom_id nên sống qua restart."""
+
+    def __init__(self, room_id, pick, label="Cược", emoji=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, emoji=_btn_emoji(emoji),
+            style=discord.ButtonStyle.primary, disabled=disabled,
+            custom_id=f"inky_race_bet:{room_id}:{pick}"))
+        self.room_id, self.pick = room_id, int(pick)
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["room"], int(match["pick"]),
+                   label=item.label or "Cược",
+                   emoji=str(item.emoji) if item.emoji else None,
+                   disabled=item.disabled)
+
+    async def callback(self, interaction):
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return
+            cog = _mini_cog(interaction)
+            room = cog.store.get("race_rooms", self.room_id) \
+                if cog else None
+            if not room or room.get("status") != "open" \
+                    or time.time() >= float(room.get("deadline", 0)):
+                return await interaction.response.send_message(
+                    "Trường này khóa cược rồi, chưa trừ đồng nào. "
+                    "Chờ đua xong rồi bấm **Mở trường mới** nhé.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                RaceBetModal(cog, self.room_id, self.pick))
+
+
+class RaceActionButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_race:(?P<action>start|detail|new):"
+                 r"(?P<room>[A-Za-z0-9_-]+)"):
+    """Xuất phát ngay / Chi tiết / Mở trường mới, persistent."""
+
+    def __init__(self, action, room_id, label, style, emoji=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style, emoji=_btn_emoji(emoji),
+            disabled=disabled,
+            custom_id=f"inky_race:{action}:{room_id}"))
+        self.action, self.room_id = action, room_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["action"], match["room"],
+                   item.label or "Trường đua", item.style,
+                   emoji=str(item.emoji) if item.emoji else None,
+                   disabled=item.disabled)
+
+    async def callback(self, interaction):
+        cog = _mini_cog(interaction)
+        try:
+            if cog is None:
+                raise RuntimeError("Minigames cog chưa sẵn sàng")
+            await cog.race_room_action(interaction, self.action,
+                                       self.room_id)
+        except Exception as exc:
+            await _callback_error(interaction, exc, "Trường đua")
+
+
 MINI_DYNAMIC_ITEMS = (XocDiaBetButton, XocDiaLegacyBetButton,
                       CrashCashButton, HiloButton,
-                      CaroCellButton, CaroActionButton)
+                      CaroCellButton, CaroActionButton,
+                      RaceBetButton, RaceActionButton)
