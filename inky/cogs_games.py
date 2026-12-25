@@ -2130,7 +2130,7 @@ class Games(commands.Cog):
                 "(chín quá 24h, sản lượng giảm nửa) — thu hoạch ngay!")
         elif ripe:
             lines.append(
-                f"{self.em('yan20_ripe', guild)} **{ripe} cây chín "
+                f"{self.em('yan35_ripe', guild)} **{ripe} cây chín "
                 "rồi**, bấm **Thu hoạch**!")
         lines.append(
             f"{self.gold(guild)} **{nk.gold_of(user):,}** $ • "
@@ -2156,7 +2156,7 @@ class Games(commands.Cog):
             elif state == "ripe":
                 plots.append(
                     f"{em} **Ô {i + 1} · {crop['label']}** "
-                    f"{self.em('yan20_ripe', guild)} **Chín rồi!** "
+                    f"{self.em('yan35_ripe', guild)} **Chín rồi!** "
                     "`▓▓▓▓▓▓` 100%")
             else:
                 pct = int(gl.plot_progress(plot, now) * 100)

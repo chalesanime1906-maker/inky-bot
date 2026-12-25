@@ -84,7 +84,7 @@ ANIMATED_EMOJI.update(f"yan25_{slug}"
 EMOJI_FALLBACK.update({sp["emoji"]: ""
                        for sp in fishing_data.SPECIES.values()})
 EMOJI_FALLBACK.update({f"yan28_ui_{n}": u for n, u in {
-    "rod": "🎣", "bait": "🪱", "bag": "🎒", "bucket": "🪣",
+    "rod": "", "bait": "", "bag": "🎒", "bucket": "🪣",
     "basket": "🧺", "compass": "🧭", "sun": "☀️", "cloud": "☁️",
     "rainbow": "🌈", "anchor": "⚓", "wave": "🌊",
     "sparkles": "✨", "star": "⭐", "crown": "👑", "gem": "💎",
@@ -94,7 +94,7 @@ try:
     EMOJI_FALLBACK.update({sp["emoji"]: ""
                            for sp in _hunt_data.SPECIES.values()})
     EMOJI_FALLBACK.update({f"yan29_ui_{n}": u for n, u in {
-        "trap": "🪤", "bait": "🍃", "forest": "🌲",
+        "trap": "", "bait": "", "forest": "🌲",
         "tracks": "🐾", "album": "📖", "quest": "🎯",
         "crown": "👑", "bag": "🎒", "compass": "🧭",
         "sparkles": "✨", "leaf": "🍀", "moon": "🌙"}.items()})
@@ -127,25 +127,25 @@ EMOJI_FALLBACK.update({name: "" for name in (
     # Tù và gọi boss: Fluent Postal horn đúng hình kèn/tù và,
     # thay yan31_fire lửa sai chủ thể; gắn ngay lúc load.
     "yan33_bosshorn")})
-# Cần/mồi/bẫy từng bậc yan34_*: icon riêng theo bậc (cần tre xanh,
-# carbon đen, vàng, pha lê, thần biển tím; mồi tôm/mật ong/thịt/
-# linh chi đúng chủ thể), gắn ngay lúc load; fallback unicode đúng
-# chủ thể trong lúc chờ attach.
+# Cần/bẫy từng bậc yan35_*: cần chéo đậm nền/viền theo bậc, bẫy
+# silhouette riêng (giỏ gỗ/lồng thanh sắt/lưới thép/khung vàng/
+# pha lê trong) đọc rõ ở 20px trong select; mồi yan34_* đúng chủ
+# thể. Gắn ngay lúc load; fallback RỖNG để unicode 🎣🪱🦐🪤🍃🍯
+# 🥩🍄 không bao giờ lọt ra board kể cả lúc chờ attach.
 EMOJI_FALLBACK.update(
-    {r["emoji"]: "🎣" for r in fishing_data.RODS.values()})
+    {r["emoji"]: "" for r in fishing_data.RODS.values()})
 EMOJI_FALLBACK.update(
-    {b["emoji"]: "🦐" if "tom" in b["emoji"] else "🪱"
-     for b in fishing_data.BAITS.values()})
+    {b["emoji"]: "" for b in fishing_data.BAITS.values()})
 try:
     EMOJI_FALLBACK.update(
-        {t["emoji"]: "🪤" for t in _hunt_data.TRAPS.values()})
+        {t["emoji"]: "" for t in _hunt_data.TRAPS.values()})
     EMOJI_FALLBACK.update(
-        {b["emoji"]: {"la_thom": "🍃", "mat_ong": "🍯",
-                      "thit_tuoi": "🥩",
-                      "linh_chi": "🍄"}[k]
-         for k, b in _hunt_data.BAITS.items()})
+        {b["emoji"]: "" for b in _hunt_data.BAITS.values()})
 except Exception:
     pass
+# Cây chín thật (bông lúa vàng) thay yan20_ripe vốn là sparkles;
+# tên mới yan35_ripe vì tên cũ đã gắn sparkles trên Discord.
+EMOJI_FALLBACK.update({"yan35_ripe": "🌾"})
 EMOJI_FALLBACK.update({"yan8_gold": "💸", "yan12_bag": "🎒",
                        "yan12_ticket": "🎟️"})
 _BULK_PREFIXES = ("yan28_", "yan29_", "yan30_", "yan31_")
@@ -175,8 +175,14 @@ class Emoji:
         # việc làm, vài trăm cái) gắn NỀN theo lô ưu tiên khu đầu +
         # loài thường để không chặn bot online. Đã có thì bỏ qua nên
         # restart không gắn trùng.
-        for path in [p for p in paths
-                     if not p.stem.startswith(_BULK_PREFIXES)]:
+        # Cần/bẫy/mồi yan35/yan34 + bông lúa gắn TRƯỚC mọi emoji
+        # thường khác: board câu/săn mở ngay sau restart đã có
+        # icon bậc đang trang bị, không chờ hàng dài phía trước.
+        for path in sorted(
+                (p for p in paths
+                 if not p.stem.startswith(_BULK_PREFIXES)),
+                key=lambda p: (0 if p.stem.startswith(
+                    ("yan35_", "yan34_")) else 1, p.stem)):
             await self._attach(path)
         bulk = [p for p in paths if p.stem.startswith(_BULK_PREFIXES)]
         if bulk and not getattr(self, "_bulk_task", None):

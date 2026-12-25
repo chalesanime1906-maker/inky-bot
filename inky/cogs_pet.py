@@ -37,7 +37,7 @@ SHOP_TABS = [
     ("danhhieu", "Danh hiệu", "yan31_star", "Danh hiệu"),
     ("khung", "Khung", "yan31_party", "Khung"),
     ("pet", "Pet", "yan24_cage", "Pet"),
-    ("cauca", "Câu cá & Săn", "yan28_ui_rod", "Cá & Săn"),
+    ("cauca", "Câu cá & Săn", "yan35_rod_tre", "Cá & Săn"),
     ("baove", "Bảo vệ & May mắn", "yan5_shield", "Bảo vệ"),
     ("boss", "Boss", "yan33_bosshorn", "Boss"),
     ("cuoi", "Quà & Nhẫn cưới", "yan32_ring_gold", "Quà & Nhẫn"),

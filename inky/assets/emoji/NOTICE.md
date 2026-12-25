@@ -276,3 +276,14 @@ cyan + sparkles, thần thoại tím + sparkles), lá thơm giữ nguyên.
 Cut of meat -> `yan34_hbait_thit_tuoi`, Mushroom recolor hồng tím
 + sparkles -> `yan34_hbait_linh_chi`. Image-check contact sheet
 64px nền tối: 20 icon phân biệt rõ từng bậc/món.
+
+## Cần/bẫy yan35_* + bông lúa yan35_ripe (2026-12-25)
+Vẽ/ghép PIL trong repo (không rip asset game): cần chéo đậm
+nền/viền theo bậc (tre xanh, gỗ lim nâu, carbon đen sọc cyan,
+vàng + sao, pha lê cyan + tinh thể, thần biển tím + sóng), bẫy
+silhouette riêng từng bậc (giỏ đan gỗ, lồng thanh sắt + ổ khóa,
+lưới chéo thép, khung vàng + sao, pha lê trong + facet), bông
+lúa vàng cây chín thay `yan20_ripe` sparkles ở board nông trại/
+iyme (gacha ??? vẫn giữ sparkles). Tên mới yan35 vì yan34 cần/
+bẫy đã gắn bản nhỏ khó phân biệt trên Discord. Image-check
+contact sheet 64px + 20px nền tối: phân biệt rõ từng bậc.

@@ -23,7 +23,16 @@ def make(cls):
     bot = SimpleNamespace(
         store=store, user=SimpleNamespace(id=999000111222333444),
         get_user=lambda uid: None)
-    bot.get_cog = lambda name: SimpleNamespace(emoji=Emoji(bot))
+    emoji = Emoji(bot)
+    # Cần/bẫy/mồi yan35/yan34 fallback rỗng (không unicode): seed
+    # như đã attach xong trên Discord để nút có icon.
+    from inky import fishing_data as _fd, hunt_data as _hd
+    for _n in ([r["emoji"] for r in _fd.RODS.values()]
+               + [b["emoji"] for b in _fd.BAITS.values()]
+               + [t["emoji"] for t in _hd.TRAPS.values()]
+               + [b["emoji"] for b in _hd.BAITS.values()]):
+        emoji.app[_n] = f"<:{_n}:1>"
+    bot.get_cog = lambda name: SimpleNamespace(emoji=emoji)
     cog = cls.__new__(cls)
     cog.bot, cog.store = bot, store
     cog.rng = random.Random(1)

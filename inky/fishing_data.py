@@ -168,17 +168,17 @@ for _key, _sp in SPECIES.items():
         FAMILY_FALLBACK.setdefault(_sp["family"], _sp["emoji"])
 
 RODS = {
-    "tre": {"label": "Cần tre", "emoji": "yan34_rod_tre", "price": 0, "rare": 1.0, "cd": 30,
+    "tre": {"label": "Cần tre", "emoji": "yan35_rod_tre", "price": 0, "rare": 1.0, "cd": 30,
             "desc": "Cần khởi đầu miễn phí, ai cũng câu được."},
-    "go": {"label": "Cần gỗ lim", "emoji": "yan34_rod_go", "price": 2000, "rare": 1.5, "cd": 26,
+    "go": {"label": "Cần gỗ lim", "emoji": "yan35_rod_go", "price": 2000, "rare": 1.5, "cd": 26,
            "desc": "Cá hiếm dễ cắn hơn x1.5, chờ ngắn hơn."},
-    "carbon": {"label": "Cần carbon", "emoji": "yan34_rod_carbon", "price": 10000, "rare": 2.2,
+    "carbon": {"label": "Cần carbon", "emoji": "yan35_rod_carbon", "price": 10000, "rare": 2.2,
                "cd": 20, "desc": "Nhẹ và nhạy: cá hiếm x2.2."},
-    "vang": {"label": "Cần vàng", "emoji": "yan34_rod_vang", "price": 50000, "rare": 3.5, "cd": 15,
+    "vang": {"label": "Cần vàng", "emoji": "yan35_rod_vang", "price": 50000, "rare": 3.5, "cd": 15,
              "desc": "Cần xịn cho biển sâu: cá hiếm x3.5."},
-    "pha_le": {"label": "Cần pha lê", "emoji": "yan34_rod_pha_le", "price": 150000, "rare": 5.0,
+    "pha_le": {"label": "Cần pha lê", "emoji": "yan35_rod_pha_le", "price": 150000, "rare": 5.0,
                "cd": 12, "desc": "Lấp lánh dưới trăng: cá hiếm x5."},
-    "than_bien": {"label": "Cần thần biển", "emoji": "yan34_rod_than_bien", "price": 500000, "rare": 8.0,
+    "than_bien": {"label": "Cần thần biển", "emoji": "yan35_rod_than_bien", "price": 500000, "rare": 8.0,
                   "cd": 8, "desc": "Huyền thoại của đảo sương: cá hiếm x8."},
 }
 

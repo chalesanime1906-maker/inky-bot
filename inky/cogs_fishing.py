@@ -116,6 +116,12 @@ class Fishing(commands.Cog):
     def gold(self, guild=None):
         return self.em("yan8_gold", guild)
 
+    def _rod_icon(self, data=None, uid=None):
+        """Icon yan35 cần ĐANG trang bị (không icon cần generic)."""
+        if data is None:
+            data = gl.fish_of(self._user(uid))
+        return fd.RODS[data["rod"]]["emoji"]
+
     def _user(self, uid):
         return self.store.user(uid)
 
@@ -140,7 +146,7 @@ class Fishing(commands.Cog):
         bait = fd.BAITS[data["bait"]]
         bait_qty = int(data["baits"].get(data["bait"], 0))
         lines = [
-            f"# {self.em('yan28_ui_rod', guild)} Câu Cá — "
+            f"# {self.em(self._rod_icon(data), guild)} Câu Cá — "
             f"{zone['label']}",
             f"Cấp **{level}** • Album "
             f"**{len(data['collection'])}/320** • Túi "
@@ -160,7 +166,7 @@ class Fishing(commands.Cog):
             lines.append(note)
         uid = member.id
         rows = [
-            [self._btn(uid, "cast", "Câu ngay", guild, "yan28_ui_rod",
+            [self._btn(uid, "cast", "Câu ngay", guild, self._rod_icon(data),
                        style=discord.ButtonStyle.success),
              self._btn(uid, "zones", "Đổi khu", guild,
                        "yan28_ui_compass"),
@@ -171,7 +177,7 @@ class Fishing(commands.Cog):
              self._btn(uid, "quest", "Nhiệm vụ", guild,
                         "yan28_ui_sparkles"),
              self._btn(uid, "freebait", "Mồi free", guild,
-                        "yan28_ui_bait"),
+                        fd.BAITS[fd.FREE_BAIT]["emoji"]),
              self._btn(uid, "detail", "Chi tiết", guild,
                         "yan28_ui_hook")],
             [self._btn(uid, "top", "Top cá", guild, "yan28_ui_crown"),
@@ -221,7 +227,7 @@ class Fishing(commands.Cog):
             "Lệnh: `iyfish` • `iyfish album <tên>` • `iyfish bag`",
         ]
         rows = [[self._btn(member.id, "cast", "Câu ngay", guild,
-                           "yan28_ui_rod",
+                           self._rod_icon(data),
                            style=discord.ButtonStyle.success),
                  self._btn(member.id, "home", "Board câu", guild,
                            "yan28_ui_wave")]]
@@ -261,7 +267,7 @@ class Fishing(commands.Cog):
         uid = member.id
         rows = [[FishSelect(uid, "zone", "Chọn khu câu", options)],
                 [self._btn(uid, "home", "Về board câu", guild,
-                           "yan28_ui_rod",
+                           self._rod_icon(data),
                            style=discord.ButtonStyle.primary)]]
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=TEAL, rows=rows)
@@ -306,7 +312,7 @@ class Fishing(commands.Cog):
                        "yan28_ui_sparkles"),
              self._btn(uid, "lockall", "Khóa cá quý", guild,
                        "yan28_ui_gem")],
-            [self._btn(uid, "cast", "Câu ngay", guild, "yan28_ui_rod"),
+            [self._btn(uid, "cast", "Câu ngay", guild, self._rod_icon(data)),
              self._btn(uid, "home", "Về board câu", guild,
                        "yan28_ui_wave")],
         ]
@@ -378,7 +384,7 @@ class Fishing(commands.Cog):
                          if _query_token(query) else ""),
                       disabled=page >= pages - 1),
             self._btn(uid, "home", "Về board câu", guild,
-                      "yan28_ui_rod")])
+                      self._rod_icon(data))])
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=PURPLE, rows=rows)
 
@@ -433,7 +439,7 @@ class Fishing(commands.Cog):
         rows = [[FishSelect(uid, "shopbuy", "Chọn món muốn mua",
                             options)],
                 [self._btn(uid, "home", "Về board câu", guild,
-                           "yan28_ui_rod",
+                           self._rod_icon(data),
                            style=discord.ButtonStyle.primary)]]
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=GOLD, rows=rows)
@@ -522,7 +528,7 @@ class Fishing(commands.Cog):
             lines.append(note)
         rows = [buttons,
                 [self._btn(member.id, "cast", "Câu ngay", guild,
-                           "yan28_ui_rod"),
+                           self._rod_icon(data)),
                  self._btn(member.id, "home", "Về board câu", guild,
                            "yan28_ui_wave")]]
         return BoardView(timeout=None).set_board(
@@ -553,7 +559,7 @@ class Fishing(commands.Cog):
         if not rows:
             lines.append("Chưa ai câu được cá.")
         view_rows = [[self._btn(member.id, "cast", "Câu ngay", guild,
-                                "yan28_ui_rod"),
+                                self._rod_icon(uid=member.id)),
                       self._btn(member.id, "home", "Về board câu",
                                 guild, "yan28_ui_wave")]]
         return BoardView(timeout=None).set_board(
@@ -591,7 +597,7 @@ class Fishing(commands.Cog):
                 golden_started = False
             self._save(user)  # chốt tiền/mồi trước animation
             sp = fd.SPECIES[result["kind"]]
-            rod_em = self.em("yan28_ui_rod", guild)
+            rod_em = self.em(self._rod_icon(data), guild)
             wave = self.em("yan28_ui_wave", guild)
             frames = [
                 f"# {rod_em} Đang câu ở "
@@ -638,7 +644,7 @@ class Fishing(commands.Cog):
             uid = member.id
             rows = [
                 [self._btn(uid, "cast", "Câu tiếp", guild,
-                           "yan28_ui_rod",
+                           self._rod_icon(data),
                            style=discord.ButtonStyle.success),
                  self._btn(uid, "bag", "Túi cá", guild,
                            "yan28_ui_basket"),

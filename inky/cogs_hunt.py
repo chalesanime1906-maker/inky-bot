@@ -118,6 +118,12 @@ class Hunt(commands.Cog):
     def gold(self, guild=None):
         return self.em("yan8_gold", guild)
 
+    def _trap_icon(self, data=None, uid=None):
+        """Icon yan35 bẫy ĐANG trang bị (không icon bẫy generic)."""
+        if data is None:
+            data = hd.state_of(self._user(uid))
+        return hd.TRAPS[data["trap"]]["emoji"]
+
     def _user(self, uid):
         return self.store.user(uid)
 
@@ -171,11 +177,11 @@ class Hunt(commands.Cog):
                        "yan29_ui_compass"),
              self._btn(uid, "album", "Album", guild,
                        "yan29_ui_album"),
-             self._btn(uid, "shop", "Shop", guild, "yan29_ui_trap")],
+             self._btn(uid, "shop", "Shop", guild, self._trap_icon(data))],
             [self._btn(uid, "quest", "Nhiệm vụ", guild,
                         "yan29_ui_quest"),
              self._btn(uid, "freebait", "Mồi free", guild,
-                        "yan29_ui_bait"),
+                        hd.BAITS[hd.FREE_BAIT]["emoji"]),
              self._btn(uid, "top", "Top thú", guild,
                         "yan29_ui_crown"),
              self._btn(uid, "detail", "Chi tiết", guild,
@@ -243,7 +249,7 @@ class Hunt(commands.Cog):
             self._btn(uid, "hunt", "Theo dấu", guild,
                       "yan29_ui_tracks",
                       style=discord.ButtonStyle.danger, arg="track"),
-            self._btn(uid, "hunt", "Đặt bẫy", guild, "yan29_ui_trap",
+            self._btn(uid, "hunt", "Đặt bẫy", guild, self._trap_icon(data),
                       style=discord.ButtonStyle.success, arg="trap"),
             self._btn(uid, "home", "Bỏ qua", guild, "yan29_ui_leaf"),
         ]]
@@ -387,7 +393,7 @@ class Hunt(commands.Cog):
         qua board xác nhận Mua ngay/Hủy, không lưới nút dài."""
         user = self._user(member.id)
         data = hd.state_of(user)
-        lines = [f"# {self.em('yan29_ui_trap', guild)} Shop Bẫy & Mồi",
+        lines = [f"# {self.em(self._trap_icon(data), guild)} Shop Bẫy & Mồi",
                  f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}",
                  "**Bẫy săn** — chọn ở menu dưới để mua/dùng:"]
         options = []

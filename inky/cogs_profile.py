@@ -293,11 +293,14 @@ def profile_card_image(member_name, user: dict, guild_id=None,
 
     # 6 chip chỉ số 3x2.
     st = profile_stats(user, guild_id)
+    _rod_key = (user.get("fish") or {}).get("rod", "tre")
+    rod_icon = fd.RODS[_rod_key if _rod_key in fd.RODS
+                       else "tre"]["emoji"]
     chips = [
         ("yan8_gold", "Số dư", f"{st['gold']:,} $"),
         ("yan24_cage", "Bộ sưu tập",
          f"{st['collection'][0]}/{st['collection'][1]}"),
-        ("yan28_ui_rod", "Album cá", f"{st['fish']}/320"),
+        (rod_icon, "Album cá", f"{st['fish']}/320"),
         ("yan29_ui_forest", "Thú săn", f"{st['hunt']}/180"),
         ("yan21_trophy", "Nối từ thắng", f"{st['vn_wins']:,}"),
         ("yan5_calendar", "Daily streak", f"{st['streak']} ngày"),
@@ -408,7 +411,7 @@ class Profile(commands.Cog):
         featured_fish = fish.get("featured")
         if featured_fish in fd.SPECIES:
             fsp = fd.SPECIES[featured_fish]
-            fish_line = (f"\n**{self.em('yan28_ui_rod', guild)} "
+            fish_line = (f"\n**{self.em(fd.RODS[fish.get('rod') if fish.get('rod') in fd.RODS else 'tre']['emoji'], guild)} "
                          f"Câu cá**\nAlbum "
                          f"**{len(fish.get('collection') or {})}/320** "
                          f"loài • Cá trưng bày: "
@@ -416,7 +419,7 @@ class Profile(commands.Cog):
                          f"**{fsp['label']}** "
                          f"[{fd.RARITY_LABEL[fsp['rarity']]}]")
         elif fish.get("collection"):
-            fish_line = (f"\n**{self.em('yan28_ui_rod', guild)} "
+            fish_line = (f"\n**{self.em(fd.RODS[fish.get('rod') if fish.get('rod') in fd.RODS else 'tre']['emoji'], guild)} "
                          f"Câu cá**\nAlbum "
                          f"**{len(fish.get('collection') or {})}/320** "
                          f"loài • chọn cá trưng bày trong `iyfish` "
@@ -480,8 +483,8 @@ class Profile(commands.Cog):
             f"**{self.em('yan20_sprout', guild)} Nông trại**\n"
             f"Đang trồng **{len(plots)}/{int(farm.get('land', 3))}** "
             f"ô • Sẵn sàng thu **{ready}** cây"
-            + (f" {self.em('yan20_ripe', guild)}"
-               if ready and self.em('yan20_ripe', guild)
+            + (f" {self.em('yan35_ripe', guild)}"
+               if ready and self.em('yan35_ripe', guild)
                .startswith("<") else "")
             + f"\n**{self.em('yan24_cage', guild)} Bộ sưu tập "
               f"động vật**\n"

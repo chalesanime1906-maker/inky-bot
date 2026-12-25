@@ -431,7 +431,7 @@ def test_fish_hunt_shop_price_once_distinct_icons():
            + [b["emoji"] for b in fd.BAITS.values()]
            + [t["emoji"] for t in hd.TRAPS.values()]
            + [b["emoji"] for b in hd.BAITS.values()]}
-    # Asset yan34 đủ file cho mọi cần/mồi/bẫy.
+    # Asset yan35 cần/bẫy + yan34 mồi đủ file.
     from pathlib import Path
     emoji_dir = Path("inky/assets/emoji")
     for name in app:
@@ -449,14 +449,14 @@ def test_fish_hunt_shop_price_once_distinct_icons():
     bait_icons = [icons[f"bait:{k}"] for k in fd.BAITS]
     assert len(set(rod_icons)) == len(fd.RODS)
     assert len(set(bait_icons)) == len(fd.BAITS)
-    assert icons["rod:vang"] == "<:yan34_rod_vang:1>"
+    assert icons["rod:vang"] == "<:yan35_rod_vang:1>"
     assert icons["bait:moi_tom"] == "<:yan34_bait_moi_tom:1>"
     # List + xác nhận dùng icon riêng của món.
-    assert "<:yan34_rod_carbon:1>" in text_of(fish.shop_view(MEMBER))
+    assert "<:yan35_rod_carbon:1>" in text_of(fish.shop_view(MEMBER))
     confirm = fish.shop_confirm_view(MEMBER, None, "rod", "vang")
-    assert "<:yan34_rod_vang:1>" in text_of(confirm)
+    assert "<:yan35_rod_vang:1>" in text_of(confirm)
     assert str(buttons_of(confirm)[0].emoji) == \
-        "<:yan34_rod_vang:1>"
+        "<:yan35_rod_vang:1>"
 
     hunt, _ = make(Hunt, emoji_app=app)
     opts = selects_of(hunt.shop_view(MEMBER))[0].options
@@ -470,7 +470,7 @@ def test_fish_hunt_shop_price_once_distinct_icons():
     assert len(set(trap_icons)) == len(hd.TRAPS)
     assert len(set(hbait_icons)) == len(hd.BAITS)
     assert icons["bait:mat_ong"] == "<:yan34_hbait_mat_ong:1>"
-    assert "<:yan34_trap_pha_le:1>" in text_of(hunt.shop_view(MEMBER))
+    assert "<:yan35_trap_pha_le:1>" in text_of(hunt.shop_view(MEMBER))
     confirm = hunt.shop_confirm_view(MEMBER, None, "bait", "linh_chi")
     assert "<:yan34_hbait_linh_chi:1>" in text_of(confirm)
 
@@ -503,7 +503,8 @@ def test_profile_detail_ripe_farm_no_sparkles():
     import time
     from inky.cogs_profile import Profile
     cog, store = make(
-        Profile, emoji_app={"yan20_ripe": "<a:yan20_ripe:1>",
+        Profile, emoji_app={"yan35_ripe": "<:yan35_ripe:1>",
+                            "yan20_ripe": "<a:yan20_ripe:9>",
                             "yan31_sparkles": "<:yan31_sparkles:2>"})
     user = store.user(7)
     user["farm"] = {"land": 3, "plots": [
@@ -511,7 +512,9 @@ def test_profile_detail_ripe_farm_no_sparkles():
     store.save_user(user)
     detail = cog.profile_text(MEMBER, guild=None)
     assert "Sẵn sàng thu **1** cây" in detail
-    assert "<a:yan20_ripe:1>" in detail
+    # Bông lúa chín yan35_ripe thật, không sparkles yan20_ripe.
+    assert "<:yan35_ripe:1>" in detail
+    assert "yan20_ripe" not in detail
     assert "✨" not in detail
     assert "yan31_sparkles" not in detail
 
@@ -533,3 +536,54 @@ def test_pet_board_shows_xp_numbers():
     descs = {o.value: o.description
              for o in selects_of(view)[0].options}
     assert "XP 15/100" in descs["meo"]
+
+
+# -- Board chính cần/bẫy đang trang bị yan35, không unicode ----------
+def test_home_boards_equipped_gear_no_unicode_fallback():
+    from inky import fishing_data as fd
+    from inky import hunt_data as hd
+    from inky.cogs_neko import EMOJI_FALLBACK
+    gear = ([r["emoji"] for r in fd.RODS.values()]
+            + [b["emoji"] for b in fd.BAITS.values()]
+            + [t["emoji"] for t in hd.TRAPS.values()]
+            + [b["emoji"] for b in hd.BAITS.values()])
+    # Fallback rỗng: chưa gắn thì trống icon, unicode không lọt.
+    for name in gear + ["yan28_ui_rod", "yan28_ui_bait",
+                        "yan29_ui_trap", "yan29_ui_bait"]:
+        assert EMOJI_FALLBACK[name] == "", name
+    assert all(n.startswith("yan35_rod_")
+               for n in (r["emoji"] for r in fd.RODS.values()))
+    assert all(n.startswith("yan35_trap_")
+               for n in (t["emoji"] for t in hd.TRAPS.values()))
+    from pathlib import Path
+    for name in gear:
+        assert (Path("inky/assets/emoji") / f"{name}.png").is_file()
+    assert (Path("inky/assets/emoji") / "yan35_ripe.png").is_file()
+
+    banned = "🎣🪱🦐🪤🍃🍯🥩🍄"
+    app = {name: f"<:{name}:1>" for name in gear}
+    fish, _ = make(Fishing, emoji_app=app)
+    home = text_of(fish.home_view(MEMBER))
+    # Tiêu đề + dòng Cần tre + mồi đều icon bậc đang trang bị.
+    assert home.count("<:yan35_rod_tre:1>") >= 2, home
+    assert "<:yan34_bait_moi_thuong:1>" in home
+    assert not any(c in home for c in banned), home
+    cast = [b for b in buttons_of(fish.home_view(MEMBER))
+            if b.label == "Câu ngay"][0]
+    assert str(cast.emoji) == "<:yan35_rod_tre:1>"
+    # Chưa gắn custom: board vẫn sạch unicode.
+    fish2, _ = make(Fishing)
+    home2 = text_of(fish2.home_view(MEMBER))
+    assert not any(c in home2 for c in banned), home2
+
+    hunt, _ = make(Hunt, emoji_app=app)
+    home = text_of(hunt.home_view(MEMBER))
+    assert "<:yan35_trap_go:1>" in home
+    assert "<:yan34_hbait_la_thom:1>" in home
+    assert not any(c in home for c in banned), home
+    shop_btn = [b for b in buttons_of(hunt.home_view(MEMBER))
+                if b.label == "Shop"][0]
+    assert str(shop_btn.emoji) == "<:yan35_trap_go:1>"
+    hunt2, _ = make(Hunt)
+    assert not any(c in text_of(hunt2.home_view(MEMBER))
+                   for c in banned)

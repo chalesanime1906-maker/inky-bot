@@ -109,15 +109,15 @@ for _k, _sp in SPECIES.items():
         FAMILY_FALLBACK.setdefault(_sp["family"], _sp["emoji"])
 
 TRAPS = {
-    "go": {"label": "Bẫy gỗ", "emoji": "yan34_trap_go", "price": 0, "catch": 0, "rare": 1.0,
+    "go": {"label": "Bẫy gỗ", "emoji": "yan35_trap_go", "price": 0, "catch": 0, "rare": 1.0,
            "desc": "Bẫy khởi đầu miễn phí."},
-    "sat": {"label": "Bẫy sắt", "emoji": "yan34_trap_sat", "price": 3000, "catch": 3, "rare": 1.4,
+    "sat": {"label": "Bẫy sắt", "emoji": "yan35_trap_sat", "price": 3000, "catch": 3, "rare": 1.4,
             "desc": "Bắt chắc hơn +3%, thú hiếm x1.4."},
-    "thep": {"label": "Bẫy thép", "emoji": "yan34_trap_thep", "price": 12000, "catch": 5,
+    "thep": {"label": "Bẫy thép", "emoji": "yan35_trap_thep", "price": 12000, "catch": 5,
              "rare": 2.0, "desc": "Bắt chắc hơn +5%, thú hiếm x2."},
-    "vang": {"label": "Bẫy vàng", "emoji": "yan34_trap_vang", "price": 40000, "catch": 7,
+    "vang": {"label": "Bẫy vàng", "emoji": "yan35_trap_vang", "price": 40000, "catch": 7,
              "rare": 3.0, "desc": "Bắt chắc hơn +7%, thú hiếm x3."},
-    "pha_le": {"label": "Bẫy pha lê", "emoji": "yan34_trap_pha_le", "price": 120000, "catch": 9,
+    "pha_le": {"label": "Bẫy pha lê", "emoji": "yan35_trap_pha_le", "price": 120000, "catch": 9,
                "rare": 4.5, "desc": "Bắt chắc hơn +9%, thú hiếm x4.5."},
 }
 BAITS = {

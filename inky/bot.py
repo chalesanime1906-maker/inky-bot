@@ -45,7 +45,7 @@ HELP_RED = discord.Color.red()
 HELP_HEADINGS = {
     "minigame": ("yan18_chip", "Các Game Minigame & Casino"),
     "gacha": ("yan24_cage", "Gacha Động Vật"),
-    "cauca": ("yan28_ui_rod", "Câu Cá 320 Loài"),
+    "cauca": ("yan35_rod_tre", "Câu Cá 320 Loài"),
     "santhu": ("yan29_ui_forest", "Săn Thú 180 Loài"),
     "noitu": ("yan31_sparkles", "Hướng dẫn chơi nối từ"),
     "vua": ("yan21_crown", "Vua Tiếng Việt"),
