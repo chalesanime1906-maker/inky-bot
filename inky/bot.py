@@ -13,6 +13,8 @@ from .cogs_earn import EARN_DYNAMIC_ITEMS, Earn
 from .cogs_fishing import FISHING_DYNAMIC_ITEMS, Fishing
 from .cogs_hunt import HUNT_DYNAMIC_ITEMS, Hunt
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
+from .cogs_copygames import COPY_DYNAMIC_ITEMS, CopyGames
+from .cogs_pet import PET_DYNAMIC_ITEMS, PetLife
 from .cogs_moderation import Moderation
 from .cogs_extra import Extra
 from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
@@ -49,6 +51,8 @@ HELP_HEADINGS = {
     "baucua": "# 🔮 Game Bầu Cua",
     "xuxi": "# 🔮 Game Xù xi",
     "khac": "# 🔮 Tính năng khác",
+    "pet": "# 🔮 Pet, Kết Hôn & Shop",
+    "copygame": "# 🔮 Bài, Wordle, Boss & Casino Mới",
     "bot": "# 🔮 Thông tin BOT",
 }
 
@@ -149,6 +153,24 @@ HELP_CATEGORIES = [
      "**Ticket & giveaway**: `/ticketpanel` · `/close` · `/giveaway` · `/reroll`\n"
      "**Thông báo**: `/announce` · `/schedule` hẹn giờ · `/schedules` · `/unschedule`\n"
      "**Khác**: `/snipe` tin vừa xóa · `/tag` · `/stats` thống kê kênh · `/yt` kênh YouTube · `/ping`"),
+    ("pet", "Pet, kết hôn, shop", "Nuôi pet gacha, cưới, danh hiệu/khung",
+     "**`iypet`** · `/pet` — Chọn thú gacha làm pet: cho ăn, chơi, lên cấp, tiến hóa Lv10/25/40, đặt tên `iypet ten Mochi`\n"
+     "**`iypetbattle @người [cược]`** — Đấu pet PvP, thắng 95% quỹ, thua không mất thú; nút Đấu bot 100 $ trong board pet\n"
+     "**`iypettop`** — Top pet mạnh nhất\n"
+     "**`iymarry @người [nhan_bac/nhan_vang/nhan_kimcuong]`** — Cầu hôn, đồng ý mới trừ tiền nhẫn\n"
+     "**`iycouple`** · **`iygift hoa/socola/gauteddy`** · **`iydivorce`** — Cặp đôi, tặng quà thân mật, ly hôn; kỷ niệm 7/30/100/365 ngày nhận $\n"
+     "**`iyshop`** · **`iyinv`** · **`iyuse <món>`** — Shop danh hiệu/khung/vật phẩm (thức ăn pet, vé gacha, mồi cá, lá thơm, khiên cướp, bùa may mắn, tù và boss, quà/nhẫn), kho đồ trang bị/dùng\n"
+     "**`iyavatar`** · **`iybanner`** · **`iyuserinfo`** · **`iyserverinfo`** · **`iyafk`** · **`iynhac 10m việc`** · **`iytruth`** · **`iydare`** · **`iyship @a @b`** · **`iychoose trà, cà phê`**"),
+    ("copygame", "Bài, Wordle, Boss, Casino mới", "Bài cào, tiến lên, quiz, boss, baccarat",
+     "**`iybaicao [cược]`** — Phòng Bài Cào 2-6 người, xem bài riêng, bù 3 lá hình\n"
+     "**`iytienlen [cược]`** — Tiến Lên miền Nam 2-4 người 13 lá, chặt heo bằng đôi thông/tứ quý, 60 giây/lượt\n"
+     "**`iywordle [từ]`** — Wordle 5 chữ không dấu 6 lượt, thắng 1.000 $+\n"
+     "**`iyhangman [chữ]`** — Đoán chữ/cụm, sai 6 lần thua, thắng 800 $\n"
+     "**`iyquiz`** — Quiz tranh nút, đúng nhanh nhất 500 $\n"
+     "**`iyworldboss`** — Boss thế giới cả kênh đánh, pet mạnh đánh đau, thưởng chia theo sát thương\n"
+     "**`iybaccarat [cược] [player/banker/tie]`** — Player x2, Banker x1.95, Tie x9\n"
+     "**`iylo <00-99> [cược]`** — Lô 2 số quay 27 lô, mỗi nháy x3.2\n"
+     "**`iykeno [cược] <số,số,...>`** — Chọn 1-10 số 1-80, quay 20 số"),
     ("bot", "Thông tin BOT", "Giới thiệu Inky và cách dùng lệnh",
      "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm minigame và nối từ kiếm $.\n"
      "Mọi lệnh dùng được 3 cách: slash **`/lệnh`**, prefix **`iy lệnh`** và viết liền **`iylệnh`** (vd `iydaily`, `iybal`, `iytaixiu`).\n"
@@ -268,6 +290,8 @@ class InkyBot(commands.Bot):
         await self.add_cog(Profile(self))
         await self.add_cog(Stats(self))
         await self.add_cog(Extra(self))
+        await self.add_cog(PetLife(self))
+        await self.add_cog(CopyGames(self))
         # View persistent để nút/select sống qua restart.
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
@@ -309,7 +333,9 @@ class InkyBot(commands.Bot):
                                *PROFILE_DYNAMIC_ITEMS,
                                *FISHING_DYNAMIC_ITEMS,
                                *NEKO_DYNAMIC_ITEMS,
-                               *HUNT_DYNAMIC_ITEMS)
+                               *HUNT_DYNAMIC_ITEMS,
+                               *PET_DYNAMIC_ITEMS,
+                               *COPY_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
