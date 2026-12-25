@@ -16,10 +16,11 @@ import discord
 from discord.ext import commands
 
 from . import neko_logic as nk, util
-from .common import (BoardView, CasinoBalButton, _btn_emoji,
-                     ack_interaction, board_kwargs, casino_rows,
-                     casino_summary_embed, send_room_summary,
-                     text_board)
+from .common import (BoardView, CasinoBalButton, CasinoDetailButton,
+                     _btn_emoji, ack_interaction, board_kwargs,
+                     casino_rows, casino_summary_embed,
+                     claim_response, reply_ephemeral,
+                     send_room_summary, text_board)
 
 POOL_MIN, POOL_MAX = 1_000, 1_000_000
 MAX_BET_CAP = 250_000
@@ -98,7 +99,7 @@ class BankerBetModal(discord.ui.Modal):
 
 class BankerBetButton(
         discord.ui.DynamicItem[discord.ui.Button],
-        template=r"inky_nhacai_bet:(?P<room>[a-z0-9]+):"
+        template=r"inky_nhacai_bet:(?P<room>[A-Za-z0-9_-]+):"
                  r"(?P<choice>tai|xiu|chan|le|so\d+)"):
     def __init__(self, room_id, choice, label, style, disabled=False):
         super().__init__(discord.ui.Button(
@@ -112,25 +113,25 @@ class BankerBetButton(
                    item.style, item.disabled)
 
     async def callback(self, interaction):
-        cog = interaction.client.get_cog("Banker")
-        room = cog.store.get("nhacai_rooms", self.room_id) if cog \
-            else None
-        if not room or room.get("status") != "open" \
-                or time.time() >= room.get("deadline", 0):
-            return await interaction.response.send_message(
-                "Sòng này khóa cược rồi.", ephemeral=True)
-        if interaction.user.id == room["banker_id"]:
-            return await interaction.response.send_message(
-                "Nhà cái không tự cược phòng mình được, ngồi ôm quỹ "
-                "thôi nhé.", ephemeral=True)
-        await interaction.response.send_modal(
-            BankerBetModal(cog, self.room_id, self.choice))
+        # Modal NGAY, không đọc store kiểm phòng/nhà cái trước:
+        # place_bet lúc submit kiểm đủ khóa hạn/tự cược/bảo chứng
+        # và báo ephemeral rõ. Claim chống dispatch đôi mở 2 modal.
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return
+            cog = interaction.client.get_cog("Banker")
+            if cog is None:
+                return await interaction.response.send_message(
+                    "Bot chưa sẵn sàng, bấm lại sau nhé.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                BankerBetModal(cog, self.room_id, self.choice))
 
 
 class BankerActionButton(
         discord.ui.DynamicItem[discord.ui.Button],
         template=r"inky_nhacai:(?P<action>roll|close|next):"
-                 r"(?P<room>[a-z0-9]+)"):
+                 r"(?P<room>[A-Za-z0-9_-]+)"):
     def __init__(self, action, room_id, label, style, emoji=None,
                  disabled=False):
         super().__init__(discord.ui.Button(
@@ -145,9 +146,13 @@ class BankerActionButton(
                    item.style, disabled=item.disabled)
 
     async def callback(self, interaction):
+        # Ack ngay trước đọc store/đóng sòng (API sửa board chậm):
+        # ack False = dispatch trùng, bản đầu đang xử lý.
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
         cog = interaction.client.get_cog("Banker")
         if cog is None:
-            return await interaction.response.send_message(
+            return await interaction.followup.send(
                 "Bot chưa sẵn sàng, bấm lại sau nhé.", ephemeral=True)
         await cog.action(interaction, self.action, self.room_id)
 
@@ -162,6 +167,7 @@ class Banker(commands.Cog):
         self._tasks: dict[str, asyncio.Task] = {}
         self._open_locks: dict[int, asyncio.Lock] = {}
         self._settling: set[str] = set()
+        self._bet_lock = asyncio.Lock()  # serialize cược nhà cái
 
     @property
     def emoji(self):
@@ -299,18 +305,14 @@ class Banker(commands.Cog):
                 color=RED)
         left = int(room.get("deadline", 0))
         desc = (
-            f"{table} Nhà cái **<@{room['banker_id']}>** ôm quỹ, "
-            f"cả kênh cược chống nhà cái!\n"
-            f"{chip} Quỹ còn **{room['pool']:,}** {gold} • "
-            f"Ván **{room['round']}** • Max cược/người "
-            f"**{room['max_bet']:,}** {gold}\n"
-            f"Tổng cược ván **{total_bet:,}** {gold} • Quỹ đang "
-            f"bảo chứng **{oblig:,}/{room['pool']:,}** {gold}\n"
-            f"⏳ Khóa cược <t:{left}:R> — chọn cửa bên dưới rồi "
-            f"nhập $.\n"
-            f"**Tài/Xỉu/Chẵn/Lẻ** thắng nhận **x2** • "
-            f"**Số cụ thể** thắng nhận **x11** (bão 3/18 Tài/Xỉu "
-            f"đều thua).")
+            f"{table} Nhà cái **<@{room['banker_id']}>** ôm quỹ "
+            f"**{room['pool']:,}** {gold} • Ván **{room['round']}**"
+            f" • Max/người **{room['max_bet']:,}** {gold}\n"
+            f"{chip} Tổng cược **{total_bet:,}** {gold} • Bảo "
+            f"chứng **{oblig:,}/{room['pool']:,}** {gold} • "
+            f"Khóa <t:{left}:R>\n"
+            f"Chọn cửa nhập $: **Tài/Xỉu/Chẵn/Lẻ** x2 • "
+            f"**Số cụ thể** x11")
         if room.get("close_after"):
             desc += ("\n🏁 Nhà cái đã báo **đóng sòng sau ván này**, "
                      "cược ván cuối đi nhé!")
@@ -347,6 +349,7 @@ class Banker(commands.Cog):
                 emoji=self.em("yan23_chipstack", guild),
                 disabled=disabled),
             CasinoBalButton(emoji=self.em("yan12_bag", guild)),
+            CasinoDetailButton("nhacai", disabled=disabled),
         ])
         return BoardView(timeout=None).set_board(
             self.board_embed(room, guild, locked=disabled),
@@ -412,79 +415,98 @@ class Banker(commands.Cog):
 
     # -- đặt cược -------------------------------------------------------
     async def place_bet(self, interaction, room_id, choice, raw):
-        room = self.store.get("nhacai_rooms", room_id)
-        if not room or room.get("status") != "open" \
-                or time.time() >= room.get("deadline", 0):
-            return await interaction.response.send_message(
-                "Sòng này khóa cược rồi.", ephemeral=True)
-        if interaction.user.id == room["banker_id"]:
-            return await interaction.response.send_message(
-                "Nhà cái không tự cược phòng mình được.",
-                ephemeral=True)
-        amount = nk.parse_add_money_amount(raw)
-        if amount is None or amount <= 0:
-            return await interaction.response.send_message(
-                "Nhập số $ nguyên nhé, vd `10000` hoặc `10k`.",
-                ephemeral=True)
-        mine = sum(int(b["amount"]) for b in room.get("bets", [])
-                   if b["user_id"] == interaction.user.id)
-        if mine + amount > room["max_bet"]:
-            return await interaction.response.send_message(
-                f"Ván này mỗi người cược tối đa "
-                f"**{room['max_bet']:,}** $, cậu đã cược "
-                f"**{mine:,}** rồi.", ephemeral=True)
-        cover = max_additional_bet(room.get("bets", []),
-                                   room["pool"], choice)
-        if amount > cover:
-            return await interaction.response.send_message(
-                f"Quỹ nhà cái không bảo chứng nổi cửa này: quỹ "
-                f"**{room['pool']:,}** $ chỉ còn bảo chứng được "
-                f"**{cover:,}** $ cho cửa "
-                f"**{nk.CHOICE_LABELS[choice]}**. Cược ít lại hoặc "
-                f"chọn cửa khác nhé, chưa trừ đồng nào.",
-                ephemeral=True)
-        user = self.store.user(interaction.user.id)
-        if nk.gold_of(user) < amount:
-            return await interaction.response.send_message(
-                f"Không đủ $: cậu có **{nk.gold_of(user):,} $**.",
-                ephemeral=True)
-        nk.add_gold(user, -amount)
-        self.store.save_user(user)
-        bets = room.get("bets", [])
-        for bet in bets:
-            if bet["user_id"] == interaction.user.id \
-                    and bet["choice"] == choice:
-                bet["amount"] += amount
-                break
-        else:
-            bets.append({"user_id": interaction.user.id,
-                         "choice": choice, "amount": amount,
-                         "paid": False, "net": 0})
-        room["bets"] = bets
-        self.store.put("nhacai_rooms", room_id, room)
-        await interaction.response.send_message(
+        # Ack ephemeral NGAY khi submit modal trước đọc/ghi store
+        # (ghi JSON fsync từng làm quá 3 giây). Dispatch trùng ack
+        # False -> dừng chống trừ đôi; lock serialize cược song
+        # song khỏi ghi đè bet/bảo chứng tính trên dữ liệu cũ.
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
+        async with self._bet_lock:
+            room = self.store.get("nhacai_rooms", room_id)
+            if not room or room.get("status") != "open" \
+                    or time.time() >= room.get("deadline", 0):
+                return await reply_ephemeral(
+                    interaction, "Ván nhà cái này đã kết thúc/"
+                    "khóa cược rồi, chưa trừ đồng nào nhé.")
+            if interaction.user.id == room["banker_id"]:
+                return await reply_ephemeral(
+                    interaction,
+                    "Nhà cái không tự cược phòng mình được, ngồi "
+                    "ôm quỹ thôi nhé.")
+            amount = nk.parse_add_money_amount(raw)
+            if amount is None or amount <= 0:
+                return await reply_ephemeral(
+                    interaction,
+                    "Nhập số $ nguyên nhé, vd `10000` hoặc `10k`.")
+            mine = sum(int(b["amount"]) for b in room.get("bets", [])
+                       if b["user_id"] == interaction.user.id)
+            if mine + amount > room["max_bet"]:
+                return await reply_ephemeral(
+                    interaction,
+                    f"Ván này mỗi người cược tối đa "
+                    f"**{room['max_bet']:,}** $, cậu đã cược "
+                    f"**{mine:,}** rồi.")
+            cover = max_additional_bet(room.get("bets", []),
+                                       room["pool"], choice)
+            if amount > cover:
+                return await reply_ephemeral(
+                    interaction,
+                    f"Quỹ nhà cái không bảo chứng nổi cửa này: quỹ "
+                    f"**{room['pool']:,}** $ chỉ còn bảo chứng được "
+                    f"**{cover:,}** $ cho cửa "
+                    f"**{nk.CHOICE_LABELS[choice]}**. Cược ít lại "
+                    f"hoặc chọn cửa khác nhé, chưa trừ đồng nào.")
+            user = self.store.user(interaction.user.id)
+            if nk.gold_of(user) < amount:
+                return await reply_ephemeral(
+                    interaction,
+                    f"Không đủ $: cậu có **{nk.gold_of(user):,} $**.")
+            nk.add_gold(user, -amount)
+            bets = room.get("bets", [])
+            for bet in bets:
+                if bet["user_id"] == interaction.user.id \
+                        and bet["choice"] == choice:
+                    bet["amount"] += amount
+                    break
+            else:
+                bets.append({"user_id": interaction.user.id,
+                             "choice": choice, "amount": amount,
+                             "paid": False, "net": 0})
+            room["bets"] = bets
+            # Trừ $ + ghi cược một lần persist.
+            self.store.put_many([
+                ("users", str(interaction.user.id), user),
+                ("nhacai_rooms", room_id, room)])
+            balance = nk.gold_of(user)
+            banker_id = room["banker_id"]
+        await reply_ephemeral(
+            interaction,
             f"{self.em('yan10_tick', interaction.guild)} Đã cược "
             f"**{amount:,}** {self._gold(interaction.guild)} vào "
             f"**{nk.CHOICE_LABELS[choice]}** chống nhà cái "
-            f"<@{room['banker_id']}>. Số dư còn "
-            f"**{nk.gold_of(user):,}** $.", ephemeral=True)
-        await self._edit_board(room)
+            f"<@{banker_id}>. Số dư còn **{balance:,}** $.")
+        # Sửa board cập nhật tổng cược ngoài lock (API chậm không
+        # chặn cược người khác), đọc room mới nhất kẻo ghi đè.
+        latest = self.store.get("nhacai_rooms", room_id)
+        if latest and latest.get("status") == "open":
+            await self._edit_board(latest)
 
     # -- nút nhà cái ------------------------------------------------------
     async def action(self, interaction, action, room_id):
         room = self.store.get("nhacai_rooms", room_id)
         if not room or room.get("status") == "closed":
-            return await interaction.response.send_message(
-                "Sòng này đóng rồi.", ephemeral=True)
+            return await reply_ephemeral(
+                interaction, "Sòng này đóng rồi.")
         if interaction.user.id != room["banker_id"]:
-            return await interaction.response.send_message(
-                f"Nút này của nhà cái <@{room['banker_id']}> thôi "
-                f"nhé.", ephemeral=True)
+            return await reply_ephemeral(
+                interaction,
+                f"Nút này của nhà cái <@{room['banker_id']}> "
+                f"thôi nhé.")
         if action == "roll":
             if room.get("status") != "open" or not room.get("bets"):
-                return await interaction.response.send_message(
-                    "Có ít nhất 1 cược mới quay sớm được.",
-                    ephemeral=True)
+                return await reply_ephemeral(
+                    interaction,
+                    "Có ít nhất 1 cược mới quay sớm được.")
             room["deadline"] = time.time()
             room["status"] = room["phase"] = "locked"
             self.store.put("nhacai_rooms", room_id, room)
@@ -493,9 +515,9 @@ class Banker(commands.Cog):
             return
         if action == "next":
             if room.get("status") != "between":
-                return await interaction.response.send_message(
-                    "Ván đang chạy, chưa tới ván tiếp được.",
-                    ephemeral=True)
+                return await reply_ephemeral(
+                    interaction,
+                    "Ván đang chạy, chưa tới ván tiếp được.")
             room["next_at"] = time.time()
             self.store.put("nhacai_rooms", room_id, room)
             await ack_interaction(interaction)
@@ -505,17 +527,18 @@ class Banker(commands.Cog):
         if room.get("status") == "open" and room.get("bets"):
             room["close_after"] = True
             self.store.put("nhacai_rooms", room_id, room)
-            await interaction.response.send_message(
+            await reply_ephemeral(
+                interaction,
                 "Đã báo đóng sòng sau ván này, chốt ván xong quỹ "
-                "còn lại tự hoàn về nhà cái.", ephemeral=True)
+                "còn lại tự hoàn về nhà cái.")
             await self._edit_board(room)
             return
         if room.get("status") == "locked":
             room["close_after"] = True
             self.store.put("nhacai_rooms", room_id, room)
-            return await interaction.response.send_message(
-                "Đang chốt ván, xong ván này sòng tự đóng rút quỹ.",
-                ephemeral=True)
+            return await reply_ephemeral(
+                interaction,
+                "Đang chốt ván, xong ván này sòng tự đóng rút quỹ.")
         # open chưa cược / between: đóng rút quỹ ngay
         await ack_interaction(interaction)
         await self._close_room(room_id, reason="Nhà cái đóng sòng")

@@ -75,9 +75,18 @@ def _room(store, pool=10_000, bets=None, status="open"):
     return store.put("nhacai_rooms", "room1", room)
 
 
+class FakeFollowup:
+    def __init__(self, sent):
+        self.sent = sent
+
+    async def send(self, text=None, **kwargs):
+        self.sent.append((text, kwargs))
+
+
 def _interaction(uid, sent):
     return SimpleNamespace(user=SimpleNamespace(id=uid), guild=None,
-                           response=FakeResp(sent))
+                           response=FakeResp(sent),
+                           followup=FakeFollowup(sent))
 
 
 def _gold(store, uid):
@@ -185,8 +194,8 @@ def test_board_layout_emoji_and_help():
     room = _room(store)
     view = cog.board_view(room)
     items = view.items
-    # 20 nút cược + Quay sớm/Đóng/Số dư.
-    assert len(items) == 23
+    # 20 nút cược + Quay sớm/Đóng/Số dư/Chi tiết.
+    assert len(items) == 24
     labels = [i.label for i in items]
     assert labels[:4] == ["Xỉu", "Tài", "Chẵn", "Lẻ"]
     assert "Số 18" in labels and "Quay sớm" in labels
@@ -236,7 +245,8 @@ def test_prefix_nhacai_1000_opens_board_json_store(tmp_path):
     assert not any("Mở sòng lỗi" in str(t) for t in texts)
     view = sent[0][1]["view"]
     labels = [i.label for i in view.items]
-    assert len(labels) == 23 and "Số 18" in labels
+    assert len(labels) == 24 and "Số 18" in labels \
+        and "Chi tiết" in labels
 
     def count(comps):
         return sum(1 + count(c.get("components", []))
@@ -250,7 +260,7 @@ def test_prefix_nhacai_1000_opens_board_json_store(tmp_path):
     assert rooms[0]["pool"] == 1000
     assert all(rooms[0]["_id"] in i.custom_id
                for i in view.items if i.custom_id
-               and "nhacai" in i.custom_id)
+               and i.custom_id.startswith("inky_nhacai"))
     assert _gold(store, 99) == 4000     # quỹ giữ đúng 1.000
 
 

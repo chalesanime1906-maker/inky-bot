@@ -4,6 +4,7 @@ Mọi embed của bot đi qua ``embed()`` để đồng bộ: viền sakura past
 rõ kèm icon, footer Động Yan + giờ. Không rank/XP.
 """
 import re
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import discord
@@ -54,6 +55,38 @@ async def ack_interaction(interaction, ephemeral=False):
     finally:
         _ACK_CLAIMS.discard(key)
     return True
+
+
+@asynccontextmanager
+async def claim_response(interaction):
+    """Claim response đồng bộ trước mọi await (mở modal/báo khóa).
+
+    Board casino vừa là view đã gửi vừa có mẫu persistent/DynamicItem
+    cùng custom_id nên một cú bấm có thể dispatch hai callback song
+    song: callback đầu claim + send_modal, callback hai thấy claim/
+    is_done và dừng im lặng thay vì send_modal trùng ném
+    InteractionResponded ("Tương tác này không thành công").
+    Yield True cho callback được phép trả lời, False cho bản trùng.
+    """
+    key = id(interaction)
+    if interaction.response.is_done() or key in _ACK_CLAIMS:
+        yield False
+        return
+    _ACK_CLAIMS.add(key)
+    try:
+        yield True
+    finally:
+        _ACK_CLAIMS.discard(key)
+
+
+async def reply_ephemeral(interaction, text):
+    """Trả lời ephemeral đúng đường sau ack defer (followup) hoặc
+    chưa ack (response). Modal submit ack trước rồi mới ghi store
+    nên mọi kết quả/lỗi đi qua đây, không timeout im lặng."""
+    if interaction.response.is_done():
+        await interaction.followup.send(text, ephemeral=True)
+    else:
+        await interaction.response.send_message(text, ephemeral=True)
 
 
 # Lệnh ẩn chủ bot chỉ nhận prefix iy, không thêm ly.
@@ -323,6 +356,13 @@ class CasinoNewButton(
         return cls(match["kind"])
 
     async def callback(self, interaction):
+        # Ack NGAY trước get_cog/check phòng/khóa mở phòng/ghi store:
+        # trước đây _open_* check list_all 4 collection + chờ khóa
+        # kênh rồi mới ack, bấm lúc bot bận/restart là quá 3 giây
+        # "không phản hồi kịp thời". Ack False = dispatch trùng,
+        # bản đầu đang xử lý, dừng để không mở hai ván.
+        if not await ack_interaction(interaction):
+            return
         cog = interaction.client.get_cog(_CASINO_COGS[self.kind])
         try:
             if cog is None:
@@ -361,7 +401,8 @@ class CasinoBalButton(
                    else "Số dư của tôi")
 
     async def callback(self, interaction):
-        await ack_interaction(interaction, ephemeral=True)
+        if not await ack_interaction(interaction, ephemeral=True):
+            return  # dispatch trùng: bản đầu đã trả số dư
         bot = interaction.client
         user = bot.store.user(interaction.user.id)
         neko = bot.get_cog("Neko")
@@ -380,7 +421,57 @@ class CasinoBalButton(
             ephemeral=True)
 
 
-CASINO_DYNAMIC_ITEMS = (CasinoNewButton, CasinoBalButton)
+_CASINO_DETAIL = {
+    "taixiu": ("**Tài Xỉu — chi tiết**\n"
+               "• Tài 11-18, Xỉu 3-10, Chẵn/Lẻ: thắng nhận x2 "
+               "(lời 1:1). Bão 3/18 Tài/Xỉu đều thua.\n"
+               "• Số cụ thể 3-18: thắng nhận x11 (lời 1:10).\n"
+               "• Tối đa 250,000 $/cửa, cược nhiều cửa được, "
+               "cùng cửa gộp lại. Khóa cược sau 45 giây."),
+    "baucua": ("**Bầu Cua — chi tiết**\n"
+               "• Trúng 1/2/3 con nhận lại cược + 1/2/3 lần "
+               "tiền cược (x2/x3/x4).\n"
+               "• Tối đa 250,000 $/con, cược nhiều con được. "
+               "Khóa cược sau 30 giây."),
+    "xocdia": ("**Xóc Đĩa — chi tiết**\n"
+               "• Chẵn/Lẻ nhận x2 • 3 Đỏ/3 Trắng nhận x3 • "
+               "4 Đỏ/4 Trắng nhận x15.\n"
+               "• Tối đa 250,000 $/cửa. Khóa cược sau 30 giây."),
+    "nhacai": ("**Tài Xỉu Nhà Cái — chi tiết**\n"
+               "• Tài/Xỉu/Chẵn/Lẻ thắng nhận x2, số cụ thể x11; "
+               "bão 3/18 Tài/Xỉu đều thua.\n"
+               "• Cược bị quỹ nhà cái bảo chứng: vượt khả năng "
+               "trả của quỹ sẽ bị từ chối, không trừ tiền."),
+}
+
+
+class CasinoDetailButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_casino_detail:(?P<kind>taixiu|baucua|"
+                 r"xocdia|nhacai)"):
+    """Nút Chi tiết board casino: tỉ lệ/lưu ý dài nằm ở ephemeral
+    riêng, board chính chỉ 3-4 dòng. Ack trước mọi việc."""
+
+    def __init__(self, kind, emoji=None, disabled=False):
+        super().__init__(discord.ui.Button(
+            label="Chi tiết", style=discord.ButtonStyle.secondary,
+            emoji=_btn_emoji(emoji), disabled=disabled,
+            custom_id=f"inky_casino_detail:{kind}"))
+        self.kind = kind
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["kind"])
+
+    async def callback(self, interaction):
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
+        await interaction.followup.send(
+            _CASINO_DETAIL[self.kind], ephemeral=True)
+
+
+CASINO_DYNAMIC_ITEMS = (CasinoNewButton, CasinoBalButton,
+                        CasinoDetailButton)
 
 
 def casino_summary_view(kind, board: discord.Embed, *,

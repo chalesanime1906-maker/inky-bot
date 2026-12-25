@@ -192,7 +192,7 @@ def test_help_home_qr_cdn_cache_no_reupload():
         events = []
         asyncio.run(view.items[0].callback(
             _interaction(events, "home")))
-        assert events[1][1] == []  # edit không kèm file upload
+        assert events[1][1] is None  # CDN cache: edit không kèm file/attachments
         botmod._DONATE_CDN["expires"] = _time.time() - 1
         image, files = botmod.donate_image()
         assert image == "donate_card.png"

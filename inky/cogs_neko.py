@@ -19,11 +19,11 @@ from discord.ext import commands
 
 from . import (cards, config, fishing_data, gacha_data,
                neko_logic as nk, noi_tu, util)
-from .common import (BoardView, _btn_emoji, ack_interaction,
-                     board_kwargs,
-                     casino_rows, casino_summary_embed,
-                     casino_summary_view, embed, find_channel,
-                     send_room_summary, text_board,
+from .common import (BoardView, CasinoDetailButton, _btn_emoji,
+                     ack_interaction, board_kwargs, casino_rows,
+                     casino_summary_embed, casino_summary_view,
+                     claim_response, embed, find_channel,
+                     reply_ephemeral, send_room_summary, text_board,
                      resolve_prefix_command)
 
 EMOJI_FALLBACK = {name: "" for name in (
@@ -368,12 +368,87 @@ class BetModal(discord.ui.Modal):
                                  self.amount.value)
 
 
+class TaiXiuBetButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_taixiu_bet:(?P<room>[A-Za-z0-9_-]+):"
+                 r"(?P<choice>tai|xiu|chan|le|so\d+)"):
+    """Nút cược tài xỉu board mới: room_id nằm trong custom_id nên
+    callback mở modal NGAY, không đọc store/tìm phòng theo
+    message_id trước (đọc store + bot bận ghi JSON từng làm quá
+    3 giây -> "không phản hồi kịp thời", người chơi không cược
+    được). Phòng khóa/hết hạn kiểm lúc submit modal, báo ephemeral
+    rõ. Sống qua restart, board cũ custom_id inky_taixiu:<cửa>
+    vẫn do TaiXiuView persistent bên dưới nhận."""
+
+    def __init__(self, room_id, choice, label, style, disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style, disabled=disabled,
+            custom_id=f"inky_taixiu_bet:{room_id}:{choice}"))
+        self.room_id, self.choice = room_id, choice
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["room"], match["choice"], item.label,
+                   item.style, item.disabled)
+
+    async def callback(self, interaction):
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return
+            cog = interaction.client.get_cog("Neko")
+            if cog is None:
+                return await interaction.response.send_message(
+                    "Bot chưa sẵn sàng, bấm lại sau nhé.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                BetModal(cog, self.room_id, self.choice))
+
+
+class TaiXiuLegacyBetButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_taixiu:(?P<choice>tai|xiu|chan|le|so\d+)"):
+    """Nút cược board tài xỉu CŨ (custom_id không room_id) sau
+    restart: DynamicItem dispatch không phụ thuộc view đã gửi
+    trong process cũ. Ván còn mở -> modal; ván đã chốt/khóa ->
+    ephemeral rõ "ván đã kết thúc" thay interaction failed."""
+
+    def __init__(self, choice, label="Cược", style=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style or discord.ButtonStyle.primary,
+            disabled=disabled, custom_id=f"inky_taixiu:{choice}"))
+        self.choice = choice
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["choice"], item.label, item.style,
+                   item.disabled)
+
+    async def callback(self, interaction):
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return
+            cog = interaction.client.get_cog("Neko")
+            room = cog.room_by_message(interaction.message.id) \
+                if cog and interaction.message else None
+            if not room or room.get("status") != "open" \
+                    or time.time() >= room["deadline"]:
+                return await interaction.response.send_message(
+                    "Ván tài xỉu này đã kết thúc/khóa cược rồi, "
+                    "chưa trừ đồng nào. Bấm **Mở ván mới** dưới "
+                    "tổng kết hoặc gõ `iytaixiu` nhé.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                BetModal(cog, room["_id"], self.choice))
+
+
 class TaiXiuView(BoardView):
     """20 nút TRONG Container: Xỉu/Tài/Chẵn/Lẻ + Số 3–18 xếp đều
     hàng như Neko. Đếm ngược + xúc xắc lăn ở tin riêng ngoài bảng.
     Persistent qua restart (custom_id cố định)."""
 
-    def __init__(self, cog, disabled: bool = False, board=None):
+    def __init__(self, cog, disabled: bool = False, board=None,
+                 room_id=None):
         super().__init__(timeout=None)
         self.cog = cog
         styles = {"xiu": discord.ButtonStyle.success,
@@ -388,31 +463,49 @@ class TaiXiuView(BoardView):
         # 4) Số 11-14 5) Số 15-18 — không hàng lẻ rớt trên mobile.
         rows = {"xiu": 0, "tai": 0, "chan": 0, "le": 0,
                 **{f"so{n}": 1 + (n - 3) // 4 for n in range(3, 19)}}
-        grouped = [[] for _ in range(5)]
+        grouped = [[] for _ in range(6)]
         for choice in nk.TAIXIU_CHOICES:
             label = labels.get(choice) or \
                 f"Số {choice.removeprefix('so')}"
-            button = discord.ui.Button(
-                label=label,
-                style=styles.get(choice, discord.ButtonStyle.primary),
-                custom_id=f"inky_taixiu:{choice}",
-                row=rows[choice],
-                disabled=disabled)
-            button.callback = self._make_callback(choice)
+            style = styles.get(choice, discord.ButtonStyle.primary)
+            if room_id:
+                # Board mới: DynamicItem mang room_id, modal ngay.
+                button = TaiXiuBetButton(room_id, choice, label,
+                                         style, disabled=disabled)
+                button.item.row = rows[choice]
+            else:
+                # Mẫu persistent cho board cũ inky_taixiu:<cửa>:
+                # phải tìm phòng theo message_id mới mở modal.
+                button = discord.ui.Button(
+                    label=label, style=style,
+                    custom_id=f"inky_taixiu:{choice}",
+                    row=rows[choice], disabled=disabled)
+                button.callback = self._make_callback(choice)
             grouped[rows[choice]].append(button)
+        # Tỉ lệ/lưu ý dài vào nút Chi tiết ephemeral, board gọn.
+        # Không set row=5: discord.py chỉ cho row 0-4, thứ tự
+        # hàng do grouped quyết định trong LayoutView.
+        grouped[5].append(CasinoDetailButton("taixiu",
+                                             disabled=disabled))
         self.set_board(board, text=None if board else
                        "# 🎲 Tài Xỉu Inky - Nhà cái Châu Á",
                        accent=TX_BLUE, rows=grouped)
 
     def _make_callback(self, choice):
         async def callback(interaction: discord.Interaction):
-            room = self.cog.room_by_message(interaction.message.id)
-            if not room or room.get("status") != "open" \
-                    or time.time() >= room["deadline"]:
-                return await interaction.response.send_message(
-                    "Phòng này khóa cược rồi.", ephemeral=True)
-            await interaction.response.send_modal(
-                BetModal(self.cog, room["_id"], choice))
+            # Claim đồng bộ trước đọc store: dispatch trùng dừng
+            # im lặng, không send_modal hai lần.
+            async with claim_response(interaction) as claimed:
+                if not claimed:
+                    return
+                room = self.cog.room_by_message(
+                    interaction.message.id)
+                if not room or room.get("status") != "open" \
+                        or time.time() >= room["deadline"]:
+                    return await interaction.response.send_message(
+                        "Phòng này khóa cược rồi.", ephemeral=True)
+                await interaction.response.send_modal(
+                    BetModal(self.cog, room["_id"], choice))
         return callback
 
 
@@ -446,7 +539,8 @@ class GoldTopButton(discord.ui.DynamicItem[discord.ui.Button],
                                      self.action, self.page)
 
 
-NEKO_DYNAMIC_ITEMS = (GoldTopButton,)
+NEKO_DYNAMIC_ITEMS = (GoldTopButton, TaiXiuBetButton,
+                      TaiXiuLegacyBetButton)
 
 
 def _podium_name(name):
@@ -582,6 +676,9 @@ class Neko(commands.Cog):
         self._wrong_start_until: dict[tuple, float] = {}
         # Khóa đếm lượt /goiy theo người, chống gõ spam race đếm đôi.
         self._goiy_locks: dict[int, asyncio.Lock] = {}
+        # Serialize đặt cược tài xỉu: hai submit song song cùng
+        # đọc room/user rồi ghi đè nhau từng làm mất cược đã trừ $.
+        self._bet_lock = asyncio.Lock()
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
@@ -981,10 +1078,11 @@ class Neko(commands.Cog):
                                 existing=existing, prepare=prepare)
 
     async def casino_reopen(self, interaction, kind):
-        """Nút Mở ván mới dưới tổng kết tài xỉu (DynamicItem)."""
+        """Nút Mở ván mới dưới tổng kết tài xỉu (DynamicItem).
+        CasinoNewButton đã ack defer ngay khi bấm nên mọi trả lời
+        sau đó đi followup, không response.send_message nữa."""
         async def existing(text):
-            await interaction.response.send_message(
-                text, ephemeral=True)
+            await interaction.followup.send(text, ephemeral=True)
 
         async def prepare():
             await ack_interaction(interaction)
@@ -1027,14 +1125,19 @@ class Neko(commands.Cog):
             # Mẫu Neko: nút chọn cửa/số TRONG container; đếm ngược +
             # 3 xúc xắc lăn jumbo ở tin riêng NGOÀI bảng.
             msg = await send_board(view=TaiXiuView(
-                self, board=self.taixiu_embed(room, guild)))
+                self, board=self.taixiu_embed(room, guild),
+                room_id=room_id))
             roll = self.emoji.get("yan13_dice", guild)
             countdown = await channel.send(
                 f"Đếm ngược: {nk.TAIXIU_SECONDS} giây")
             dice_msg = await channel.send(f"{roll} {roll} {roll}")
-            room = self.store.get("taixiu_rooms", room_id)
+            # Đọc lại room (cược có thể đã vào qua nút DynamicItem
+            # trong lúc gửi tin phụ) + deadline tính từ lúc board
+            # đã lên kênh, không ăn mất giây gửi 3 tin.
+            room = self.store.get("taixiu_rooms", room_id) or room
             room.update(message_id=msg.id, countdown_id=countdown.id,
-                        dice_id=dice_msg.id)
+                        dice_id=dice_msg.id,
+                        deadline=time.time() + nk.TAIXIU_SECONDS)
             self.store.put("taixiu_rooms", room_id, room)
             self._schedule_room(room_id)
 
@@ -1052,25 +1155,15 @@ class Neko(commands.Cog):
                             "và tính kết quả...",
                 color=TX_BLUE)
             return e
-        e = discord.Embed(
+        # Board chính 3 dòng: tỉ lệ/lưu ý đầy đủ ở nút Chi tiết.
+        return discord.Embed(
             title="# 🎲 Tài Xỉu Inky - Nhà cái Châu Á",
-            description="Chọn **Tài (11-18)**, **Xỉu (3-10)**, "
-                        "**Chẵn/Lẻ** hoặc **số cụ thể (3-18)** bên "
-                        "dưới rồi nhập số $ muốn cược!\n"
+            description="Chọn cửa bên dưới rồi nhập $ cược • "
                         f"Tối đa **{nk.TAIXIU_MAX_BET:,}** "
-                        f"{self._gold(guild)} / cửa.",
+                        f"{self._gold(guild)}/cửa\n"
+                        "**Tài** 11-18 • **Xỉu** 3-10 • "
+                        "**Chẵn/Lẻ** nhận x2 • **Số cụ thể** x11",
             color=TX_BLUE)
-        e.add_field(
-            name="🏆 Tỉ lệ trả thưởng",
-            value="• **Tài/Xỉu/Chẵn/Lẻ:** 1:1\n"
-                  "• **Số cụ thể (3-18):** 1:10",
-            inline=False)
-        e.add_field(
-            name="⚠️ Lưu ý",
-            value="Không spam bấm nút để tránh lập form làm độn "
-                  "tiền cược!",
-            inline=False)
-        return e
 
     def room_by_message(self, message_id: int) -> dict | None:
         for room in self.store.list_all("taixiu_rooms"):
@@ -1080,34 +1173,49 @@ class Neko(commands.Cog):
 
     async def place_bet(self, interaction: discord.Interaction,
                         room_id: str, choice: str, raw_amount: str):
-        room = self.store.get("taixiu_rooms", room_id)
-        if not room or room.get("status") != "open" \
-                or time.time() >= room["deadline"]:
-            return await interaction.response.send_message(
-                "Phòng này khóa cược rồi.", ephemeral=True)
-        user = self._user(interaction.user.id)
-        amount, error = nk.parse_bet(raw_amount, nk.gold_of(user))
-        if error:
-            return await interaction.response.send_message(
-                error, ephemeral=True)
-        nk.add_gold(user, -amount)
-        self._save(user)
-        bets = room.get("bets", [])
-        for bet in bets:
-            if bet["user_id"] == interaction.user.id \
-                    and bet["choice"] == choice:
-                bet["amount"] += amount
-                break
-        else:
-            bets.append({"user_id": interaction.user.id,
-                         "choice": choice, "amount": amount})
-        room["bets"] = bets
-        self.store.put("taixiu_rooms", room_id, room)
-        await interaction.response.send_message(
+        # Ack ephemeral NGAY khi submit modal, trước đọc/ghi store
+        # (ghi JSON fsync toàn file từng làm modal quá 3 giây ->
+        # timeout, tưởng không cược được). Ack False = dispatch
+        # trùng, bản đầu đang xử lý, dừng chống trừ tiền đôi.
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
+        async with self._bet_lock:
+            room = self.store.get("taixiu_rooms", room_id)
+            if not room or room.get("status") != "open" \
+                    or time.time() >= room["deadline"]:
+                return await reply_ephemeral(
+                    interaction, "Ván tài xỉu này đã kết thúc/"
+                    "khóa cược rồi, chưa trừ đồng nào. Bấm "
+                    "**Mở ván mới** dưới tổng kết hoặc gõ "
+                    "`iytaixiu` nhé.")
+            user = self._user(interaction.user.id)
+            amount, error = nk.parse_bet(raw_amount,
+                                         nk.gold_of(user))
+            if error:
+                return await reply_ephemeral(interaction, error)
+            nk.add_gold(user, -amount)
+            bets = room.get("bets", [])
+            for bet in bets:
+                if bet["user_id"] == interaction.user.id \
+                        and bet["choice"] == choice:
+                    bet["amount"] += amount
+                    break
+            else:
+                bets.append({"user_id": interaction.user.id,
+                             "choice": choice, "amount": amount})
+            room["bets"] = bets
+            # Trừ $ + ghi cược một lần persist: crash giữa chừng
+            # không mất cược đã trừ tiền.
+            self.store.put_many([
+                ("users", str(interaction.user.id), user),
+                ("taixiu_rooms", room_id, room)])
+            balance = nk.gold_of(user)
+        await reply_ephemeral(
+            interaction,
             f"{self.emoji.get('yan10_tick', interaction.guild)} Đã cược "
             f"**{amount:,}** {self._gold(interaction.guild)} vào "
             f"**{nk.CHOICE_LABELS[choice]}**. Số dư còn "
-            f"**{nk.gold_of(user):,}** $.", ephemeral=True)
+            f"**{balance:,}** $.")
 
     def _schedule_room(self, room_id: str):
         if room_id not in self._rooms or self._rooms[room_id].done():
@@ -1202,7 +1310,7 @@ class Neko(commands.Cog):
         try:
             msg = await channel.fetch_message(room["message_id"])
             await msg.edit(**board_kwargs(TaiXiuView(
-                self, disabled=True,
+                self, disabled=True, room_id=room.get("_id"),
                 board=self.taixiu_embed(room, channel.guild,
                                         locked=True))))
             return msg

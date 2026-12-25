@@ -212,12 +212,19 @@ _DONATE_CDN = {"url": None, "expires": 0.0}
 
 def _remember_donate_url(message) -> None:
     for att in getattr(message, "attachments", None) or []:
-        if getattr(att, "filename", "") != "donate_card.png":
-            continue
+        name = getattr(att, "filename", "") or ""
         url = getattr(att, "url", "") or ""
+        if not (name.startswith("donate_card")
+                or "donate_card" in url):
+            continue
+        if not url:
+            continue
         m = re.search(r"[?&]ex=([0-9a-fA-F]+)", url)
         _DONATE_CDN["url"] = url
-        _DONATE_CDN["expires"] = int(m.group(1), 16) if m else 0.0
+        # Không có ex (URL không ký hạn): coi còn hạn 1 giờ thay
+        # vì expires=0 làm upload lại mọi lần quay Trang chính.
+        _DONATE_CDN["expires"] = int(m.group(1), 16) if m \
+            else time.time() + 3600
         return
 
 
@@ -332,16 +339,28 @@ class HelpView(BoardView):
         # Học URL CDN thẻ QR từ tin hiện tại trước khi edit gỡ
         # attachment, để quay lại Trang chính khỏi upload lại.
         _remember_donate_url(getattr(interaction, "message", None))
+        source = value
         try:
             if value in ("home", "donate"):
                 image, files = donate_image()
+                source = "upload-qr" if files else "cdn-cache"
                 self.set_board(help_home_embed(self._emoji),
                                image=image)
-                kwargs = board_kwargs(self, files=files)
+                # CDN cache: không truyền attachments=[] (Discord
+                # khỏi xử lý gỡ đính kèm + fetch lại), chỉ upload
+                # thật mới kèm file.
+                kwargs = board_kwargs(
+                    self, files=files if files else None)
             else:
                 self.set_board(help_category_embed(value, self._emoji))
                 kwargs = board_kwargs(self, files=[])
-            await interaction.edit_original_response(**kwargs)
+            edited = await interaction.edit_original_response(**kwargs)
+            # Học URL CDN từ tin SAU edit upload: trước đây chỉ học
+            # từ tin trước edit (đã gỡ attachment ở mục khác) nên
+            # cache hết hạn/chưa có là upload lại mọi lần về home.
+            _remember_donate_url(edited)
+            _remember_donate_url(
+                getattr(interaction, "message", None))
         except Exception as exc:
             print(f"[inky] Help select {value} lỗi sau "
                   f"{time.perf_counter() - started:.2f}s: "
@@ -356,7 +375,8 @@ class HelpView(BoardView):
         elapsed = time.perf_counter() - started
         if elapsed > 1:
             print(f"[inky] Help select {value} chậm {elapsed:.2f}s "
-                  "(ack đã gửi ngay, chậm ở render/edit).")
+                  f"nguồn={source} (ack đã gửi ngay, chậm ở "
+                  "render/edit Discord).")
 
 
 class InkyBot(commands.Bot):

@@ -79,10 +79,11 @@ def test_taixiu_view_20_buttons_and_no_params():
     labels = [b.label for b in view.items]
     # Khoảng Tài/Xỉu ghi trong nội dung bảng, nút rút gọn vừa mobile.
     assert labels[:4] == ["Xỉu", "Tài", "Chẵn", "Lẻ"]
-    assert labels[4:] == [f"Số {n}" for n in range(3, 19)]
-    assert [b.row for b in view.items] == [0] * 4 + [1] * 4 + \
+    assert labels[4:20] == [f"Số {n}" for n in range(3, 19)]
+    assert labels[20] == "Chi tiết"
+    assert [b.row for b in view.items[:20]] == [0] * 4 + [1] * 4 + \
         [2] * 4 + [3] * 4 + [4] * 4
-    assert len(view.items) == 20
+    assert len(view.items) == 21  # 20 cược + Chi tiết
     assert all(not b.disabled for b in view.items)
     assert all(b.disabled for b in TaiXiuView(cog, disabled=True).items)
     # /taixiu không tham số
@@ -108,6 +109,9 @@ def test_bet_buttons_open_modal_immediately():
     sent = {}
 
     class Resp:
+        def is_done(self):
+            return "modal" in sent or "msg" in sent
+
         async def send_modal(self, modal):
             sent["modal"] = modal
 
@@ -163,12 +167,10 @@ def test_neko_layout_embeds_and_buttons():
     assert e.title == "# 🎲 Tài Xỉu Inky - Nhà cái Châu Á"
     # Đếm ngược + xúc xắc ở tin riêng NGOÀI container như Neko gốc:
     # bảng chỉ có cách cược/trả thưởng, không field đếm ngược.
-    assert [f.name for f in e.fields] == [
-        "🏆 Tỉ lệ trả thưởng", "⚠️ Lưu ý"]
-    # Chữ bảng khớp logic trả tiền mẫu Neko: 1:1 và 1:10, không bậc x6-x150.
-    assert e.fields[0].value == ("• **Tài/Xỉu/Chẵn/Lẻ:** 1:1\n"
-                                 "• **Số cụ thể (3-18):** 1:10")
-    assert "x150" not in e.fields[0].value
+    # Board rút 3 dòng, tỉ lệ đầy đủ ở nút Chi tiết ephemeral.
+    assert e.fields == []
+    assert "x2" in e.description and "x11" in e.description
+    assert "x150" not in e.description
     assert "250,000" in e.description
     assert not e.footer.text  # không dòng footer mờ cuối bảng
     locked = neko.taixiu_embed(room, locked=True)
@@ -176,16 +178,15 @@ def test_neko_layout_embeds_and_buttons():
     assert "Đã hết 45 giây đặt cược" in locked.description
     be = games.baucua_embed(room)
     assert be.title.endswith("Bầu Cua Inky - Nhà cái Việt Nam")
-    assert [f.name for f in be.fields] == [
-        "🎲 Sáu con", "🏆 Trả thưởng", "⚠️ Lưu ý"]
+    assert be.fields == []  # board gọn, chi tiết ở nút Chi tiết
     assert not be.footer.text
     assert games.baucua_embed(room, locked=True).title.endswith(
         "Bầu Cua Inky - Đã khóa cược!")
     styles = [b.style for b in TaiXiuView(neko).items]
     assert styles[:4] == [discord.ButtonStyle.success] * 2 + \
         [discord.ButtonStyle.danger] * 2
-    assert all(s == discord.ButtonStyle.primary for s in styles[4:])
-    tx = TaiXiuView(neko).items
+    assert all(s == discord.ButtonStyle.primary for s in styles[4:20])
+    tx = TaiXiuView(neko).items[:20]
     rows = [b.row for b in tx]
     assert rows == [0]*4 + [1]*4 + [2]*4 + [3]*4 + [4]*4
     by_row = [[b.label for b in tx if b.row == r] for r in range(5)]
@@ -195,13 +196,14 @@ def test_neko_layout_embeds_and_buttons():
                       [f"Số {n}" for n in range(11, 15)],
                       [f"Số {n}" for n in range(15, 19)]]
     # Khoảng Tài/Xỉu vẫn ghi trong nội dung bảng.
-    assert "Tài (11-18)" in e.description
-    assert "Xỉu (3-10)" in e.description
+    assert "Tài** 11-18" in e.description
+    assert "Xỉu** 3-10" in e.description
     bc = BauCuaView(games).items
-    assert [b.label for b in bc] == ["Nai", "Bầu", "Gà", "Cá", "Cua", "Tôm"]
-    assert [b.row for b in bc] == [0, 0, 0, 1, 1, 1]
-    assert all(b.emoji for b in bc)
-    assert all(b.style == discord.ButtonStyle.primary for b in bc)
+    assert [b.label for b in bc] == ["Nai", "Bầu", "Gà", "Cá",
+                                     "Cua", "Tôm", "Chi tiết"]
+    assert [b.row for b in bc] == [0, 0, 0, 1, 1, 1, 2]
+    assert all(b.emoji for b in bc[:6])
+    assert all(b.style == discord.ButtonStyle.primary for b in bc[:6])
 
 
 def test_noitu_reaction_custom_tick_cross_retry_no_unicode():
@@ -1734,7 +1736,7 @@ def test_persistent_views_survive_restart_simulation():
     # Mọi view persistent đã đăng ký trong setup_hook + dynamic items
     import discord as _d
     from inky.cogs_games import DYNAMIC_ITEMS
-    assert len(DYNAMIC_ITEMS) == 14  # +5 Farm, +1 Blackjack chơi lại
+    assert len(DYNAMIC_ITEMS) == 16  # + bầu cua cược/legacy
     assert all(issubclass(c, _d.ui.DynamicItem) for c in DYNAMIC_ITEMS)
 
 
@@ -1913,8 +1915,8 @@ def test_boards_are_components_v2_containers():
     boards = {
         "help": (HelpView(), [1]),
         "rank": (RankView(neko), [1]),
-        "taixiu": (TaiXiuView(neko), [4, 4, 4, 4, 4]),
-        "baucua": (BauCuaView(games), [3, 3]),
+        "taixiu": (TaiXiuView(neko), [4, 4, 4, 4, 4, 1]),
+        "baucua": (BauCuaView(games), [3, 3, 1]),
         "lobby_ek": (LobbyView(games, "ek",
                                {"host": 1, "players": [1]}), [2, 2]),
         "lobby_spy": (LobbyView(games, "spy",

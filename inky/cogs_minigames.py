@@ -18,10 +18,11 @@ from discord.ext import commands
 
 from . import games_logic as gl, neko_logic as nk, util
 from .cogs_games import parse_amount
-from .common import (BoardView, CasinoBalButton, _btn_emoji,
-                     ack_interaction, board_kwargs, casino_rows,
-                     casino_summary_embed, casino_summary_view,
-                     send_room_summary)
+from .common import (BoardView, CasinoBalButton, CasinoDetailButton,
+                     _btn_emoji, ack_interaction, board_kwargs,
+                     casino_rows, casino_summary_embed,
+                     casino_summary_view, claim_response,
+                     reply_ephemeral, send_room_summary)
 
 BLUE = discord.Color.from_rgb(0, 168, 255)
 GREEN = discord.Color.from_rgb(46, 204, 113)
@@ -58,6 +59,7 @@ class Minigames(commands.Cog):
         self._locks: dict[str, asyncio.Lock] = {}
         self._room_locks: dict[int, asyncio.Lock] = {}
         self._settling: set[str] = set()
+        self._bet_lock = asyncio.Lock()  # serialize cược xóc đĩa
 
     # -- hạ tầng chung ----------------------------------------------------
     @property
@@ -734,10 +736,10 @@ class Minigames(commands.Cog):
                                 existing=existing, prepare=prepare)
 
     async def casino_reopen(self, interaction, kind):
-        """Nút Mở ván mới dưới tổng kết xóc đĩa (DynamicItem)."""
+        """Nút Mở ván mới dưới tổng kết xóc đĩa (DynamicItem).
+        CasinoNewButton đã ack ngay nên trả lời qua followup."""
         async def existing(text):
-            await interaction.response.send_message(
-                text, ephemeral=True)
+            await interaction.followup.send(text, ephemeral=True)
 
         async def prepare():
             await ack_interaction(interaction)
@@ -780,12 +782,17 @@ class Minigames(commands.Cog):
                     "bets": []}
             self.store.put("xocdia_rooms", room_id, room)
             msg = await send_board(view=XocDiaView(
-                self, board=self.xocdia_embed(room)))
+                self, board=self.xocdia_embed(room),
+                room_id=room_id))
             countdown = await channel.send(
                 f"Đếm ngược: {gl.XOCDIA_SECONDS} giây")
             coins = await channel.send(self._shake_frame())
+            # Đọc lại room kẻo ghi đè cược đã vào lúc gửi tin phụ;
+            # deadline tính từ lúc board đã lên kênh.
+            room = self.store.get("xocdia_rooms", room_id) or room
             room.update(message_id=msg.id, countdown_id=countdown.id,
-                        coins_id=coins.id)
+                        coins_id=coins.id,
+                        deadline=time.time() + gl.XOCDIA_SECONDS)
             self.store.put("xocdia_rooms", room_id, room)
             self._schedule(f"xd:{room_id}",
                            self._xocdia_countdown(room_id))
@@ -797,23 +804,15 @@ class Minigames(commands.Cog):
                 description="Đã hết thời gian đặt cược. "
                             "Đang mở đĩa...",
                 color=BLUE)
-        e = discord.Embed(
+        # Board 3 dòng, tỉ lệ/lưu ý ở nút Chi tiết.
+        return discord.Embed(
             title="# 🪙 Xóc Đĩa Inky - 4 đồng xu đỏ/trắng",
-            description="Chọn cửa bên dưới rồi nhập số $ muốn "
-                        f"cược!\nTối đa **{gl.MINI_MAX_BET:,}** "
-                        f"{self.gold()} / cửa.",
+            description="Chọn cửa bên dưới rồi nhập $ cược • "
+                        f"Tối đa **{gl.MINI_MAX_BET:,}** "
+                        f"{self.gold()}/cửa\n"
+                        "**Chẵn/Lẻ** x2 • **3 Đỏ/Trắng** x3 • "
+                        "**4 Đỏ/Trắng** x15",
             color=BLUE)
-        e.add_field(
-            name="🏆 Trả thưởng",
-            value="**Chẵn/Lẻ** 1:1 • **3 Đỏ/3 Trắng** x3 • "
-                  "**4 Đỏ/4 Trắng** x15",
-            inline=False)
-        e.add_field(
-            name="⚠️ Lưu ý",
-            value="Không spam bấm nút để tránh lập form làm độn "
-                  "tiền cược!",
-            inline=False)
-        return e
 
     def xocdia_room_by_message(self, message_id):
         for room in self.store.list_all("xocdia_rooms"):
@@ -822,34 +821,43 @@ class Minigames(commands.Cog):
         return None
 
     async def place_xocdia_bet(self, interaction, room_id, choice, raw):
-        room = self.store.get("xocdia_rooms", room_id)
-        if not room or room.get("status") != "open" \
-                or time.time() >= room["deadline"]:
-            return await interaction.response.send_message(
-                "Phòng này khóa cược rồi.", ephemeral=True)
-        user = self._user(interaction.user.id)
-        amount, error = parse_amount(raw, nk.gold_of(user),
-                                     gl.MINI_MAX_BET)
-        if error:
-            return await interaction.response.send_message(
-                error, ephemeral=True)
-        nk.add_gold(user, -amount)
-        self._save(user)
-        bets = room.get("bets", [])
-        for bet in bets:
-            if bet["user_id"] == interaction.user.id \
-                    and bet["choice"] == choice:
-                bet["amount"] += amount
-                break
-        else:
-            bets.append({"user_id": interaction.user.id,
-                         "choice": choice, "amount": amount})
-        room["bets"] = bets
-        self.store.put("xocdia_rooms", room_id, room)
-        await interaction.response.send_message(
+        # Ack ngay khi submit trước đọc/ghi store; dispatch trùng
+        # dừng, lock serialize cược song song khỏi mất bet.
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
+        async with self._bet_lock:
+            room = self.store.get("xocdia_rooms", room_id)
+            if not room or room.get("status") != "open" \
+                    or time.time() >= room["deadline"]:
+                return await reply_ephemeral(
+                    interaction, "Ván xóc đĩa này đã kết thúc/"
+                    "khóa cược rồi, chưa trừ đồng nào. Bấm "
+                    "**Mở ván mới** dưới tổng kết hoặc gõ "
+                    "`iyxocdia` nhé.")
+            user = self._user(interaction.user.id)
+            amount, error = parse_amount(raw, nk.gold_of(user),
+                                         gl.MINI_MAX_BET)
+            if error:
+                return await reply_ephemeral(interaction, error)
+            nk.add_gold(user, -amount)
+            bets = room.get("bets", [])
+            for bet in bets:
+                if bet["user_id"] == interaction.user.id \
+                        and bet["choice"] == choice:
+                    bet["amount"] += amount
+                    break
+            else:
+                bets.append({"user_id": interaction.user.id,
+                             "choice": choice, "amount": amount})
+            room["bets"] = bets
+            self.store.put_many([
+                ("users", str(interaction.user.id), user),
+                ("xocdia_rooms", room_id, room)])
+        await reply_ephemeral(
+            interaction,
             f"{self.em('yan10_tick', interaction.guild) or '✅'} "
             f"Đã cược **{amount:,}** {self.gold(interaction.guild)} "
-            f"vào **{gl.XOCDIA_LABELS[choice]}**.", ephemeral=True)
+            f"vào **{gl.XOCDIA_LABELS[choice]}**.")
 
     async def _ensure_xocdia_msgs(self, room, channel):
         found = {}
@@ -959,6 +967,7 @@ class Minigames(commands.Cog):
                     msg = await channel.fetch_message(room["message_id"])
                     await msg.edit(**board_kwargs(XocDiaView(
                         self, disabled=True,
+                        room_id=room.get("_id"),
                         board=self.xocdia_embed(room, locked=True))))
                 except discord.HTTPException:
                     pass
@@ -1708,40 +1717,124 @@ class XocDiaModal(discord.ui.Modal):
                                         self.choice, self.amount.value)
 
 
+class XocDiaBetButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_xocdia_bet:(?P<room>[A-Za-z0-9_-]+):"
+                 r"(?P<choice>chan|le|do3|trang3|do4|trang4)"):
+    """Nút cược xóc đĩa board mới: room_id trong custom_id, modal
+    ngay không đọc store; board cũ inky_xocdia:<cửa> vẫn do
+    XocDiaView persistent nhận."""
+
+    def __init__(self, room_id, choice, label, style,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style, disabled=disabled,
+            custom_id=f"inky_xocdia_bet:{room_id}:{choice}"))
+        self.room_id, self.choice = room_id, choice
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["room"], match["choice"], item.label,
+                   item.style, item.disabled)
+
+    async def callback(self, interaction):
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return
+            cog = interaction.client.get_cog("Minigames")
+            if cog is None:
+                return await interaction.response.send_message(
+                    "Bot chưa sẵn sàng, bấm lại sau nhé.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                XocDiaModal(cog, self.room_id, self.choice))
+
+
+class XocDiaLegacyBetButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_xocdia:(?P<choice>chan|le|do3|trang3|"
+                 r"do4|trang4)"):
+    """Nút xóc đĩa board cũ sau restart: ván mở -> modal, ván
+    kết thúc -> ephemeral rõ thay interaction failed."""
+
+    def __init__(self, choice, label="Cược", style=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, style=style or discord.ButtonStyle.primary,
+            disabled=disabled, custom_id=f"inky_xocdia:{choice}"))
+        self.choice = choice
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["choice"], item.label, item.style,
+                   item.disabled)
+
+    async def callback(self, interaction):
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return
+            cog = interaction.client.get_cog("Minigames")
+            room = cog.xocdia_room_by_message(
+                interaction.message.id) \
+                if cog and interaction.message else None
+            if not room or room.get("status") != "open" \
+                    or time.time() >= room["deadline"]:
+                return await interaction.response.send_message(
+                    "Ván xóc đĩa này đã kết thúc/khóa cược rồi, "
+                    "chưa trừ đồng nào. Bấm **Mở ván mới** dưới "
+                    "tổng kết hoặc gõ `iyxocdia` nhé.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                XocDiaModal(cog, room["_id"], self.choice))
+
+
 class XocDiaView(BoardView):
     """6 nút cửa xóc đĩa TRONG container, persistent custom_id cố
     định (đăng ký add_view trong setup_hook như bầu cua)."""
 
-    def __init__(self, cog, disabled=False, board=None):
+    def __init__(self, cog, disabled=False, board=None,
+                 room_id=None):
         super().__init__(timeout=None)
         self.cog = cog
         styles = {"chan": discord.ButtonStyle.success,
                   "le": discord.ButtonStyle.danger}
-        grouped = [[], []]
+        grouped = [[], [], []]
         for i, choice in enumerate(gl.XOCDIA_CHOICES):
             emoji = {"chan": "🔴⚪", "le": "⚪🔴", "do3": "🔴",
                      "trang3": "⚪", "do4": "🔴", "trang4": "⚪"}[choice]
-            button = discord.ui.Button(
-                label=f"{emoji} {gl.XOCDIA_LABELS[choice]}",
-                style=styles.get(choice, discord.ButtonStyle.primary),
-                custom_id=f"inky_xocdia:{choice}",
-                row=i // 3, disabled=disabled)
-            button.callback = self._make(choice)
+            label = f"{emoji} {gl.XOCDIA_LABELS[choice]}"
+            style = styles.get(choice, discord.ButtonStyle.primary)
+            if room_id:
+                button = XocDiaBetButton(room_id, choice, label,
+                                         style, disabled=disabled)
+                button.item.row = i // 3
+            else:
+                button = discord.ui.Button(
+                    label=label, style=style,
+                    custom_id=f"inky_xocdia:{choice}",
+                    row=i // 3, disabled=disabled)
+                button.callback = self._make(choice)
             grouped[i // 3].append(button)
+        detail = CasinoDetailButton("xocdia", disabled=disabled)
+        detail.item.row = 2
+        grouped[2].append(detail)
         self.set_board(board, text=None if board else
                        "# 🪙 Xóc Đĩa Inky",
                        accent=BLUE, rows=grouped)
 
     def _make(self, choice):
         async def callback(interaction):
-            room = self.cog.xocdia_room_by_message(
-                interaction.message.id)
-            if not room or room.get("status") != "open" \
-                    or time.time() >= room["deadline"]:
-                return await interaction.response.send_message(
-                    "Phòng này khóa cược rồi.", ephemeral=True)
-            await interaction.response.send_modal(
-                XocDiaModal(self.cog, room["_id"], choice))
+            async with claim_response(interaction) as claimed:
+                if not claimed:
+                    return
+                room = self.cog.xocdia_room_by_message(
+                    interaction.message.id)
+                if not room or room.get("status") != "open" \
+                        or time.time() >= room["deadline"]:
+                    return await interaction.response.send_message(
+                        "Phòng này khóa cược rồi.", ephemeral=True)
+                await interaction.response.send_modal(
+                    XocDiaModal(self.cog, room["_id"], choice))
         return callback
 
 
@@ -1900,5 +1993,6 @@ class CaroView(BoardView):
                        accent=cog.caro_accent(game), rows=rows)
 
 
-MINI_DYNAMIC_ITEMS = (CrashCashButton, HiloButton,
+MINI_DYNAMIC_ITEMS = (XocDiaBetButton, XocDiaLegacyBetButton,
+                      CrashCashButton, HiloButton,
                       CaroCellButton, CaroActionButton)

@@ -33,6 +33,15 @@ class MemoryStore:
     def delete(self, coll: str, key: str) -> None:
         self.data.get(coll, {}).pop(str(key), None)
 
+    def put_many(self, docs) -> None:
+        """Ghi nhiều document một lượt: trừ tiền người chơi + ghi
+        cược vào phòng cùng một lần persist, crash giữa chừng
+        không còn cảnh đã trừ $ mà cược biến mất (hoặc ngược lại)."""
+        for coll, key, doc in docs:
+            stored = copy.deepcopy(doc)
+            stored["_id"] = str(key)
+            self.data.setdefault(coll, {})[str(key)] = stored
+
     def list_all(self, coll: str) -> list[dict]:
         return [copy.deepcopy(d) for d in self.data.get(coll, {}).values()]
 
@@ -93,6 +102,11 @@ class JsonFileStore(MemoryStore):
             super().delete(coll, key)
             self._persist()
 
+    def put_many(self, docs):
+        with self._lock:
+            MemoryStore.put_many(self, docs)
+            self._persist()
+
 
 class MongoStore(MemoryStore):
     """Cùng giao diện, backed bởi MongoDB (pymongo đồng bộ, tải nhỏ)."""
@@ -117,6 +131,10 @@ class MongoStore(MemoryStore):
 
     def list_all(self, coll):
         return list(self.db[coll].find())
+
+    def put_many(self, docs):
+        for coll, key, doc in docs:
+            self.put(coll, key, doc)
 
 
 def default_store_path() -> Path:

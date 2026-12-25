@@ -13,9 +13,10 @@ import discord
 from discord.ext import commands
 
 from . import cards, games_logic as gl, neko_logic as nk, util
-from .common import (BoardView, CasinoBalButton, ack_interaction,
-                     board_kwargs, casino_rows, casino_summary_embed,
-                     casino_summary_view, embed,
+from .common import (BoardView, CasinoBalButton, CasinoDetailButton,
+                     ack_interaction, board_kwargs, casino_rows,
+                     casino_summary_embed, casino_summary_view,
+                     claim_response, embed, reply_ephemeral,
                      send_room_summary, text_board)
 
 BLUE = discord.Color.from_rgb(125, 211, 252)
@@ -140,6 +141,7 @@ class Games(commands.Cog):
         self._lixi_locks: dict[str, asyncio.Lock] = {}
         self._room_open_locks: dict[int, asyncio.Lock] = {}
         self._settling: set[str] = set()  # phòng đang chốt, chống chạy đôi
+        self._bet_lock = asyncio.Lock()  # serialize cược bầu cua
         self._restored = False
         self._ww = _StateDict(self, "ww")    # ma sói đang chạy theo kênh
         self._spy = _StateDict(self, "spy")
@@ -374,10 +376,10 @@ class Games(commands.Cog):
                                 existing=existing, prepare=prepare)
 
     async def casino_reopen(self, interaction, kind):
-        """Nút Mở ván mới dưới tổng kết bầu cua (DynamicItem)."""
+        """Nút Mở ván mới dưới tổng kết bầu cua (DynamicItem).
+        CasinoNewButton đã ack ngay nên trả lời qua followup."""
         async def existing(text):
-            await interaction.response.send_message(
-                text, ephemeral=True)
+            await interaction.followup.send(text, ephemeral=True)
 
         async def prepare():
             await ack_interaction(interaction)
@@ -422,12 +424,18 @@ class Games(commands.Cog):
             # Mẫu Neko: nút 6 con TRONG container; đếm ngược + 3 GIF
             # bc/bc1 jumbo ở tin riêng NGOÀI bảng.
             msg = await send_board(view=BauCuaView(
-                self, guild, board=self.baucua_embed(room, guild)))
+                self, guild, board=self.baucua_embed(room, guild),
+                room_id=room_id))
             countdown = await channel.send(
                 f"Đếm ngược: {gl.BAUCUA_SECONDS} giây")
             dice_msg = await channel.send(self._baucua_shake(guild))
+            # Đọc lại room: cược qua nút DynamicItem trong lúc gửi
+            # tin phụ không bị bản room cũ ghi đè mất; deadline
+            # tính từ lúc board đã lên kênh.
+            room = self.store.get("baucua_rooms", room_id) or room
             room.update(message_id=msg.id, countdown_id=countdown.id,
-                        dice_id=dice_msg.id)
+                        dice_id=dice_msg.id,
+                        deadline=time.time() + gl.BAUCUA_SECONDS)
             self.store.put("baucua_rooms", room_id, room)
             self._schedule(f"bc:{room_id}",
                            self._baucua_countdown(room_id))
@@ -450,25 +458,13 @@ class Games(commands.Cog):
         faces = " ".join(
             f"{self.em('yan12_' + c, guild)} **{gl.BAUCUA_LABELS[c]}**"
             for c in gl.BAUCUA)
-        e = discord.Embed(
+        # Board 3 dòng, tỉ lệ/lưu ý ở nút Chi tiết.
+        return discord.Embed(
             title=f"# {cua}Bầu Cua Inky - Nhà cái Việt Nam",
-            description="Chọn con bên dưới rồi nhập số $ muốn "
-                        "cược!\n"
+            description="Chọn con bên dưới rồi nhập $ cược • "
                         f"Tối đa **{gl.BAUCUA_MAX_BET:,}** "
-                        f"{self.gold(guild)} / con.",
+                        f"{self.gold(guild)}/con\n{faces}",
             color=TX_BLUE)
-        e.add_field(name="🎲 Sáu con", value=faces, inline=False)
-        e.add_field(
-            name="🏆 Trả thưởng",
-            value="Trúng **1/2/3** con nhận lại tiền cược "
-                  "+ **1/2/3 lần** tiền cược.",
-            inline=False)
-        e.add_field(
-            name="⚠️ Lưu ý",
-            value="Không spam bấm nút để tránh lập form làm độn "
-                  "tiền cược!",
-            inline=False)
-        return e
 
     def baucua_room_by_message(self, message_id):
         for room in self.store.list_all("baucua_rooms"):
@@ -477,35 +473,45 @@ class Games(commands.Cog):
         return None
 
     async def place_baucua_bet(self, interaction, room_id, choice, raw):
-        room = self.store.get("baucua_rooms", room_id)
-        if not room or room.get("status") != "open" \
-                or time.time() >= room["deadline"]:
-            return await interaction.response.send_message(
-                "Phòng này khóa cược rồi.", ephemeral=True)
-        user = self._user(interaction.user.id)
-        amount, error = parse_amount(raw, nk.gold_of(user),
-                                     gl.BAUCUA_MAX_BET)
-        if error:
-            return await interaction.response.send_message(error,
-                                                           ephemeral=True)
-        nk.add_gold(user, -amount)
-        self._save(user)
-        bets = room.get("bets", [])
-        for bet in bets:
-            if bet["user_id"] == interaction.user.id \
-                    and bet["choice"] == choice:
-                bet["amount"] += amount
-                break
-        else:
-            bets.append({"user_id": interaction.user.id, "choice": choice,
-                         "amount": amount})
-        room["bets"] = bets
-        self.store.put("baucua_rooms", room_id, room)
-        await interaction.response.send_message(
+        # Ack ngay khi submit, trước đọc/ghi store; ack False là
+        # dispatch trùng, dừng chống trừ đôi. Lock serialize cược
+        # song song khỏi ghi đè bet đã trừ tiền.
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
+        async with self._bet_lock:
+            room = self.store.get("baucua_rooms", room_id)
+            if not room or room.get("status") != "open" \
+                    or time.time() >= room["deadline"]:
+                return await reply_ephemeral(
+                    interaction, "Ván bầu cua này đã kết thúc/"
+                    "khóa cược rồi, chưa trừ đồng nào. Bấm "
+                    "**Mở ván mới** dưới tổng kết hoặc gõ "
+                    "`iybaucua` nhé.")
+            user = self._user(interaction.user.id)
+            amount, error = parse_amount(raw, nk.gold_of(user),
+                                         gl.BAUCUA_MAX_BET)
+            if error:
+                return await reply_ephemeral(interaction, error)
+            nk.add_gold(user, -amount)
+            bets = room.get("bets", [])
+            for bet in bets:
+                if bet["user_id"] == interaction.user.id \
+                        and bet["choice"] == choice:
+                    bet["amount"] += amount
+                    break
+            else:
+                bets.append({"user_id": interaction.user.id,
+                             "choice": choice, "amount": amount})
+            room["bets"] = bets
+            self.store.put_many([
+                ("users", str(interaction.user.id), user),
+                ("baucua_rooms", room_id, room)])
+        await reply_ephemeral(
+            interaction,
             f"{self.em('yan10_tick', interaction.guild)} Đã cược "
             f"**{amount:,}** {self.gold(interaction.guild)} vào "
             f"{self.em('yan12_' + choice, interaction.guild)} "
-            f"**{gl.BAUCUA_LABELS[choice]}**.", ephemeral=True)
+            f"**{gl.BAUCUA_LABELS[choice]}**.")
 
     async def _ensure_baucua_msgs(self, room, channel):
         """Đảm bảo đủ 2 tin ngoài bảng: đếm ngược + GIF bc/bc1 jumbo.
@@ -611,6 +617,7 @@ class Games(commands.Cog):
                     msg = await channel.fetch_message(room["message_id"])
                     await msg.edit(**board_kwargs(BauCuaView(
                         self, channel.guild, disabled=True,
+                        room_id=room.get("_id"),
                         board=self.baucua_embed(room, channel.guild,
                                                 locked=True))))
                 except discord.HTTPException:
@@ -3676,37 +3683,123 @@ class BauCuaModal(discord.ui.Modal):
                                         self.choice, self.amount.value)
 
 
+class BauCuaBetButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"inky_baucua_bet:(?P<room>[A-Za-z0-9_-]+):"
+                 r"(?P<choice>nai|bau|ga|ca|cua|tom)"):
+    """Nút cược bầu cua board mới: room_id trong custom_id, mở
+    modal ngay không đọc store; khóa/hết hạn kiểm lúc submit.
+    Board cũ yan5_baucua:<con> vẫn do BauCuaView persistent nhận."""
+
+    def __init__(self, room_id, choice, label, emoji=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, emoji=emoji,
+            style=discord.ButtonStyle.primary, disabled=disabled,
+            custom_id=f"inky_baucua_bet:{room_id}:{choice}"))
+        self.room_id, self.choice = room_id, choice
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["room"], match["choice"], item.label,
+                   item.emoji, item.disabled)
+
+    async def callback(self, interaction):
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return
+            cog = interaction.client.get_cog("Games")
+            if cog is None:
+                return await interaction.response.send_message(
+                    "Bot chưa sẵn sàng, bấm lại sau nhé.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                BauCuaModal(cog, self.room_id, self.choice))
+
+
+class BauCuaLegacyBetButton(
+        discord.ui.DynamicItem[discord.ui.Button],
+        template=r"yan5_baucua:(?P<choice>nai|bau|ga|ca|cua|tom)"):
+    """Nút bầu cua board cũ sau restart (custom_id không room_id):
+    ván mở -> modal, ván kết thúc -> ephemeral rõ."""
+
+    def __init__(self, choice, label="Cược", emoji=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, emoji=emoji,
+            style=discord.ButtonStyle.primary, disabled=disabled,
+            custom_id=f"yan5_baucua:{choice}"))
+        self.choice = choice
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["choice"], item.label, item.emoji,
+                   item.disabled)
+
+    async def callback(self, interaction):
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return
+            cog = interaction.client.get_cog("Games")
+            room = cog.baucua_room_by_message(
+                interaction.message.id) \
+                if cog and interaction.message else None
+            if not room or room.get("status") != "open" \
+                    or time.time() >= room["deadline"]:
+                return await interaction.response.send_message(
+                    "Ván bầu cua này đã kết thúc/khóa cược rồi, "
+                    "chưa trừ đồng nào. Bấm **Mở ván mới** dưới "
+                    "tổng kết hoặc gõ `iybaucua` nhé.",
+                    ephemeral=True)
+            await interaction.response.send_modal(
+                BauCuaModal(cog, room["_id"], self.choice))
+
+
 class BauCuaView(BoardView):
     """6 nút Nai Bầu Gà Cá Cua Tôm TRONG Container, persistent."""
 
-    def __init__(self, cog, guild=None, disabled=False, board=None):
+    def __init__(self, cog, guild=None, disabled=False, board=None,
+                 room_id=None):
         super().__init__(timeout=None)
         self.cog = cog
-        grouped = [[], []]
+        grouped = [[], [], []]
         for i, choice in enumerate(gl.BAUCUA):
             raw = cog.em("yan12_" + choice, guild)
             emoji = discord.PartialEmoji.from_str(raw) \
                 if raw.startswith("<") else raw
-            button = discord.ui.Button(
-                label=gl.BAUCUA_LABELS[choice], emoji=emoji,
-                style=discord.ButtonStyle.primary,
-                custom_id=f"yan5_baucua:{choice}",
-                row=i // 3, disabled=disabled)
-            button.callback = self._make(choice)
+            if room_id:
+                button = BauCuaBetButton(
+                    room_id, choice, gl.BAUCUA_LABELS[choice],
+                    emoji=emoji, disabled=disabled)
+                button.item.row = i // 3
+            else:
+                button = discord.ui.Button(
+                    label=gl.BAUCUA_LABELS[choice], emoji=emoji,
+                    style=discord.ButtonStyle.primary,
+                    custom_id=f"yan5_baucua:{choice}",
+                    row=i // 3, disabled=disabled)
+                button.callback = self._make(choice)
             grouped[i // 3].append(button)
+        detail = CasinoDetailButton("baucua", disabled=disabled)
+        detail.item.row = 2
+        grouped[2].append(detail)
         self.set_board(board, text=None if board else
                        "# 🦀 Bầu Cua Inky - Nhà cái Việt Nam",
                        accent=TX_BLUE, rows=grouped)
 
     def _make(self, choice):
         async def callback(interaction):
-            room = self.cog.baucua_room_by_message(interaction.message.id)
-            if not room or room.get("status") != "open" \
-                    or time.time() >= room["deadline"]:
-                return await interaction.response.send_message(
-                    "Phòng này khóa cược rồi.", ephemeral=True)
-            await interaction.response.send_modal(
-                BauCuaModal(self.cog, room["_id"], choice))
+            async with claim_response(interaction) as claimed:
+                if not claimed:
+                    return
+                room = self.cog.baucua_room_by_message(
+                    interaction.message.id)
+                if not room or room.get("status") != "open" \
+                        or time.time() >= room["deadline"]:
+                    return await interaction.response.send_message(
+                        "Phòng này khóa cược rồi.", ephemeral=True)
+                await interaction.response.send_modal(
+                    BauCuaModal(self.cog, room["_id"], choice))
         return callback
 
 
@@ -4811,7 +4904,9 @@ class MineCashButton(
             await _mine_callback_error(interaction, exc)
 
 
-DYNAMIC_ITEMS = (BjAgainButton, SpyVoteButton, WwTargetSelect,
+DYNAMIC_ITEMS = (BauCuaBetButton, BauCuaLegacyBetButton,
+                 BjAgainButton, SpyVoteButton,
+                 WwTargetSelect,
                  WwRolePickButton,
                  EkPlaySelect, EkTargetSelect, MineCellButton,
                  MineCashButton, FarmHelpButton, FarmButton,
