@@ -1,5 +1,5 @@
 """Chọn đồ bằng select kiểu help (shop/kho/cá/săn) + xác nhận
-Mua/Hủy + giới hạn /goiy 5 lần/ngày giờ VN."""
+Mua/Hủy + /goiy owner vô hạn, người khác 5 lần/ngày, cooldown 2 giây."""
 import asyncio
 import random
 from types import SimpleNamespace
@@ -32,6 +32,7 @@ def make(cls, gold=200_000, emoji_app=None):
     cog.rng = random.Random(3)
     cog._locks = {}
     cog._goiy_locks = {}
+    cog._goiy_until = {}
     return cog, store
 
 
@@ -299,56 +300,105 @@ def test_shop_board_custom_ids_unique():
         assert len(ids) == len(set(ids)), ids
 
 
-# -- /goiy tối đa 5 lần/ngày -------------------------------------------
-def test_goiy_limit_5_per_day_errors_free_reset():
-    cog, store = make(Neko)
-    # Lỗi cú pháp + cụt đường không trừ lượt.
-    assert cog._goiy_use(7, "hai từ", today="2026-12-25")[2] == "syntax"
-    assert cog._goiy_use(7, "123", today="2026-12-25")[2] == "syntax"
-    assert cog._goiy_use(7, "xyzabc", today="2026-12-25")[2] == "noword"
-    assert "goiy" not in store.user(7)
+# -- /goiy: owner vô hạn, người khác 5 lần/ngày ------------------------
+OWNER_ID = 1377196723998556271
 
+
+def test_goiy_owner_unlimited_others_limit_5():
+    cog, store = make(Neko)
+    # Lỗi cú pháp + cụt đường không kích hoạt cooldown/trừ lượt.
+    for uid in (OWNER_ID, 7):
+        assert cog._goiy_use(uid, "hai từ", today="2026-12-25",
+                             now=100)[2] == "syntax"
+        assert cog._goiy_use(uid, "xyzabc", today="2026-12-25",
+                             now=100)[2] == "noword"
+
+    # Owner dữ liệu cũ đã dùng hết 5 hôm nay: dùng tiếp ngay,
+    # count bị xóa, seen cũ vẫn giữ để tránh lặp từ.
+    owner = store.user(OWNER_ID)
+    owner["goiy"] = {"date": "2026-12-25", "count": 5,
+                     "seen": {"cá": ["cá sộp"]}}
+    store.save_user(owner)
+    words = []
+    for i in range(10):
+        word, left, error = cog._goiy_use(
+            OWNER_ID, "cá", today="2026-12-25", now=100 + i * 2.1)
+        assert word and left is None and error is None
+        words.append(word)
+    assert len(set(words)) == 10 and "cá sộp" not in words
+    state = store.user(OWNER_ID)["goiy"]
+    assert "count" not in state and len(state["seen"]["cá"]) == 11
+    # Owner vẫn cooldown chống spam 2 giây.
+    word, wait, error = cog._goiy_use(
+        OWNER_ID, "cá", today="2026-12-25", now=100 + 9 * 2.1 + 0.5)
+    assert word is None and error == "cooldown" and 0 < wait <= 2
+
+    # Người khác: đúng 5 lần, còn X/5 giảm dần, lần 6 chặn limit.
     lefts = []
-    for _ in range(5):
-        word, left, error = cog._goiy_use(7, "cá",
-                                          today="2026-12-25")
+    for i in range(5):
+        word, left, error = cog._goiy_use(
+            7, "cá", today="2026-12-25", now=200 + i * 2.1)
         assert word and error is None
         lefts.append(left)
     assert lefts == [4, 3, 2, 1, 0]
-    # Lần 6 chặn, đếm persistent trong user doc.
-    assert cog._goiy_use(7, "cá", today="2026-12-25") == \
-        (None, 0, "limit")
-    state = store.user(7)["goiy"]
-    assert state["date"] == "2026-12-25" and state["count"] == 5
-    # 5 lượt cùng âm cá: nhớ đủ 5 từ đã gợi ý, không lặp.
-    assert len(state["seen"]["cá"]) == 5
-    assert len(set(state["seen"]["cá"])) == 5
-    # Người khác không chung lượt; qua ngày reset.
-    assert cog._goiy_use(8, "cá", today="2026-12-25")[1] == 4
-    assert cog._goiy_use(7, "cá", today="2026-12-26")[1] == 4
+    assert cog._goiy_use(7, "cá", today="2026-12-25",
+                         now=200 + 5 * 2.1) == (None, 0, "limit")
+    assert store.user(7)["goiy"]["count"] == 5
+    # Qua ngày người khác reset lượt + seen.
+    word, left, error = cog._goiy_use(
+        7, "cá", today="2026-12-26", now=300)
+    assert word and left == 4 and error is None
+    assert len(store.user(7)["goiy"]["seen"]["cá"]) == 1
+
+    # Help công khai giữ 5 lần/ngày, không quảng bá owner vô hạn.
+    from inky.bot import HELP_CATEGORIES
+    help_text = "\n".join(body for *_x, body in HELP_CATEGORIES)
+    assert "tối đa 5 lần/ngày" in help_text
+    assert "không giới hạn" not in help_text
+    assert "5 lần/ngày" in Neko.goiy.description
+    assert "không giới hạn" not in Neko.goiy.description
 
 
-def test_goiy_command_spam_race_and_messages():
+def test_goiy_command_messages_owner_vs_others():
     cog, store = make(Neko)
     sent = []
 
     class Ctx:
-        author = MEMBER
         interaction = None
+
+        def __init__(self, uid):
+            self.author = SimpleNamespace(id=uid)
 
         async def send(self, msg, ephemeral=False):
             sent.append(msg)
 
+    # Owner: không hiện còn lượt.
+    asyncio.run(Neko.goiy.callback(cog, Ctx(OWNER_ID), "cá"))
+    assert sent[-1].startswith("Âm **cá**:") and "/5" not in sent[-1]
+    # Người khác: hiện Còn 4/5.
+    asyncio.run(Neko.goiy.callback(cog, Ctx(7), "cá"))
+    assert "Còn 4/5 lượt gợi ý hôm nay." in sent[-1]
+    # Spam song song người khác: 1 qua (đã dùng 1, còn 3/5),
+    # còn lại cooldown, không vượt trần/đếm đôi.
+    sent.clear()
+    cog._goiy_until.pop(7, None)
+
     async def run_all():
         await asyncio.gather(*[
-            Neko.goiy.callback(cog, Ctx(), "cá") for _ in range(10)])
+            Neko.goiy.callback(cog, Ctx(7), "cá") for _ in range(10)])
 
     asyncio.run(run_all())
-    ok = [m for m in sent if "lượt gợi ý hôm nay" in m
-          and "Còn" in m]
-    blocked = [m for m in sent if m.startswith("Hết 5 lượt")]
-    assert len(ok) == 5 and len(blocked) == 5
-    assert store.user(7)["goiy"]["count"] == 5
+    ok = [m for m in sent if "Còn 3/5" in m]
+    cooling = [m for m in sent if m.startswith("Chờ ")]
+    assert len(ok) == 1 and len(cooling) == 9
+    assert store.user(7)["goiy"]["count"] == 2
+    # Hết lượt: tin báo reset rõ.
+    user = store.user(7)
+    user["goiy"]["count"] = 5
+    store.save_user(user)
+    cog._goiy_until.pop(7, None)
+    asyncio.run(Neko.goiy.callback(cog, Ctx(7), "cá"))
+    assert sent[-1].startswith("Hết 5 lượt gợi ý hôm nay rồi")
 
 
 # -- Pet đổi qua lại giữ stats từng loài + migrate dữ liệu cũ ----------
@@ -479,22 +529,24 @@ def test_fish_hunt_shop_price_once_distinct_icons():
 def test_goiy_same_syllable_no_repeat_words():
     cog, store = make(Neko)
     words = []
-    for _ in range(3):
-        word, left, error = cog._goiy_use(7, "cá",
-                                           today="2026-12-25")
+    for i in range(3):
+        word, _wait, error = cog._goiy_use(
+            7, "cá", today="2026-12-25", now=i * 2.1)
         assert error is None and word
         words.append(word)
-    # 3 lượt cùng âm cá ra 3 từ khác nhau, vẫn trừ đủ 3 lượt.
+    # 3 lần cùng âm cá ra 3 từ khác nhau, người thường còn 2/5.
     assert len(set(words)) == 3, words
-    assert left == 2
+    assert _wait == 2
     assert store.user(7)["goiy"]["seen"]["cá"] == words
     # Âm khác không bị seen của âm cá chặn; người khác riêng seen.
-    word2, _l, error = cog._goiy_use(7, "bánh", today="2026-12-25")
+    word2, _l, error = cog._goiy_use(7, "bánh", today="2026-12-25",
+                                     now=10)
     assert error is None and word2.startswith("bánh")
-    word3, _l, error = cog._goiy_use(8, "cá", today="2026-12-25")
+    word3, _l, error = cog._goiy_use(8, "cá", today="2026-12-25",
+                                     now=10)
     assert error is None and word3
     # Qua ngày seen reset theo state mới.
-    cog._goiy_use(7, "cá", today="2026-12-26")
+    cog._goiy_use(7, "cá", today="2026-12-26", now=20)
     assert len(store.user(7)["goiy"]["seen"]["cá"]) == 1
 
 

@@ -7,6 +7,7 @@ khi khởi động và in đúng cú pháp <:tên:id> / <a:tên:id>.
 """
 import asyncio
 import io
+import math
 import os
 import random
 import time
@@ -675,8 +676,9 @@ class Neko(commands.Cog):
         self._stop_until: dict[int, float] = {}  # chống spam stop! đổi ván
         # Chống spam nhắc sai âm đầu: (kênh, người, âm chờ) -> mốc hết chờ
         self._wrong_start_until: dict[tuple, float] = {}
-        # Khóa đếm lượt /goiy theo người, chống gõ spam race đếm đôi.
+        # Khóa /goiy theo người + cooldown chống spam nhẹ 2 giây.
         self._goiy_locks: dict[int, asyncio.Lock] = {}
+        self._goiy_until: dict[int, float] = {}
         # Serialize đặt cược tài xỉu: hai submit song song cùng
         # đọc room/user rồi ghi đè nhau từng làm mất cược đã trừ $.
         self._bet_lock = asyncio.Lock()
@@ -1553,72 +1555,102 @@ class Neko(commands.Cog):
             await ctx.send("Chưa có ván nối từ nào ở kênh này. "
                            "Gõ `/noitu start` để mở ván nhé.")
 
+    GOIY_COOLDOWN = 2.0
     GOIY_DAILY_LIMIT = 5
 
-    def _goiy_use(self, uid, syllable, today=None):
-        """Một lượt gợi ý nối từ, tối đa 5/người/ngày (giờ VN,
-        reset 00:00 Asia/Saigon), đếm trong user doc nên restart
-        không reset. Trả (word, còn_lại, lỗi): lỗi 'syntax' âm
-        không hợp lệ / 'noword' cụt đường / 'limit' hết lượt —
-        hai lỗi đầu không trừ lượt, chỉ gợi ý thành công mới đếm."""
+    def _goiy_use(self, uid, syllable, today=None, now=None):
+        """Gợi ý nối từ: owner vô hạn, người khác tối đa
+        5/người/ngày (giờ VN, reset 00:00 Asia/Saigon).
+
+        Cooldown chống spam 2 giây/người sau mỗi gợi ý thành công
+        áp dụng cả owner. ``seen`` theo ngày để ưu tiên từ chưa
+        gợi ý cho cùng người + âm; hết từ mới mới lặp từ cũ.
+        ``count`` cũ của owner bị bỏ qua/xóa nên đã dùng hết 5 hôm
+        nay vẫn dùng tiếp ngay sau deploy. Trả (word, còn_lại
+        hoặc chờ cooldown, lỗi); owner còn_lại=None."""
         syllable = noi_tu.normalize(syllable)
         if not syllable or " " in syllable \
                 or not syllable.replace("-", "").isalpha():
             return None, None, "syntax"
+        now = time.monotonic() if now is None else now
+        until_map = getattr(self, "_goiy_until", None)
+        if until_map is None:
+            until_map = self._goiy_until = {}
+        wait = until_map.get(uid, 0) - now
+        if wait > 0:
+            return None, wait, "cooldown"
         today = today or datetime.now(util.TZ).date().isoformat()
         user = self._user(uid)
         state = user.get("goiy")
         if not isinstance(state, dict) or state.get("date") != today:
-            state = {"date": today, "count": 0, "seen": {}}
+            state = {"date": today, "seen": {}}
         seen_map = state.get("seen")
         if not isinstance(seen_map, dict):
             seen_map = {}
         seen = [w for w in seen_map.get(syllable, [])
                 if isinstance(w, str)]
-        # Ưu tiên từ chưa gợi ý hôm nay cho cùng người + âm; hết
-        # từ mới mới cho lặp lại từ cũ.
         word = noi_tu.suggest(syllable, used=set(seen))
         if not word and seen:
             word = noi_tu.suggest(syllable)
         if not word:
             return None, None, "noword"
-        if int(state.get("count", 0)) >= self.GOIY_DAILY_LIMIT:
+        owner = int(uid) == nk.BOT_OWNER_ID
+        count = int(state.get("count", 0) or 0)
+        if not owner and count >= self.GOIY_DAILY_LIMIT:
             return None, 0, "limit"
-        state["count"] = int(state.get("count", 0)) + 1
         if word not in seen:
             seen.append(word)
         seen_map[syllable] = seen[-50:]
         state["seen"] = seen_map
+        if owner:
+            state.pop("count", None)
+            left = None
+        else:
+            state["count"] = count + 1
+            left = self.GOIY_DAILY_LIMIT - state["count"]
         user["goiy"] = state
         self._save(user)
-        return word, self.GOIY_DAILY_LIMIT - state["count"], None
+        until_map[uid] = now + self.GOIY_COOLDOWN
+        return word, left, None
 
     @commands.hybrid_command(
         name="goiy",
         description="Gợi ý từ nối từ (tối đa 5 lần/ngày)")
     async def goiy(self, ctx, syllable: str):
-        # Khóa theo người: gõ spam song song không đếm đôi/vượt trần.
+        # Khóa theo người: spam song song xếp hàng, cooldown 2 giây
+        # tính từ gợi ý thành công gần nhất.
         lock = self._goiy_locks.setdefault(ctx.author.id,
                                            asyncio.Lock())
         async with lock:
             word, left, error = self._goiy_use(ctx.author.id,
                                                syllable)
+        owner = ctx.author.id == nk.BOT_OWNER_ID
+        free_note = "" if owner else " Lượt này không bị trừ."
         if error == "syntax":
             return await ctx.send(
-                "Gõ 1 âm thôi nhé: `/goiy <âm>` (vd `/goiy cá`). "
-                "Lượt này không bị trừ.")
+                "Gõ 1 âm thôi nhé: `/goiy <âm>` (vd `/goiy cá`)."
+                + free_note)
         if error == "noword":
             return await ctx.send(
                 f"Âm **{syllable}** cụt đường rồi, không có từ "
-                "nối tiếp. Lượt này không bị trừ.")
+                "nối tiếp." + free_note)
+        if error == "cooldown":
+            msg = (f"Chờ {math.ceil(left)} giây nữa rồi gợi ý "
+                   "tiếp nhé.")
+            if ctx.interaction is not None:
+                return await ctx.send(msg, ephemeral=True)
+            return await ctx.send(msg)
         if error == "limit":
             msg = ("Hết 5 lượt gợi ý hôm nay rồi, mai 00:00 "
                    "(giờ Việt Nam) reset nhé.")
             if ctx.interaction is not None:
                 return await ctx.send(msg, ephemeral=True)
             return await ctx.send(msg)
-        await ctx.send(f"Âm **{syllable}**: **{word}**\n"
-                       f"Còn {left}/5 lượt gợi ý hôm nay.")
+        if left is None:
+            await ctx.send(f"Âm **{syllable}**: **{word}**")
+        else:
+            await ctx.send(f"Âm **{syllable}**: **{word}**\n"
+                           f"Còn {left}/5 lượt gợi ý hôm nay.")
 
     @staticmethod
     def _message_reference(message):
