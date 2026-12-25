@@ -597,6 +597,7 @@ class Fishing(commands.Cog):
                 golden_started = False
             self._save(user)  # chốt tiền/mồi trước animation
             sp = fd.SPECIES[result["kind"]]
+            data = gl.fish_of(user)
             rod_em = self.em(self._rod_icon(data), guild)
             wave = self.em("yan28_ui_wave", guild)
             frames = [

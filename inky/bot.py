@@ -85,11 +85,11 @@ HELP_CATEGORIES = [
      "**`iymonopoly <cược>`** · `iymnpl` — Monopoly quay 6 số (tối thiểu 100)\n"
      "**`iyanxin @user gold/ticket <số>`** — Xin $/ticket, chờ người kia đồng ý\n"
      "**`iymines <cược> [bom]`** · `/mines` — Dò mìn 3x3, mở ô tránh bom, rút tiền bất cứ lúc nào\n"
-     "**`iycrash <cược>`** · `/crash` — Hệ số tăng dần, rút tiền trước khi nổ 💥\n"
+     "**`iycrash <cược>`** · `/crash` — Hệ số tăng dần, rút tiền trước khi nổ {em:yan18_boom}\n"
      "**`iyhilo <cược>`** · `/hilo` — Đoán lá sau cao/thấp hơn, chuỗi càng dài hệ số càng cao\n"
      "**`iyplinko <cược>`** · `/plinko` — Thả bóng qua 8 hàng đinh, ô cuối tới x5.6\n"
      "**`iyroulette <cược> <đỏ/đen/xanh/số>`** · `/roulette` — Đỏ/đen x2, xanh x14, số x36\n"
-     "**`iyduathu <cược> <1-6>`** · `/duathu` — Đua 6 thú 🐎🐇🐢🦊🐼🐸, thắng x5.4\n"
+     "**`iyduathu <cược> <1-6>`** · `/duathu` — Đua 6 thú {em:yan18_horse}{em:yan19_rabbit}{em:yan25_rua}{em:yan25_cao}{em:yan29_gau_truc}{em:yan25_ech}, thắng x5.4\n"
      "**`iyxocdia`** · `/xocdia` — Phòng xóc đĩa 30 giây: Chẵn/Lẻ 1:1, 3-1 x3, 4-0 x15\n"
      "**`iybingo [vé]`** · `/bingo` — Bingo 75 số, vé mặc định 1.000, thắng nhận 90% quỹ\n"
      "**`iycaro @user [cược]`** · `/caro` · `iycaro bot [cược]` — Caro 5x5, 4 quân liên tiếp thắng, cược 0 hoặc 30-250.000, thắng nhận x1.9, hòa hoàn cược\n"
@@ -203,6 +203,43 @@ def donate_file() -> discord.File:
     return discord.File(DONATE_CARD, filename="donate_card.png")
 
 
+# URL CDN attachment thẻ QR đã upload: quay lại Trang chính/help mới
+# dùng thẳng URL, khỏi upload lại 182KB mỗi lần edit (1.77s). URL
+# CDN Discord ký hạn (ex=<hex epoch>): chỉ dùng khi còn >10 phút,
+# hết hạn/gần hết thì upload lại file và học URL mới từ tin đã gửi.
+_DONATE_CDN = {"url": None, "expires": 0.0}
+
+
+def _remember_donate_url(message) -> None:
+    for att in getattr(message, "attachments", None) or []:
+        if getattr(att, "filename", "") != "donate_card.png":
+            continue
+        url = getattr(att, "url", "") or ""
+        m = re.search(r"[?&]ex=([0-9a-fA-F]+)", url)
+        _DONATE_CDN["url"] = url
+        _DONATE_CDN["expires"] = int(m.group(1), 16) if m else 0.0
+        return
+
+
+def donate_image():
+    """(image cho MediaGallery, files đính kèm): URL CDN còn hạn
+    thì không file; chưa có/hết hạn thì attachment + file upload."""
+    url = _DONATE_CDN["url"]
+    if url and _DONATE_CDN["expires"] > time.time() + 600:
+        return url, []
+    return "donate_card.png", [donate_file()]
+
+
+def _resolve_help_icons(body: str, emoji=None) -> str:
+    """Token {em:tên} trong thân mục help -> emoji custom; chưa
+    gắn custom thì bỏ token, không bao giờ lọt unicode mặc định
+    (💥🐎🐇... của mục Minigame)."""
+    def sub(m):
+        mark = emoji(m.group(1)) if emoji else ""
+        return mark if mark and mark.startswith("<") else ""
+    return re.sub(r"\{em:([a-z0-9_]+)\}", sub, body)
+
+
 def help_home_embed(emoji=None) -> discord.Embed:
     """Trang đầu help đúng layout Kou chỉ: heading, dòng chọn mục,
     Invite / Hỗ trợ / Donate; thẻ QR MediaGallery hiện NGAY dưới
@@ -239,7 +276,8 @@ def help_category_embed(value: str, emoji=None) -> discord.Embed:
                 key, ("yan31_sparkles", label))
             heading = _help_heading(icon, title, emoji)
             e = discord.Embed(
-                description=f"{heading}\n{body}",
+                description=f"{heading}\n"
+                            f"{_resolve_help_icons(body, emoji)}",
                 color=HELP_RED)
             return e
     return help_home_embed(emoji)
@@ -273,14 +311,17 @@ class HelpView(BoardView):
             custom_id="inky_help_category",
             placeholder="Chọn mục trợ giúp", options=options)
         select.callback = self._on_select
+        self.donate_files = []
         if board is not None:
             self.set_board(board, rows=[[select]])
         elif initial == "donate":
+            image, self.donate_files = donate_image()
             self.set_board(donate_embed(self._emoji),
-                           image="donate_card.png", rows=[[select]])
+                           image=image, rows=[[select]])
         else:
+            image, self.donate_files = donate_image()
             self.set_board(help_home_embed(self._emoji),
-                           image="donate_card.png", rows=[[select]])
+                           image=image, rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
         started = time.perf_counter()
@@ -288,11 +329,15 @@ class HelpView(BoardView):
         if not acked:
             return  # dispatch đôi/đã ack: không render/edit lần hai
         value = interaction.data["values"][0]
+        # Học URL CDN thẻ QR từ tin hiện tại trước khi edit gỡ
+        # attachment, để quay lại Trang chính khỏi upload lại.
+        _remember_donate_url(getattr(interaction, "message", None))
         try:
             if value in ("home", "donate"):
+                image, files = donate_image()
                 self.set_board(help_home_embed(self._emoji),
-                               image="donate_card.png")
-                kwargs = board_kwargs(self, files=[donate_file()])
+                               image=image)
+                kwargs = board_kwargs(self, files=files)
             else:
                 self.set_board(help_category_embed(value, self._emoji))
                 kwargs = board_kwargs(self, files=[])
@@ -461,17 +506,18 @@ def build_bot() -> InkyBot:
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
         neko = bot.get_cog("Neko")
-        await ctx.send(view=HelpView(
-            emoji=neko.emoji.get if neko else None),
-            file=donate_file())
+        view = HelpView(emoji=neko.emoji.get if neko else None)
+        msg = await ctx.send(view=view, files=view.donate_files)
+        _remember_donate_url(msg)
 
     @bot.hybrid_command(name="donate", aliases=["ungho"],
                         description="Thẻ QR ủng hộ Inky (VietQR/Napas 247)")
     async def donate_cmd(ctx):
         neko = bot.get_cog("Neko")
-        await ctx.send(view=HelpView(
-            emoji=neko.emoji.get if neko else None, initial="donate"),
-            file=donate_file())
+        view = HelpView(emoji=neko.emoji.get if neko else None,
+                        initial="donate")
+        msg = await ctx.send(view=view, files=view.donate_files)
+        _remember_donate_url(msg)
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):

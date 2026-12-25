@@ -152,3 +152,50 @@ def test_ticket_and_farm_select_ack_before_heavy_work():
         client=SimpleNamespace(get_cog=lambda name: FarmCog()))
     asyncio.run(farm_sel.callback(inter))
     assert events == ["ack", ("farm", "plant", "lua")]
+
+
+def test_help_categories_no_unicode_emoji():
+    # Mục Minigame từng lọt 💥🐎🐇🐢🦊🐼🐸: token {em:...} phải
+    # thành emoji custom, chưa gắn thì bỏ — mọi mục sạch unicode.
+    from inky.bot import HELP_CATEGORIES, help_category_embed
+    fake = lambda name, guild=None: f"<:{name}:1>"
+    for key, label, desc, _body in HELP_CATEGORIES:
+        for emoji in (fake, None):
+            text = help_category_embed(key, emoji).description
+            bad = [c for c in text if ord(c) >= 0x1F000
+                   or c in "💥⭐✨❌⭕⚔️🏳️"]
+            assert not bad, (key, bad, text)
+            assert "{em:" not in text
+        assert not [c for c in label + desc if ord(c) >= 0x1F000]
+    mini = help_category_embed("minigame", fake).description
+    for name in ("yan18_boom", "yan18_horse", "yan19_rabbit",
+                 "yan25_rua", "yan25_cao", "yan29_gau_truc",
+                 "yan25_ech"):
+        assert f"<:{name}:1>" in mini
+
+
+def test_help_home_qr_cdn_cache_no_reupload():
+    # Quay Trang chính dùng URL CDN còn hạn, không upload lại file;
+    # URL hết hạn thì quay về attachment + file.
+    import time as _time
+    import inky.bot as botmod
+    url = ("https://cdn.discordapp.com/attachments/1/2/"
+           f"donate_card.png?ex={int(_time.time()) + 3600:x}&is=1&hm=x")
+    old = dict(botmod._DONATE_CDN)
+    try:
+        botmod._DONATE_CDN.update(url=None, expires=0.0)
+        botmod._remember_donate_url(SimpleNamespace(attachments=[
+            SimpleNamespace(filename="donate_card.png", url=url)]))
+        view = HelpView()
+        assert view.donate_files == []
+        assert url in str(view.to_components())
+        events = []
+        asyncio.run(view.items[0].callback(
+            _interaction(events, "home")))
+        assert events[1][1] == []  # edit không kèm file upload
+        botmod._DONATE_CDN["expires"] = _time.time() - 1
+        image, files = botmod.donate_image()
+        assert image == "donate_card.png"
+        assert len(files) == 1 and files[0].filename == image
+    finally:
+        botmod._DONATE_CDN.update(old)

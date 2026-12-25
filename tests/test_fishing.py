@@ -148,3 +148,35 @@ def test_album_custom_ids_unique_single_page_search():
     got = ids(cog.album_view(member, query="ca"))
     assert "inky_fish:7:albumprev:all-0-ca" in got
     assert "inky_fish:7:albumnext:all-1-ca" in got
+
+
+def test_cast_frames_and_result_rod_icon_no_nameerror(monkeypatch):
+    # Regression real-test: bấm Câu ngay traceback NameError data
+    # trong _cast (frame Đang câu + nút Câu tiếp icon cần trang bị).
+    import asyncio
+    from types import SimpleNamespace
+    from inky.cogs_fishing import Fishing
+    from inky.store import MemoryStore
+    emoji = SimpleNamespace(
+        get=lambda name, guild=None: f"<:{name}:1>")
+    bot = SimpleNamespace(
+        store=MemoryStore(),
+        get_cog=lambda n: SimpleNamespace(emoji=emoji))
+    cog = Fishing(bot)
+    member = SimpleNamespace(id=8, mention="<@8>")
+    views = []
+
+    async def edit(view):
+        views.append(view)
+
+    async def no_sleep(_):
+        return None
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    interaction = SimpleNamespace(channel_id=1)
+    # Câu ngay rồi Câu tiếp: cùng đường _cast hai lần.
+    for _ in range(2):
+        asyncio.run(cog._cast(interaction, member, None, edit))
+    payload = str([v.to_components() for v in views])
+    assert "Đang câu ở" in payload and "Phao động đậy" in payload
+    assert "Câu tiếp" in payload
+    assert "yan35_rod_tre" in payload  # icon cần đang trang bị
