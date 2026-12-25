@@ -107,9 +107,11 @@ def collection_progress(user: dict) -> tuple[int, int]:
 
 
 _ASSETS = Path(__file__).parent / "assets"
-_RARITY_RGB = {"N": (156, 163, 175), "R": (96, 165, 250),
+_RARITY_RGB = {"N": (125, 211, 252), "R": (96, 165, 250),
                "SR": (167, 139, 250), "SSR": (252, 211, 77),
                "UR": (244, 114, 182), "SSS": (255, 215, 0)}
+_RAINBOW = [(248, 113, 113), (251, 191, 36), (74, 222, 128),
+            (56, 189, 248), (167, 139, 250), (244, 114, 182)]
 
 
 def _gfont(size):
@@ -130,10 +132,14 @@ def _asset_image(name, size):
 
 
 def _animal_image(slug, size):
+    """Emoji động vật phóng lớn mượt vừa khung size x size."""
+    from PIL import ImageFilter
     name = gacha_data.emoji_name(slug)
-    for ext in ("png", "gif"):
-        path = _ASSETS / "emoji" / f"{name}.{ext}"
-        if path.exists():
+    for cand in (name, f"yan25_{slug}"):
+        for ext in ("png", "gif"):
+            path = _ASSETS / "emoji" / f"{cand}.{ext}"
+            if not path.exists():
+                continue
             im = Image.open(path)
             if getattr(im, "n_frames", 1) > 1:
                 im.seek(im.n_frames // 2)
@@ -141,82 +147,269 @@ def _animal_image(slug, size):
             bbox = im.getchannel("A").getbbox()
             if bbox:
                 im = im.crop(bbox)
-            im.thumbnail((size, size), Image.LANCZOS)
+            scale = size / max(im.width, im.height)
+            im = im.resize((max(1, round(im.width * scale)),
+                            max(1, round(im.height * scale))),
+                           Image.LANCZOS)
+            if scale > 1.5:
+                im = im.filter(ImageFilter.UnsharpMask(
+                    radius=2, percent=80, threshold=2))
             return im
-    return _asset_image("egg.png", size)
+    return _asset_image("star.png", size)
 
 
-def gacha_frame(results, revealed=0, phase="egg", shake=0):
-    """Ảnh animation PIL ghép asset ready-made trứng/hộp/sao:
-    phase egg = trứng rung, glow = trứng nứt phát sáng màu bậc,
-    reveal = thú hiện ra (revealed con đầu), banner SSS sao rơi."""
+def _gradient(w, h, top, bottom):
+    img = Image.new("RGB", (w, h), top)
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / max(1, h - 1)
+        d.line([(0, y), (w, y)], fill=tuple(
+            round(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
+    return img
+
+
+def _starfield(d, w, h, n=90, seed=7):
+    import random as _r
+    rng = _r.Random(seed)
+    for _ in range(n):
+        x, y = rng.randrange(w), rng.randrange(int(h * 0.85))
+        r = rng.choice((1, 1, 2, 2, 3))
+        c = rng.choice(((255, 255, 255), (191, 219, 254),
+                        (253, 224, 71)))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=c)
+        if r == 3:
+            d.line([x - 7, y, x + 7, y], fill=c, width=1)
+            d.line([x, y - 7, x, y + 7], fill=c, width=1)
+
+
+def _meteor(img, cx, cy, color, length=420, width=26, rainbow=False):
+    """Sao băng lao chéo từ trên-phải xuống tâm (cx, cy): vệt sáng
+    thuôn + đầu sao phát sáng. Tự dựng PIL, không rip asset game."""
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    dx, dy = 0.78, -0.63  # hướng đuôi sao
+    colors = _RAINBOW if rainbow else [color]
+    for ci, col in enumerate(colors):
+        off = (ci - (len(colors) - 1) / 2) * (width * 0.55)
+        ox, oy = -dy * off, dx * off
+        for i in range(28):
+            t0, t1 = i / 28, (i + 1) / 28
+            wdt = max(1, round(width * (1 - t0) ** 1.4))
+            alpha = round(230 * (1 - t0) ** 1.2)
+            d.line([(cx + ox + dx * length * t0,
+                     cy + oy + dy * length * t0),
+                    (cx + ox + dx * length * t1,
+                     cy + oy + dy * length * t1)],
+                   fill=col + (alpha,), width=wdt)
+    img.paste(Image.alpha_composite(
+        Image.new("RGBA", img.size, (0, 0, 0, 0)), overlay),
+        (0, 0), overlay)
+    d = ImageDraw.Draw(img)
+    for r, col in ((46, color), (30, (255, 255, 255))):
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col)
+    star = _asset_image("sparkles.png", 110)
+    img.paste(star, (cx - star.width // 2, cy - star.height // 2),
+              star)
+
+
+def _habitat(slug, name):
+    text = f"{slug} {name}".lower()
+    water = ("ca_", "cua", "tom", "muc", "bach_tuoc", "hai_cau",
+             "chim_canh_cut", "san_ho", "oc_", "trai", "sua",
+             "ca_heo", "ca_map", "rua_bien", "hai_au", "ca_voi")
+    sky = ("chim", "cu_", "dai_bang", "doi", "ong", "buom",
+           "phuong", "rong", "thien_nga", "hac", "yen")
+    earth = ("giun", "kien", "chuot", "nam", "oc_sen", "sau")
+    if any(k in text for k in water):
+        return "water", (8, 47, 73), (14, 116, 144)
+    if any(k in text for k in sky):
+        return "sky", (30, 27, 75), (96, 165, 250)
+    if any(k in text for k in earth):
+        return "earth", (41, 37, 36), (133, 77, 14)
+    return "grass", (20, 83, 45), (101, 163, 13)
+
+
+def _ground(d, w, h, kind):
+    base = int(h * 0.82)
+    if kind == "water":
+        for i, col in enumerate(((56, 189, 248), (14, 116, 144),
+                                 (8, 47, 73))):
+            y = base + i * 34
+            d.ellipse([-w * 0.2, y, w * 0.55, y + 120], fill=col)
+            d.ellipse([w * 0.45, y + 16, w * 1.2, y + 136], fill=col)
+    elif kind == "sky":
+        for fx, cy, r in ((0.16, base + 30, 130), (0.43, base + 55, 160),
+                          (0.74, base + 25, 140), (0.95, base + 60, 150)):
+            cx, r = fx * w, r * w / 760
+            d.ellipse([cx - r, cy - r // 2, cx + r, cy + r // 2],
+                      fill=(241, 245, 249))
+    elif kind == "earth":
+        d.ellipse([-w * 0.25, base, w * 0.6, h + 160],
+                   fill=(92, 52, 18))
+        d.ellipse([w * 0.4, base + 26, w * 1.25, h + 170],
+                   fill=(69, 38, 12))
+        for fx, y, r in ((0.2, base + 70, 16), (0.39, base + 110, 12),
+                         (0.68, base + 80, 18), (0.86, base + 120, 12)):
+            x = fx * w
+            d.ellipse([x - r, y - r // 2, x + r, y + r // 2],
+                      fill=(146, 96, 44))
+    else:
+        d.ellipse([-w * 0.25, base, w * 0.65, h + 170],
+                   fill=(34, 197, 94))
+        d.ellipse([w * 0.38, base + 30, w * 1.25, h + 180],
+                   fill=(22, 163, 74))
+        for x in range(40, w, 64):
+            d.line([x, base + 74, x - 6, base + 44],
+                   fill=(74, 222, 128), width=4)
+            d.line([x + 12, base + 78, x + 20, base + 50],
+                   fill=(74, 222, 128), width=4)
+
+
+def _paste_center(img, animal, cx, cy):
+    img.paste(animal, (round(cx - animal.width / 2),
+                       round(cy - animal.height / 2)), animal)
+
+
+def _pill(d, cx, cy, text, fill, fg=(15, 23, 42), size=38,
+          max_w=None):
+    font = _gfont(size)
+    box = d.textbbox((0, 0), text, font=font)
+    while max_w and box[2] - box[0] + 60 > max_w and size > 16:
+        size -= 2
+        font = _gfont(size)
+        box = d.textbbox((0, 0), text, font=font)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    pad_x, pad_y = 30, 14
+    d.rounded_rectangle([cx - tw / 2 - pad_x, cy - th / 2 - pad_y,
+                         cx + tw / 2 + pad_x, cy + th / 2 + pad_y],
+                        (th + pad_y * 2) // 2, fill=fill,
+                        outline=(255, 255, 255), width=3)
+    d.text((cx, cy), text, font=font, anchor="mm", fill=fg)
+
+
+def _reveal_card(result, w=760, h=760):
+    """Thẻ reveal: vật TO 55-70% thẻ, nền habitat gradient, hào
+    quang, sao bậc, pill tên, badge MỚI/trùng mảnh."""
+    rarity = result["rarity"]
+    color = _RARITY_RGB[rarity]
+    kind, top, bottom = _habitat(result["slug"], result["name"])
+    img = _gradient(w, h, top, bottom)
+    d = ImageDraw.Draw(img, "RGBA")
+    _starfield(d, w, h, 60, seed=hash(result["slug"]) % 999)
+    # quầng sáng bậc sau vật
+    for r, alpha in ((300, 46), (230, 62), (165, 84)):
+        d.ellipse([w / 2 - r, h * 0.44 - r, w / 2 + r,
+                   h * 0.44 + r], fill=color + (alpha,))
+    _ground(d, w, h, kind)
+    # vòng sáng dưới chân
+    d.ellipse([w / 2 - 190, h * 0.74 - 34, w / 2 + 190,
+               h * 0.74 + 34], outline=color + (230,), width=7)
+    d.ellipse([w / 2 - 140, h * 0.74 - 24, w / 2 + 140,
+               h * 0.74 + 24], outline=(255, 255, 255, 200), width=3)
+    animal = _animal_image(result["slug"], round(w * 0.66))
+    _paste_center(img, animal, w / 2, h * 0.44)
+    d = ImageDraw.Draw(img, "RGBA")
+    # sao bậc trên cùng
+    scale = w / 760
+    stars = RARITY_ORDER[rarity] + 1
+    star = _asset_image("star.png", max(20, round(46 * scale)))
+    step = round(52 * scale)
+    total_w = stars * step
+    for i in range(stars):
+        x = w / 2 - total_w / 2 + i * step + 3
+        img.paste(star, (round(x), round(26 * scale)), star)
+    # badge góc trái
+    badge = (f"+{result['shards']} mảnh" if result.get("dup")
+             else "MỚI!")
+    _pill(d, w * 0.17, h * 0.076, badge,
+          (148, 163, 184) if result.get("dup") else (250, 204, 21),
+          size=max(18, round(30 * scale)), max_w=w * 0.34)
+    _pill(d, w / 2, h - round(62 * scale),
+          f"{rarity} • {result['name']}", color,
+          size=max(20, round(40 * scale)), max_w=w - 24)
+    return img
+
+
+def gacha_frame(results, revealed=0, phase="wish", shake=0):
+    """Animation sao băng ước nguyện tự dựng PIL:
+    wish = sao băng lao chéo màu bậc, burst = nổ tia + silhouette,
+    reveal = thẻ vật to. phase cũ egg/glow vẫn nhận."""
+    phase = {"egg": "wish", "glow": "burst"}.get(phase, phase)
     best = max(results, key=lambda r: RARITY_ORDER[r["rarity"]])
     color = _RARITY_RGB[best["rarity"]]
+    rainbow = best["rarity"] == "SSS"
     if len(results) == 1:
-        img = Image.new("RGB", (640, 520), (24, 28, 42))
-        d = ImageDraw.Draw(img)
-        # tia sáng + sao rơi cho bậc cao
-        if RARITY_ORDER[best["rarity"]] >= 2:
-            for i in range(24):
-                x = (i * 173) % 640
-                y = (i * 97) % 300
-                d.line([x, y, x - 14, y + 42], fill=color, width=3)
-        if phase in ("egg", "glow"):
-            egg = _asset_image("egg.png", 300)
-            if phase == "glow":
-                d.ellipse([170, 60, 470, 360], outline=color, width=10)
-                d.ellipse([195, 85, 445, 335], outline=(255, 255, 255),
-                          width=4)
-                for i in range(12):
-                    import math
-                    a = i * math.pi / 6
-                    x1, y1 = 320 + 150 * math.cos(a), 210 + 150 * math.sin(a)
-                    x2, y2 = 320 + 205 * math.cos(a), 210 + 205 * math.sin(a)
-                    d.line([x1, y1, x2, y2], fill=color, width=6)
-            img.paste(egg, (320 - egg.width // 2 + shake,
-                            210 - egg.height // 2), egg)
-            label = "Trứng đang rung..." if phase == "egg" else \
-                f"Ánh sáng {best['rarity']}!"
-            d.text((320, 430), label, font=_gfont(40), anchor="mm",
-                   fill=color)
-        else:
-            if best["rarity"] == "SSS":
-                d.rounded_rectangle([70, 24, 570, 116], 46,
-                                    fill=(250, 204, 21))
-                d.text((320, 70), "SSS THẦN THÚ", font=_gfont(48),
-                       anchor="mm", fill=(69, 26, 3))
-            animal = _animal_image(results[0]["slug"], 300)
-            img.paste(animal, (320 - animal.width // 2,
-                               270 - animal.height // 2), animal)
-            d.rounded_rectangle([55, 428, 585, 492], 32, fill=color)
-            d.text((320, 460),
-                   f"{best['rarity']} • {results[0]['name']}",
-                   font=_gfont(30), anchor="mm", fill=(15, 23, 42))
+        if phase == "reveal":
+            img = _reveal_card(results[0])
+        elif phase == "burst":
+            img = _gradient(760, 760, (30, 27, 75), (76, 29, 149))
+            d = ImageDraw.Draw(img, "RGBA")
+            _starfield(d, 760, 760, 110, seed=11)
+            for r, alpha in ((320, 40), (240, 58), (170, 82)):
+                d.ellipse([380 - r, 350 - r, 380 + r, 350 + r],
+                          fill=color + (alpha,))
+            import math
+            for i in range(16):
+                a = i * math.pi / 8
+                d.line([380 + 215 * math.cos(a), 350 + 215 * math.sin(a),
+                        380 + 300 * math.cos(a), 350 + 300 * math.sin(a)],
+                       fill=color + (220,), width=7)
+            animal = _animal_image(results[0]["slug"], 440)
+            silhouette = Image.new("RGBA", animal.size, (24, 18, 54, 255))
+            silhouette.putalpha(animal.getchannel("A"))
+            _paste_center(img, silhouette, 380, 350)
+            spark = _asset_image("sparkles.png", 150)
+            img.paste(spark, (90, 90), spark)
+            img.paste(spark, (760 - 90 - spark.width, 120), spark)
+        else:  # wish
+            img = _gradient(760, 760, (15, 23, 64), (76, 29, 149))
+            d = ImageDraw.Draw(img, "RGBA")
+            _starfield(d, 760, 760, 140, seed=5)
+            _meteor(img, 300 + shake, 430, color, length=520,
+                    width=34, rainbow=rainbow)
+            d = ImageDraw.Draw(img, "RGBA")
+            _pill(d, 380, 680, "Đang ước...", (30, 27, 75),
+                  fg=(255, 255, 255), size=34)
     else:
-        img = Image.new("RGB", (760, 560), (24, 28, 42))
-        d = ImageDraw.Draw(img)
-        d.text((380, 42),
-               "QUAY x10" if phase != "reveal" else
-               f"QUAY x10 — cao nhất {best['rarity']}",
-               font=_gfont(42), anchor="mm", fill=color)
-        for i, r in enumerate(results):
-            cx = 96 + (i % 5) * 142
-            cy = 170 + (i // 5) * 210
-            rc = _RARITY_RGB[r["rarity"]]
-            d.rounded_rectangle([cx - 62, cy - 78, cx + 62, cy + 78],
-                                18, fill=(35, 40, 58),
-                                outline=rc if i < revealed else
-                                (71, 85, 105), width=4)
-            if i < revealed:
-                animal = _animal_image(r["slug"], 96)
-                img.paste(animal, (cx - animal.width // 2,
-                                   cy - 58), animal)
-                d.text((cx, cy + 56), r["rarity"], font=_gfont(26),
-                       anchor="mm", fill=rc)
-            else:
-                egg = _asset_image("egg.png", 92)
-                img.paste(egg, (cx - egg.width // 2 + shake,
-                                cy - egg.height // 2), egg)
+        img = _gradient(900, 900, (15, 23, 64), (76, 29, 149))
+        d = ImageDraw.Draw(img, "RGBA")
+        _starfield(d, 900, 900, 130, seed=9)
+        if phase == "wish":
+            for i, r in enumerate(results):
+                cx = 110 + (i % 5) * 170
+                cy = 300 + (i // 5) * 320
+                _meteor(img, cx, cy, _RARITY_RGB[r["rarity"]],
+                        length=190, width=15,
+                        rainbow=r["rarity"] == "SSS")
+            d = ImageDraw.Draw(img, "RGBA")
+            _pill(d, 450, 810, "10 sao băng đang rơi...",
+                  (30, 27, 75), fg=(255, 255, 255), size=34)
+        else:
+            # spotlight con bậc cao nhất khi mở hết
+            top_h = 0
+            if revealed >= len(results):
+                card = _reveal_card(best, 430, 430)
+                img.paste(card, (235, 18))
+                top_h = 462
+                d = ImageDraw.Draw(img, "RGBA")
+            for i, r in enumerate(results):
+                cx = 100 + (i % 5) * 175
+                cy = top_h + 105 + (i // 5) * 205
+                rc = _RARITY_RGB[r["rarity"]]
+                d.rounded_rectangle([cx - 80, cy - 92, cx + 80,
+                                     cy + 92], 20,
+                                    fill=(30, 27, 75, 215),
+                                    outline=rc if i < revealed
+                                    else (100, 116, 139), width=4)
+                if i < revealed:
+                    animal = _animal_image(r["slug"], 118)
+                    _paste_center(img, animal, cx, cy - 16)
+                    d.text((cx, cy + 66), r["rarity"],
+                           font=_gfont(27), anchor="mm", fill=rc)
+                else:
+                    _meteor(img, cx - 18, cy + 16, rc, length=105,
+                            width=11, rainbow=r["rarity"] == "SSS")
+                    d = ImageDraw.Draw(img, "RGBA")
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     return buf.getvalue()
@@ -225,7 +418,7 @@ def gacha_frame(results, revealed=0, phase="egg", shake=0):
 class GachaButton(
         discord.ui.DynamicItem[discord.ui.Button],
         template=r"inky_gacha:(?P<owner>[0-9]+):"
-                 r"(?P<action>roll1|roll10|zoo|shard|skip)"):
+                 r"(?P<action>roll1|roll10|zoo|shard|skip|detail)"):
     def __init__(self, owner, action, label, style, emoji=None):
         super().__init__(discord.ui.Button(
             label=label, style=style, emoji=_btn_emoji(emoji),
@@ -249,10 +442,11 @@ class ZooButton(
         discord.ui.DynamicItem[discord.ui.Button],
         template=r"inky_zoo:(?P<owner>[0-9]+):"
                  r"(?P<filter>all|N|R|SR|SSR|UR|SSS):(?P<page>[0-9]+)"):
-    def __init__(self, owner, filt, page, label, disabled=False):
+    def __init__(self, owner, filt, page, label, disabled=False,
+                 emoji=None):
         super().__init__(discord.ui.Button(
             label=label, style=discord.ButtonStyle.primary,
-            disabled=disabled,
+            disabled=disabled, emoji=_btn_emoji(emoji),
             custom_id=f"inky_zoo:{owner}:{filt}:{page}"))
         self.owner, self.filter, self.page = \
             int(owner), filt, int(page)
@@ -339,61 +533,75 @@ class Gacha(commands.Cog):
         got = self.em(gacha_data.emoji_name(slug), guild)
         if got.startswith("<"):
             return got
-        # yan30_ chưa gắn xong: loài sửa dùng tạm emoji cũ yan25_
-        return self.em(f"yan25_{slug}", guild) or got
+        # yan30_ chưa gắn xong: loài sửa dùng tạm emoji cũ yan25_,
+        # vẫn chưa có thì lồng gacha đã gắn từ trước, không để trống.
+        return self.em(f"yan25_{slug}", guild) \
+            or self.em("yan24_cage", guild) or got
 
     # -- board gacha ------------------------------------------------------
     def board_view(self, author, guild=None):
+        """Board chính gọn: tiêu đề + 2 dòng + nút 2 hàng có $.
+        Tỉ lệ/mảnh/pity giải thích ở nút Chi tiết ephemeral."""
         user = self.store.user(author.id)
         state = gacha_state(user)
         owned, total = collection_progress(user)
-        banner = " ".join(
-            self.animal_emoji(slug, guild)
-            for slug in BY_RARITY["SSS"])
         featured = state.get("featured")
         featured_text = ""
         if featured in ANIMAL:
             featured_text = (
-                f"\nThú trưng bày: "
-                f"{self.animal_emoji(featured, guild)} "
+                f" • {self.animal_emoji(featured, guild)} "
                 f"**{ANIMAL[featured][0]}** [{ANIMAL[featured][1]}]")
         text = (
             f"# {self.em('yan24_cage', guild)} GACHA ĐỘNG VẬT\n"
-            f"{banner}\n"
-            f"{author.mention} • Bộ sưu tập **{owned}/{total}** "
-            f"({owned * 100 // total}%) • Mảnh "
+            f"Bộ sưu tập **{owned}/{total}** • Mảnh "
             f"**{int(state.get('shards', 0)):,}** • Số dư "
-            f"**{nk.gold_of(user):,}** {self.em('yan8_gold', guild)}"
-            f"{featured_text}\n"
-            f"Quay **x1 {PRICE_1:,}** / **x10 {PRICE_10:,}** $ • "
-            f"{SHARD_EXCHANGE} mảnh = 1 lượt miễn phí\n"
-            f"Tỉ lệ: N 55% • R 28% • SR 11% • SSR 4,5% • UR 1,2% "
-            f"• SSS 0,3%\n"
-            f"Pity: SSR+ còn **{31 - int(state.get('pity_ssr', 0))}** "
-            f"lượt chắc chắn • SSS còn "
-            f"**{91 - int(state.get('pity_sss', 0))}** lượt chắc chắn\n"
-            f"Thẻ trùng tự đổi mảnh: N5 R15 SR40 SSR120 UR350 "
-            f"SSS1000.")
+            f"**{nk.gold_of(user):,} $** {self.em('yan8_gold', guild)}\n"
+            f"Pity SSR+ còn **{31 - int(state.get('pity_ssr', 0))}**"
+            f" • SSS còn **{91 - int(state.get('pity_sss', 0))}** lượt"
+            f"{featured_text}")
         rows = [[
-            GachaButton(author.id, "roll1", f"Quay x1 ({PRICE_1:,})",
+            GachaButton(author.id, "roll1", f"Quay x1 {PRICE_1:,} $",
                         discord.ButtonStyle.success,
                         emoji=self.em("yan24_cage", guild)),
             GachaButton(author.id, "roll10",
-                        f"Quay x10 ({PRICE_10:,})",
+                        f"Quay x10 {PRICE_10:,} $",
                         discord.ButtonStyle.primary,
                         emoji=self.em("yan20_ripe", guild)),
-            GachaButton(author.id, "shard",
-                        f"Đổi {SHARD_EXCHANGE} mảnh",
-                        discord.ButtonStyle.secondary,
-                        emoji=self.em("yan21_confetti", guild)),
         ], [
             GachaButton(author.id, "zoo", "Bộ sưu tập",
                         discord.ButtonStyle.secondary,
                         emoji=self.em("yan24_ticket", guild)),
-            CasinoBalButton(emoji=self.em("yan12_bag", guild)),
+            GachaButton(author.id, "shard",
+                        f"Đổi {SHARD_EXCHANGE} mảnh",
+                        discord.ButtonStyle.secondary,
+                        emoji=self.em("yan21_confetti", guild)),
+            GachaButton(author.id, "detail", "Chi tiết",
+                        discord.ButtonStyle.secondary,
+                        emoji=self.em("yan21_crown", guild)),
+            CasinoBalButton(emoji=self.em("yan12_bag", guild),
+                            label="Số dư"),
         ]]
         return BoardView(timeout=None).set_board(
             text=text, accent=RARITY_COLORS["SSS"], rows=rows)
+
+    def detail_view(self, author, guild=None):
+        user = self.store.user(author.id)
+        state = gacha_state(user)
+        text = (
+            f"# {self.em('yan21_crown', guild)} Chi Tiết Gacha\n"
+            f"Quay x1 **{PRICE_1:,} $** • x10 **{PRICE_10:,} $** • "
+            f"{SHARD_EXCHANGE} mảnh = 1 lượt miễn phí\n"
+            "Tỉ lệ: N 55% • R 28% • SR 11% • SSR 4,5% • UR 1,2% "
+            "• SSS 0,3%\n"
+            f"Pity: 31 lượt chắc SSR+ (còn "
+            f"**{31 - int(state.get('pity_ssr', 0))}**), 91 lượt "
+            f"chắc SSS (còn **{91 - int(state.get('pity_sss', 0))}**)"
+            "\nThẻ trùng đổi mảnh: N 5 • R 15 • SR 40 • SSR 120 • "
+            "UR 350 • SSS 1,000\n"
+            "Sao băng xanh = N/R, tím = SR, vàng = SSR, hồng = UR, "
+            "cầu vồng = SSS. Tìm thú: `iyzoo <tên>`.")
+        return BoardView(timeout=None).set_board(
+            text=text, accent=RARITY_COLORS["UR"], rows=[])
 
     @commands.hybrid_command(
         name="gacha", description="Gacha động vật 200 con 6 rarity")
@@ -430,6 +638,12 @@ class Gacha(commands.Cog):
             if event:
                 event.set()
             return await ack_interaction(interaction)
+        if action == "detail":
+            await ack_interaction(interaction, ephemeral=True)
+            return await interaction.followup.send(
+                view=self.detail_view(interaction.user,
+                                      interaction.guild),
+                ephemeral=True)
         if action == "zoo":
             await ack_interaction(interaction)
             return await interaction.followup.send(
@@ -456,20 +670,18 @@ class Gacha(commands.Cog):
             return await self._edit(msg, BoardView(
                 timeout=None).set_board(
                     text=(f"# {self.em('yan24_cage', guild)} "
-                          f"GACHA ĐỘNG VẬT\n{author.mention} có "
-                          f"**{int(state.get('shards', 0)):,}** mảnh, "
-                          f"cần **{SHARD_EXCHANGE}** mảnh cho 1 lượt "
-                          f"miễn phí. Quay thêm kiếm thẻ trùng đổi "
-                          f"mảnh nhé!"),
+                          f"GACHA ĐỘNG VẬT\nChưa đủ mảnh: có "
+                          f"**{int(state.get('shards', 0)):,}**/"
+                          f"{SHARD_EXCHANGE} cho 1 lượt miễn phí."),
                     accent=RARITY_COLORS["N"],
                     rows=self._result_rows(author, guild)))
         if not free and nk.gold_of(user) < price:
             return await self._edit(msg, BoardView(
                 timeout=None).set_board(
                     text=(f"# {self.em('yan24_cage', guild)} "
-                          f"GACHA ĐỘNG VẬT\n{author.mention} không đủ "
-                          f"$: quay x{count} cần **{price:,}**, "
-                          f"cậu có **{nk.gold_of(user):,}** "
+                          f"GACHA ĐỘNG VẬT\nKhông đủ $: quay x{count} "
+                          f"cần **{price:,} $**, cậu có "
+                          f"**{nk.gold_of(user):,} $** "
                           f"{self.em('yan8_gold', guild)}."),
                     accent=RARITY_COLORS["N"],
                     rows=self._result_rows(author, guild)))
@@ -516,35 +728,34 @@ class Gacha(commands.Cog):
             try:
                 if count == 1:
                     await frame(
-                        f"# {self.em('yan24_cage', guild)} ĐANG QUAY...\n"
-                        f"{author.mention} trứng đang rung lắc...",
-                        gacha_frame(results, 0, "egg", shake=-10),
-                        RARITY_COLORS["N"], 0.7)
+                        f"# {self.em('yan24_cage', guild)} SAO BĂNG "
+                        f"ƯỚC NGUYỆN\n{author.mention} đang ước...",
+                        gacha_frame(results, 0, "wish"),
+                        RARITY_COLORS[best["rarity"]], 0.85)
                     await frame(
-                        f"# {self.em('yan24_cage', guild)} ĐANG QUAY...\n"
-                        f"{author.mention} trứng nứt, ánh sáng "
-                        f"**{best['rarity']}** lóe lên!",
-                        gacha_frame(results, 0, "glow", shake=10),
+                        f"# {self.em('yan21_confetti', guild)} SAO BĂNG "
+                        f"NỔ SÁNG {best['rarity']}!\n"
+                        f"{author.mention} có gì đó hiện ra...",
+                        gacha_frame(results, 0, "burst"),
                         RARITY_COLORS[best["rarity"]],
                         0.9 if RARITY_ORDER[best["rarity"]] >= 3
                         else 0.6)
                 else:
                     await frame(
                         f"# {self.em('yan24_cage', guild)} QUAY x10\n"
-                        f"{author.mention} 10 trứng đang rung...",
-                        gacha_frame(results, 0, "egg", shake=-6),
-                        RARITY_COLORS["N"], 0.8)
+                        f"{author.mention} 10 sao băng đang rơi...",
+                        gacha_frame(results, 0, "wish"),
+                        RARITY_COLORS[best["rarity"]], 0.9)
                     await frame(
                         f"# {self.em('yan24_cage', guild)} QUAY x10\n"
-                        f"{author.mention} mở 5 trứng đầu...",
+                        f"{author.mention} 5 sao đầu đã nổ sáng...",
                         gacha_frame(results, 5, "reveal"),
                         RARITY_COLORS[best["rarity"]], 0.9)
                     if RARITY_ORDER[best["rarity"]] >= 3:
                         await frame(
                             f"# {self.em('yan21_confetti', guild)} "
                             f"ÁNH SÁNG {best['rarity']}!\n"
-                            f"{author.mention} có thú bậc cao trong "
-                            f"lượt này...",
+                            f"{author.mention} sao bậc cao sắp nổ...",
                             gacha_frame(results, 9, "reveal"),
                             RARITY_COLORS[best["rarity"]], 1.0)
             finally:
@@ -576,68 +787,53 @@ class Gacha(commands.Cog):
 
     def _result_rows(self, author, guild=None):
         return [[
-            GachaButton(author.id, "roll1", f"Quay x1 ({PRICE_1:,})",
+            GachaButton(author.id, "roll1", f"Quay x1 {PRICE_1:,} $",
                         discord.ButtonStyle.success,
                         emoji=self.em("yan24_cage", guild)),
             GachaButton(author.id, "roll10",
-                        f"Quay x10 ({PRICE_10:,})",
+                        f"Quay x10 {PRICE_10:,} $",
                         discord.ButtonStyle.primary,
                         emoji=self.em("yan20_ripe", guild)),
+        ], [
             GachaButton(author.id, "zoo", "Bộ sưu tập",
                         discord.ButtonStyle.secondary,
                         emoji=self.em("yan24_ticket", guild)),
-            CasinoBalButton(emoji=self.em("yan12_bag", guild)),
+            GachaButton(author.id, "detail", "Chi tiết",
+                        discord.ButtonStyle.secondary,
+                        emoji=self.em("yan21_crown", guild)),
+            CasinoBalButton(emoji=self.em("yan12_bag", guild),
+                            label="Số dư"),
         ]]
 
     def result_view(self, author, results, guild=None, free=False):
+        """Chữ board 2 dòng; thẻ ảnh đã có tên/bậc/badge."""
         best = max(results, key=lambda r: RARITY_ORDER[r["rarity"]])
         user = self.store.user(author.id)
         state = gacha_state(user)
         owned, total = collection_progress(user)
-        confetti = self.em("yan21_confetti", guild)
-        crown = self.em("yan21_crown", guild)
         if len(results) == 1:
             r = results[0]
-            head = (f"# {confetti} {r['rarity']} — "
-                    f"{self.animal_emoji(r['slug'], guild)} "
-                    f"{r['name']} {crown if r['rarity'] in ('UR', 'SSS') else ''}")
-            body = (f"{author.mention} quay được "
-                    f"{self.animal_emoji(r['slug'], guild)} "
-                    f"**{r['name']}** [{r['rarity']}]"
-                    + (f" — trùng, đổi **+{r['shards']}** mảnh"
-                       if r["dup"] else " — **thẻ mới!**"))
+            tail = (f"trùng +{r['shards']} mảnh" if r["dup"]
+                    else "thẻ mới")
+            line1 = (f"{author.mention} quay được "
+                     f"{self.animal_emoji(r['slug'], guild)} "
+                     f"**{r['name']}** [{r['rarity']}] • {tail}")
         else:
-            grid = "\n".join(
-                " ".join(self.animal_emoji(r["slug"], guild)
-                         for r in results[i:i + 5])
-                for i in (0, 5))
-            lines = []
-            for r in results:
-                mark = " ⭐" if r is best and \
-                    RARITY_ORDER[best["rarity"]] >= \
-                    RARITY_ORDER["SSR"] else ""
-                lines.append(
-                    f"{self.animal_emoji(r['slug'], guild)} "
-                    f"**{r['name']}** [{r['rarity']}]{mark}"
-                    + (f" trùng +{r['shards']} mảnh"
-                       if r["dup"] else " mới!"))
-            head = (f"# {confetti} QUAY x10 — cao nhất "
-                    f"{best['rarity']} "
-                    f"{self.animal_emoji(best['slug'], guild)} "
-                    f"{best['name']}")
-            body = f"{grid}\n" + "\n".join(lines)
+            new = sum(1 for r in results if not r["dup"])
+            shards = sum(r["shards"] for r in results)
+            line1 = (f"{author.mention} quay x10 • cao nhất "
+                     f"{self.animal_emoji(best['slug'], guild)} "
+                     f"**{best['name']}** [{best['rarity']}] • "
+                     f"{new} thẻ mới"
+                     + (f" • trùng +{shards} mảnh" if shards else ""))
         text = (
-            f"{head}\n{body}\n"
-            f"{'Lượt miễn phí đổi mảnh' if free else 'Đã trừ tiền quay'}"
-            f" • Số dư **{nk.gold_of(user):,} $** "
-            f"{self.em('yan8_gold', guild)} • Mảnh "
-            f"**{int(state.get('shards', 0)):,}** • Bộ sưu tập "
-            f"**{owned}/{total}**\n"
-            f"Pity: SSR+ còn "
-            f"**{31 - int(state.get('pity_ssr', 0))}** lượt • SSS "
-            f"còn **{91 - int(state.get('pity_sss', 0))}** lượt")
-        if best["rarity"] in ("SSR", "UR", "SSS"):
-            text = f"{confetti} {confetti}\n" + text
+            f"{line1}\n"
+            f"Số dư **{nk.gold_of(user):,} $** "
+            f"{self.em('yan8_gold', guild)} • Bộ sưu tập "
+            f"**{owned}/{total}** • Mảnh "
+            f"**{int(state.get('shards', 0)):,}** • Pity SSR+ "
+            f"{31 - int(state.get('pity_ssr', 0))} • SSS "
+            f"{91 - int(state.get('pity_sss', 0))}")
         return BoardView(timeout=None).set_board(
             text=text, accent=RARITY_COLORS[best["rarity"]],
             rows=self._result_rows(author, guild), image="gacha.png")
@@ -671,45 +867,46 @@ class Gacha(commands.Cog):
             animals = [a for a in animals
                        if q in _n(a[1]) or q in a[0]]
         animals.sort(key=lambda a: -RARITY_ORDER[a[2]])
-        per_page = 12
+        per_page = 8
         pages = max(1, (len(animals) + per_page - 1) // per_page)
         page = max(0, min(page, pages - 1))
         chunk = animals[page * per_page:(page + 1) * per_page]
-        bar_len = 20
-        filled = max(1 if owned else 0,
-                     round(owned * bar_len / total))
-        bar = "▓" * filled + "░" * (bar_len - filled)
-        lines = [
-            f"# {self.em('yan24_ticket', guild)} BỘ SƯU TẬP — "
-            f"{author.mention}",
-            f"Tiến độ **{owned}/{total}** "
-            f"({owned * 100 // total}%) `{bar}` • Mảnh "
-            f"**{int(state.get('shards', 0)):,}** • Lọc: "
-            f"**{filt}** • Trang **{page + 1}/{pages}**",
-        ]
         featured = state.get("featured")
+        featured_text = ""
         if featured in ANIMAL:
-            lines.append(
-                f"Thú trưng bày: "
-                f"{self.animal_emoji(featured, guild)} "
+            featured_text = (
+                f" • {self.animal_emoji(featured, guild)} "
                 f"**{ANIMAL[featured][0]}** [{ANIMAL[featured][1]}]")
+        lines = [
+            f"# {self.em('yan24_ticket', guild)} Bộ Sưu Tập "
+            f"**{owned}/{total}** ({owned * 100 // total}%)",
+            f"Mảnh **{int(state.get('shards', 0)):,}** • Lọc "
+            f"**{filt}** • Trang **{page + 1}/{pages}**"
+            f"{featured_text}",
+            "Tìm thú chưa có: `iyzoo <tên>` (vd `iyzoo kangaroo`).",
+        ]
         for slug, name, rarity in chunk:
             count = int(collection.get(slug, 0))
             if count > 0:
                 lines.append(
                     f"{self.animal_emoji(slug, guild)} **{name}** "
                     f"[{rarity}] x{count}")
-            elif rarity == "SSS":
+            elif rarity == "SSS" and not query:
+                # SSS bí ẩn ở danh sách, nhưng tìm theo tên vẫn ra tên.
                 lines.append(
                     f"{self.em('yan20_ripe', guild)} **???** "
-                    f"[SSS] — thần thú chưa lộ diện ✨")
+                    f"[SSS] chưa có")
             else:
-                lines.append(f"❓ **???** [{rarity}]")
+                lines.append(
+                    f"{self.em('yan20_ripe', guild)} {name} "
+                    f"[{rarity}] chưa có")
         rows = [[
-            ZooButton(author.id, filt, max(0, page - 1), "◀ Trước",
-                      disabled=page <= 0),
-            ZooButton(author.id, filt, min(pages - 1, page + 1), "Sau ▶",
-                      disabled=page >= pages - 1),
+            ZooButton(author.id, filt, max(0, page - 1), "Trước",
+                      disabled=page <= 0,
+                      emoji=self.em("yan24_ticket", guild)),
+            ZooButton(author.id, filt, min(pages - 1, page + 1), "Sau",
+                      disabled=page >= pages - 1,
+                      emoji=self.em("yan24_cage", guild)),
             GachaButton(author.id, "roll1", "Quay gacha",
                         discord.ButtonStyle.success,
                         emoji=self.em("yan24_cage", guild)),

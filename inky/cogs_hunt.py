@@ -24,7 +24,7 @@ PINK = discord.Color.from_rgb(244, 114, 182)
 GREY = discord.Color.from_rgb(148, 163, 184)
 RARITY_COLOR = {"thuong": TEAL, "hiem": BLUE, "sieu_hiem": PURPLE,
                 "huyen_thoai": GOLD, "than_thoai": PINK}
-PAGE = 12
+PAGE = 8  # album 8 dòng/trang cho đỡ dày chữ
 
 
 def _norm(text):
@@ -100,7 +100,13 @@ class Hunt(commands.Cog):
         got = self.em(sp["emoji"], guild)
         if got.startswith("<"):
             return got
-        return self.em(hd.FAMILY_FALLBACK[sp["family"]], guild) or got
+        fam = self.em(hd.FAMILY_FALLBACK[sp["family"]], guild)
+        if fam.startswith("<"):
+            return fam
+        # Họ chưa attach xong: emoji thú cũ đã gắn, không để trống.
+        old = {"rabbit": "yan19_rabbit", "wolf": "yan5_wolf",
+               "deer": "yan19_deer"}
+        return self.em(old.get(sp["family"], "yan19_deer"), guild)
 
     def gold(self, guild=None):
         return self.em("yan8_gold", guild)
@@ -118,55 +124,34 @@ class Hunt(commands.Cog):
                           arg, disabled)
 
     def home_view(self, member, guild=None, note=""):
+        """Board chính gọn: tiêu đề + 3 dòng + nút icon. Cơ hội/EV/
+        hướng dẫn nằm ở nút Chi tiết (ephemeral)."""
         user = self._user(member.id)
         data = hd.state_of(user)
         if data.get("pending"):
             return self.pending_view(member, guild, note)
-        level, xp_in, xp_need = hd.hunt_level(int(data["xp"]))
+        level, _xp_in, _xp_need = hd.hunt_level(int(data["xp"]))
         zone = hd.ZONES[data["zone"]]
         trap, bait = hd.TRAPS[data["trap"]], hd.BAITS[data["bait"]]
         bait_qty = int(data["baits"].get(data["bait"], 0))
         left = cooldown_left(user, "hunt")
-        ev = hd.expected_value(data["zone"], trap["rare"] * bait["rare"])
-        weights = zone["weights"]
-        total = sum(weights)
-        chance = " • ".join(
-            f"{hd.RARITIES[i][1]} {weights[i] / total * 100:.1f}%"
-            for i in range(5) if weights[i] / total >= 0.001)
-        beginner = ""
-        if int(data["caught"]) == 0:
-            beginner = ("\n**Người mới:** được tặng bẫy gỗ + 10 lá "
-                        "thơm, lần săn đầu chắc chắn bắt được thú. "
-                        "Bấm **Đi săn** rồi chọn Theo dấu hoặc Đặt bẫy.")
-        missing = [k for k in hd.zone_species(data["zone"])
-                   if k not in data["collection"]]
-        hint = ""
-        if missing:
-            k = missing[0]
-            hint = (f"\nAlbum còn thiếu ở khu này: "
-                    f"{self.animal_em(k, guild)} "
-                    f"**{hd.SPECIES[k]['label']}** và "
-                    f"{len(missing) - 1} loài nữa.")
-        cd_text = (f"Đang hồi chiêu, mở lại <t:{int(time.time() + left)}:R>"
-                   if left > 0 else "Sẵn sàng đi săn")
-        text = (
+        lines = [
             f"# {self.em('yan29_ui_forest', guild)} Săn Thú — "
-            f"{zone['label']}\n"
-            f"{member.mention} • Cấp săn thú **{level}** "
-            f"({xp_in}/{xp_need} XP) • Đã bắt **{data['caught']}** con • "
-            f"Album **{len(data['collection'])}/180** loài\n"
-            f"{zone['desc']}\n"
-            f"**Bẫy:** {trap['label']} (bắt +{trap['catch']}%, thú "
-            f"hiếm x{trap['rare']}) • **Mồi nhử:** {bait['label']} "
-            f"x{bait_qty} ({bait['price']} $/cái, thú hiếm "
-            f"x{bait['rare']})\n"
-            f"**Cơ hội khu này:** {chance}\n"
-            f"**Ước tính:** khoảng **{ev:.0f}** {self.gold(guild)}/lượt "
-            f"trước tiền mồi • {cd_text} (hồi 30 phút)\n"
-            f"Pity: còn **{max(0, hd.PITY_RARE - data['pity'])}** lượt "
-            f"nữa chắc chắn Siêu hiếm+ • Số dư "
-            f"**{nk.gold_of(user):,}** {self.gold(guild)}"
-            f"{beginner}{hint}" + (f"\n{note}" if note else ""))
+            f"{zone['label']}",
+            f"Cấp **{level}** • Album "
+            f"**{len(data['collection'])}/180** • Đã bắt "
+            f"**{data['caught']}** con",
+            f"{trap['label']} • {bait['label']} x{bait_qty} • "
+            f"**{nk.gold_of(user):,} $** {self.gold(guild)}",
+            (f"Hồi chiêu, mở lại <t:{int(time.time() + left)}:R> • "
+             if left > 0 else "Sẵn sàng đi săn • ")
+            + f"Pity Siêu hiếm+ còn "
+              f"**{max(0, hd.PITY_RARE - data['pity'])}** lượt",
+        ]
+        if int(data["caught"]) == 0:
+            lines.append("Người mới: lần đầu chắc bắt được thú.")
+        if note:
+            lines.append(note)
         uid = member.id
         rows = [
             [self._btn(uid, "tracks", "Đi săn", guild,
@@ -175,33 +160,75 @@ class Hunt(commands.Cog):
                        disabled=left > 0),
              self._btn(uid, "zones", "Đổi khu", guild,
                        "yan29_ui_compass"),
-             self._btn(uid, "album", "Album 180", guild,
+             self._btn(uid, "album", "Album", guild,
                        "yan29_ui_album"),
-             self._btn(uid, "shop", "Shop bẫy/mồi", guild,
-                       "yan29_ui_trap")],
-            [self._btn(uid, "quest", "Nhiệm vụ ngày", guild,
-                       "yan29_ui_quest"),
-             self._btn(uid, "freebait", "Mồi miễn phí", guild,
-                       "yan29_ui_bait"),
-             self._btn(uid, "top", "Thú to/hiếm", guild,
-                       "yan29_ui_crown"),
-             self._btn(uid, "bal", "Số dư", guild, "yan29_ui_bag")],
+             self._btn(uid, "shop", "Shop", guild, "yan29_ui_trap")],
+            [self._btn(uid, "quest", "Nhiệm vụ", guild,
+                        "yan29_ui_quest"),
+             self._btn(uid, "freebait", "Mồi free", guild,
+                        "yan29_ui_bait"),
+             self._btn(uid, "top", "Top thú", guild,
+                        "yan29_ui_crown"),
+             self._btn(uid, "detail", "Chi tiết", guild,
+                        "yan29_ui_leaf")],
         ]
         return BoardView(timeout=None).set_board(
-            text=text, accent=GREEN, rows=rows)
+            text="\n".join(lines), accent=GREEN, rows=rows)
+
+    def detail_view(self, member, guild=None):
+        """Chi tiết ephemeral: cơ hội/EV/dấu vết/hướng dẫn."""
+        user = self._user(member.id)
+        data = hd.state_of(user)
+        zone = hd.ZONES[data["zone"]]
+        trap, bait = hd.TRAPS[data["trap"]], hd.BAITS[data["bait"]]
+        ev = hd.expected_value(data["zone"], trap["rare"] * bait["rare"])
+        weights, total = zone["weights"], sum(zone["weights"])
+        chance = " • ".join(
+            f"{hd.RARITIES[i][1]} {weights[i] / total * 100:.1f}%"
+            for i in range(5) if weights[i] / total >= 0.001)
+        missing = [k for k in hd.zone_species(data["zone"])
+                   if k not in data["collection"]]
+        lines = [
+            f"# {self.em('yan29_ui_leaf', guild)} Chi Tiết Săn Thú",
+            f"**{zone['label']}:** {zone['desc']}",
+            f"Cơ hội: {chance}",
+            f"Ước tính ~**{ev:.0f} $**/lượt trước tiền mồi • "
+            f"hồi chiêu 30 phút",
+            f"Bẫy {trap['label']}: bắt +{trap['catch']}%, hiếm "
+            f"x{trap['rare']} • Mồi {bait['label']}: "
+            f"{bait['price']} $/cái, hiếm x{bait['rare']}",
+            "**Theo dấu:** bắt ~85%, hiếm x1.8. **Đặt bẫy:** bắt "
+            "~97%. **Bỏ qua:** không tốn mồi/hồi chiêu.",
+        ]
+        if missing:
+            k = missing[0]
+            lines.append(
+                f"Khu này còn thiếu {len(missing)} loài, vd "
+                f"{self.animal_em(k, guild)} "
+                f"**{hd.SPECIES[k]['label']}**")
+        lines += [
+            "Người mới tặng bẫy gỗ + 10 lá thơm, lần đầu chắc bắt "
+            "được. Bắt xong chọn Bán ngay hoặc Giữ trưng bày.",
+            "SHINY bán x5. Pity 20 lượt chắc Siêu hiếm+. Hết mồi "
+            "bấm Mồi free hoặc Shop.",
+        ]
+        rows = [[self._btn(member.id, "tracks", "Đi săn", guild,
+                           "yan29_ui_tracks",
+                           style=discord.ButtonStyle.success),
+                 self._btn(member.id, "home", "Board săn", guild,
+                           "yan29_ui_forest")]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GREEN, rows=rows)
 
     def tracks_view(self, member, guild=None):
         user = self._user(member.id)
         data = hd.state_of(user)
         zone = hd.ZONES[data["zone"]]
         text = (
-            f"# {self.em('yan29_ui_tracks', guild)} Dấu Vết Thú\n"
-            f"{member.mention} thấy dấu chân mới ở **{zone['label']}**"
-            f", bụi cây còn rung động.\n"
-            f"**Theo dấu:** bắt chắc khoảng **85%**, thú hiếm dễ gặp "
-            f"hơn x1.8.\n"
-            f"**Đặt bẫy:** bắt chắc khoảng **97%**, thú thường dễ gặp.\n"
-            f"**Bỏ qua:** không tốn mồi, không hồi chiêu.")
+            f"# {self.em('yan29_ui_tracks', guild)} Dấu Vết — "
+            f"{zone['label']}\n"
+            f"**Theo dấu** bắt ~85%, hiếm x1.8 • **Đặt bẫy** bắt "
+            f"~97% • **Bỏ qua** không tốn lượt")
         uid = member.id
         rows = [[
             self._btn(uid, "hunt", "Theo dấu", guild,
@@ -222,17 +249,15 @@ class Hunt(commands.Cog):
             return self.home_view(member, guild, note)
         sp = hd.SPECIES[pending["kind"]]
         shiny = (f" {self.em('yan29_ui_sparkles', guild)} "
-                 f"**SHINY — giá x5!**" if pending.get("shiny") else "")
+                 f"**SHINY x5!**" if pending.get("shiny") else "")
         text = (
             f"# {self.animal_em(pending['kind'], guild)} {sp['label']}\n"
-            f"{member.mention} bắt được thú "
             f"**{hd.RARITY_LABEL[sp['rarity']]}** • "
-            f"**{pending['kg']:.1f} kg**{shiny}\n"
-            f"Bán ngay được **{pending['value']:,}** "
-            f"{self.gold(guild)}, hoặc giữ làm thú trưng bày hiện "
-            f"lên `iyme` (không nhận $).\n"
-            f"Album **{len(data['collection'])}/180** loài • Số dư "
-            f"**{nk.gold_of(user):,}** {self.gold(guild)}"
+            f"**{pending['kg']:.1f} kg**{shiny} • Bán "
+            f"**+{pending['value']:,} $** {self.gold(guild)} hoặc "
+            f"giữ trưng bày\n"
+            f"Album **{len(data['collection'])}/180** • Số dư "
+            f"**{nk.gold_of(user):,} $** {self.gold(guild)}"
             + (f"\n{note}" if note else ""))
         uid = member.id
         rows = [[
@@ -259,9 +284,8 @@ class Hunt(commands.Cog):
             mark = self.em("yan10_tick" if unlocked else "yan10_cross",
                            guild)
             lines.append(
-                f"{mark} **{info['label']}** — 30 loài (đã có {owned}) "
-                f"• {info['desc']}"
-                + ("" if unlocked else f"\nMở khóa: {why}"))
+                f"{mark} **{info['label']}** — đã có {owned}/30"
+                + ("" if unlocked else f" • {why}"))
             options.append(discord.SelectOption(
                 label=info["label"] + ("" if unlocked else " (chưa mở)"),
                 value=key,
@@ -301,10 +325,9 @@ class Hunt(commands.Cog):
             rec = data["records"].get(k)
             lines.append(
                 f"{self.animal_em(k, guild)} **{sp['label']}** "
-                f"[{hd.RARITY_LABEL[sp['rarity']]} • "
-                f"{hd.ZONES[sp['zone']]['label']}] "
+                f"[{hd.RARITY_LABEL[sp['rarity']]}] "
                 f"{'x' + str(got) if got else 'chưa có'} • "
-                f"~{sp['sell']:,} {self.gold(guild)}"
+                f"~{sp['sell']:,} $ {self.gold(guild)}"
                 + (f" • kỷ lục {rec['kg']:.1f}kg" if rec else ""))
         lines.append(f"Trang {page + 1}/{pages}")
         options = [discord.SelectOption(label="Tất cả bậc", value="all")]
@@ -322,9 +345,12 @@ class Hunt(commands.Cog):
                                     feature)])
         rows.append([
             self._btn(member.id, "album", "Trước", guild,
-                      arg=f"{rarity}-{page - 1}", disabled=page <= 0),
+                      "yan29_ui_compass",
+                      arg=f"{rarity}-{max(0, page - 1)}",
+                      disabled=page <= 0),
             self._btn(member.id, "album", "Sau", guild,
-                      arg=f"{rarity}-{page + 1}",
+                      "yan29_ui_leaf",
+                      arg=f"{rarity}-{min(pages - 1, page + 1)}",
                       disabled=page >= pages - 1),
             self._btn(member.id, "home", "Về board săn", guild,
                       "yan29_ui_forest")])
@@ -334,44 +360,45 @@ class Hunt(commands.Cog):
     def shop_view(self, member, guild=None, note=""):
         user = self._user(member.id)
         data = hd.state_of(user)
-        lines = [f"# {self.em('yan29_ui_trap', guild)} Shop Bẫy & Mồi Nhử",
-                 f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)} • "
-                 f"Mồi miễn phí: 5 lá thơm mỗi giờ.",
-                 "**Bẫy** (mua 1 lần, bấm để dùng):"]
+        lines = [f"# {self.em('yan29_ui_trap', guild)} Shop Bẫy & Mồi",
+                 f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}",
+                 "**Bẫy** (bấm để dùng):"]
         for key, trap in hd.TRAPS.items():
             state = ("đang dùng" if data["trap"] == key else
                      "đã có" if key in data["traps"] else
                      f"{trap['price']:,} $")
             lines.append(f"{self.em('yan29_ui_trap', guild)} "
-                         f"**{trap['label']}** — {state} • "
-                         f"{trap['desc']}")
-        lines.append("**Mồi nhử** (bấm mua x10 và dùng luôn):")
+                         f"**{trap['label']}** — {state} • bắt "
+                         f"+{trap['catch']}% • hiếm x{trap['rare']}")
+        lines.append("**Mồi** (bấm mua x10, dùng luôn):")
         for key, bait in hd.BAITS.items():
             lines.append(f"{self.em('yan29_ui_bait', guild)} "
                          f"**{bait['label']}** "
                          f"x{int(data['baits'].get(key, 0))} — "
-                         f"{bait['price']} $/cái • {bait['desc']}")
+                         f"{bait['price']} $/cái • hiếm x{bait['rare']}")
         if note:
             lines.append(note)
         uid = member.id
         rows = [
             [self._btn(uid, "buytrap", t["label"].replace("Bẫy ", ""),
-                       guild, arg=k,
+                       guild, "yan29_ui_trap", arg=k,
                        style=discord.ButtonStyle.success
                        if data["trap"] == k else None)
              for k, t in list(hd.TRAPS.items())[:3]],
             [self._btn(uid, "buytrap", t["label"].replace("Bẫy ", ""),
-                       guild, arg=k,
+                       guild, "yan29_ui_trap", arg=k,
                        style=discord.ButtonStyle.success
                        if data["trap"] == k else None)
              for k, t in list(hd.TRAPS.items())[3:]]
             + [self._btn(uid, "freebait", "Mồi miễn phí", guild,
                          "yan29_ui_bait")],
             [self._btn(uid, "buybait",
-                       b["label"] + " x10", guild, arg=k)
+                       b["label"] + " x10", guild, "yan29_ui_bait",
+                       arg=k)
              for k, b in list(hd.BAITS.items())[:2]],
             [self._btn(uid, "buybait",
-                       b["label"] + " x10", guild, arg=k)
+                       b["label"] + " x10", guild, "yan29_ui_bait",
+                       arg=k)
              for k, b in list(hd.BAITS.items())[2:]],
             [self._btn(uid, "home", "Về board săn", guild,
                        "yan29_ui_forest",
@@ -386,17 +413,17 @@ class Hunt(commands.Cog):
         items = hd.daily_quests(data, time.time())
         self._save(user)
         lines = [f"# {self.em('yan29_ui_quest', guild)} "
-                 f"Nhiệm Vụ Săn Thú Hôm Nay",
-                 "Nhiệm vụ dễ, không bắt săn thú thần thoại."]
+                 f"Nhiệm Vụ Săn Thú"]
         buttons = []
         for i, q in enumerate(items):
             state = ("đã nhận" if q["claimed"] else
                      "xong — bấm nhận" if q["progress"] >= q["target"]
                      else f"{q['progress']}/{q['target']}")
             lines.append(f"**{i + 1}. {q['label']}** — {state} • "
-                         f"thưởng **{q['reward']:,}** {self.gold(guild)}")
+                         f"thưởng **{q['reward']:,} $** {self.gold(guild)}")
             buttons.append(self._btn(
                 member.id, "claimquest", f"Nhận {i + 1}", guild,
+                "yan29_ui_quest",
                 arg=str(i), disabled=q["claimed"]
                 or q["progress"] < q["target"],
                 style=discord.ButtonStyle.success))
@@ -431,9 +458,9 @@ class Hunt(commands.Cog):
             lines.append(
                 f"**{i}.** {name} — {self.animal_em(best['kind'], guild)} "
                 f"**{sp['label']}** {best['kg']:.1f}kg • "
-                f"{value:,} {self.gold(guild)} • album {owned}/180")
+                f"{value:,} $ {self.gold(guild)}")
         if not rows:
-            lines.append("Chưa ai bắt được thú. Bấm Đi săn mở hàng nhé.")
+            lines.append("Chưa ai bắt được thú.")
         rows_btn = [[self._btn(member.id, "tracks", "Đi săn", guild,
                                "yan29_ui_tracks"),
                      self._btn(member.id, "home", "Về board săn",
@@ -479,10 +506,9 @@ class Hunt(commands.Cog):
             if not result["ok"]:
                 text = (
                     f"# {self.em('yan29_ui_leaf', guild)} Thú chạy mất!\n"
-                    f"{member.mention} suýt bắt được nhưng nó thoát "
-                    f"rồi. Vẫn được +3 XP, pity tăng 1.\n"
-                    f"Hồi chiêu **{fmt_left(COOLDOWNS['hunt'])}** • "
-                    f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}")
+                    f"+3 XP • pity +1 • hồi "
+                    f"{fmt_left(COOLDOWNS['hunt'])} • Số dư "
+                    f"**{nk.gold_of(user):,} $** {self.gold(guild)}")
                 rows = [[self._btn(member.id, "home", "Về board săn",
                                    guild, "yan29_ui_forest"),
                          self._btn(member.id, "album", "Album", guild,
@@ -492,13 +518,11 @@ class Hunt(commands.Cog):
                         text=text, accent=GREY, rows=rows)))
             extras = []
             if result["is_new"]:
-                extras.append(f"Loài mới vào album "
-                              f"({result['collection']}/180)")
+                extras.append(f"Loài mới ({result['collection']}/180)")
             if result["is_record"]:
-                extras.append("Kỷ lục cân nặng mới")
+                extras.append("Kỷ lục mới")
             if result["level_up"]:
-                extras.append(f"Lên cấp săn thú {result['level']} "
-                              f"— kiểm tra Đổi khu")
+                extras.append(f"Lên cấp {result['level']}")
             note = " • ".join(extras)
             await interaction.edit_original_response(**board_kwargs(
                 self.pending_view(member, guild, note)))
@@ -523,6 +547,9 @@ class Hunt(commands.Cog):
             return await edit(self.tracks_view(member, guild))
         if action == "hunt" and arg in ("track", "trap"):
             return await self._do_hunt(interaction, arg)
+        if action == "detail":
+            return await interaction.followup.send(
+                view=self.detail_view(member, guild), ephemeral=True)
         if action == "home":
             return await edit(self.home_view(member, guild))
         if action == "zones":
@@ -543,7 +570,7 @@ class Hunt(commands.Cog):
         if action == "bal":
             return await interaction.followup.send(
                 f"{self.em('yan29_ui_bag', guild)} {member.mention} có "
-                f"**{nk.gold_of(user):,}** {self.gold(guild)}.",
+                f"**{nk.gold_of(user):,} $** {self.gold(guild)}.",
                 ephemeral=True)
         if action == "sell" or action == "keep":
             pending = data.get("pending")
@@ -556,7 +583,7 @@ class Hunt(commands.Cog):
                 hd._quest_progress(data, time.time(), "sell",
                                    int(pending["value"]))
                 note = (f"Đã bán **{hd.SPECIES[pending['kind']]['label']}**"
-                        f" được **+{pending['value']:,}** "
+                        f" được **+{pending['value']:,} $** "
                         f"{self.gold(guild)}.")
             else:
                 data["featured"] = pending["kind"]
@@ -587,7 +614,7 @@ class Hunt(commands.Cog):
                     return await edit(self.shop_view(
                         member, guild,
                         f"Không đủ $: cần {trap['price']:,}, cậu có "
-                        f"{nk.gold_of(user):,}."))
+                        f"{nk.gold_of(user):,} $."))
                 nk.add_gold(user, -trap["price"])
                 data["traps"].append(arg)
             data["trap"] = arg
@@ -603,7 +630,7 @@ class Hunt(commands.Cog):
                 return await edit(self.shop_view(
                     member, guild,
                     f"Không đủ $: cần {cost:,}, cậu có "
-                    f"{nk.gold_of(user):,}."))
+                    f"{nk.gold_of(user):,} $."))
             nk.add_gold(user, -cost)
             data["baits"][arg] = int(data["baits"].get(arg, 0)) + 10
             data["bait"] = arg
@@ -622,7 +649,7 @@ class Hunt(commands.Cog):
             else:
                 q["claimed"] = True
                 nk.add_gold(user, q["reward"])
-                note = (f"Nhận thưởng **+{q['reward']:,}** "
+                note = (f"Nhận thưởng **+{q['reward']:,} $** "
                         f"{self.gold(guild)}.")
             self._save(user)
             return await edit(self.quest_view(member, guild, note))

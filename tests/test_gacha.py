@@ -180,21 +180,28 @@ def test_zoo_pagination_filter_progress_featured():
     store.save_user(user)
     view = cog.zoo_view(_author(), "all", 0)
     text = view.children[0].children[0].content
-    assert "3/200" in text and "▓" in text and "░" in text
+    assert "3/200" in text
     assert "Rồng đen huyền thoại" in text      # SSS lên đầu trang 1
-    assert "???" in text                        # con chưa có ẩn tên
+    assert "???** [SSS] chưa có" in text       # SSS chưa có bí ẩn
+    assert "✨" not in text and "❓" not in text
+    assert "iyzoo <tên>" in text
     labels = [i.label for i in view.items
               if getattr(i, "label", None)]
-    assert "Sau ▶" in labels
-    # Lọc SSS: 5 con, 1 trang, nút Sau khóa.
+    assert "Sau" in labels and "Trước" in labels
+    assert not any("◀" in l or "▶" in l for l in labels)
+    # Lọc SSS: 8 con, 1 trang (8/trang), SSS chưa có vẫn ???.
     view = cog.zoo_view(_author(), "SSS", 0)
     text = view.children[0].children[0].content
     assert "Trang **1/1**" in text
-    assert "thần thú chưa lộ diện" in text
-    # Trang cuối lọc all không vượt.
+    assert "???** [SSS] chưa có" in text
+    # Tìm theo tên ra cả con chưa sở hữu, hiện tên thật.
+    view = cog.zoo_view(_author(), "all", 0, query="kangaroo")
+    text = view.children[0].children[0].content
+    assert "Kangaroo" in text and "chưa có" in text
+    # Trang cuối lọc all không vượt: 200 con / 8 = 25 trang.
     view = cog.zoo_view(_author(), "all", 99)
     text = view.children[0].children[0].content
-    assert "Trang **17/17**" in text
+    assert "Trang **25/25**" in text
     help_text = dict((c[0], c[3]) for c in HELP_CATEGORIES)
     assert "iygacha" in help_text["gacha"]
     assert "iyzoo" in help_text["gacha"]

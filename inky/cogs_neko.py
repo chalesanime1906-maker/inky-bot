@@ -82,25 +82,43 @@ ANIMATED_EMOJI.update(f"yan25_{slug}"
 # emoji họ cùng hình dáng khi loài chưa gắn xong).
 EMOJI_FALLBACK.update({sp["emoji"]: ""
                        for sp in fishing_data.SPECIES.values()})
-EMOJI_FALLBACK.update({f"yan28_ui_{n}": "" for n in (
-    "rod", "bait", "bag", "bucket", "basket", "compass", "sun",
-    "cloud", "rainbow", "anchor", "wave", "sparkles", "star",
-    "crown", "gem", "coral", "hook", "coin")})
+EMOJI_FALLBACK.update({f"yan28_ui_{n}": u for n, u in {
+    "rod": "🎣", "bait": "🪱", "bag": "🎒", "bucket": "🪣",
+    "basket": "🧺", "compass": "🧭", "sun": "☀️", "cloud": "☁️",
+    "rainbow": "🌈", "anchor": "⚓", "wave": "🌊",
+    "sparkles": "✨", "star": "⭐", "crown": "👑", "gem": "💎",
+    "coral": "🪸", "hook": "🪝", "coin": "🪙"}.items()})
 try:
     from . import hunt_data as _hunt_data
     EMOJI_FALLBACK.update({sp["emoji"]: ""
                            for sp in _hunt_data.SPECIES.values()})
-    EMOJI_FALLBACK.update({f"yan29_ui_{n}": "" for n in (
-        "trap", "bait", "forest", "tracks", "album", "quest",
-        "crown", "bag", "compass", "sparkles", "leaf", "moon")})
+    EMOJI_FALLBACK.update({f"yan29_ui_{n}": u for n, u in {
+        "trap": "🪤", "bait": "🍃", "forest": "🌲",
+        "tracks": "🐾", "album": "📖", "quest": "🎯",
+        "crown": "👑", "bag": "🎒", "compass": "🧭",
+        "sparkles": "✨", "leaf": "🍀", "moon": "🌙"}.items()})
 except Exception:
     pass
 try:
     from . import earn_data as _earn_data
-    EMOJI_FALLBACK.update({f"yan31_{n}": "" for n in _earn_data.ICONS})
+    _yan31_fb = {
+        "tea": "🧋", "delivery": "🛵", "mechanic": "🔧",
+        "streamer": "🎙️", "chef": "👨‍🍳", "artist": "🎨",
+        "drink": "🥤", "coder": "💻", "wheel": "🎡",
+        "trophy": "🏆", "medal1": "🥇", "medal2": "🥈",
+        "medal3": "🥉", "bag": "🎒", "clock": "🕐",
+        "calendar": "📅", "star": "⭐", "sparkles": "✨",
+        "party": "🎉", "briefcase": "💼", "moon": "🌙",
+        "fire": "🔥", "check": "🏁", "refresh": "🔄"}
+    EMOJI_FALLBACK.update({f"yan31_{n}": _yan31_fb.get(n, "⭐")
+                           for n in _earn_data.ICONS})
 except Exception:
     pass
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
+# Icon tiền/túi dùng khắp board: fallback tạm khi chưa attach,
+# custom gắn xong tự thay, không để trống cạnh số $.
+EMOJI_FALLBACK.update({"yan8_gold": "💸", "yan12_bag": "🎒",
+                       "yan12_ticket": "🎟️"})
 _BULK_PREFIXES = ("yan28_", "yan29_", "yan30_", "yan31_")
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel
@@ -149,13 +167,21 @@ class Emoji:
     async def _attach_bulk(self, paths):
         def priority(path):
             name = path.stem
-            if name.startswith("yan28_") and "_ui_" not in name:
+            # Icon UI/tiêu đề/nút gắn TRƯỚC loài: board mở ngay sau
+            # restart đã có icon, loài chờ fallback họ/cũ.
+            if "_ui_" in name or name.startswith("yan31_"):
+                return (0, 0, 0, 0, name)
+            if name.startswith("yan28_"):
                 sp = fishing_data.SPECIES.get(name[6:])
                 if sp:
-                    return (0, fishing_data.ZONE_ORDER.index(sp["zone"]),
+                    return (1, fishing_data.ZONE_ORDER.index(sp["zone"]),
                             fishing_data.RARITY_INDEX[sp["rarity"]],
                             sp["variant"], name)
-            return (1, 0, 0, 0, name)
+            if name.startswith("yan29_"):
+                return (2, 0, 0, 0, name)
+            if name.startswith("yan30_"):
+                return (3, 0, 0, 0, name)
+            return (4, 0, 0, 0, name)
         todo = sorted(paths, key=priority)
         print(f"[inky] Gắn nền {len(todo)} emoji yan28/29/30/31 "
               f"(đang có {len(self.app)} application emoji)...")
@@ -754,7 +780,7 @@ class Neko(commands.Cog):
             name = discord.utils.escape_markdown(resolved[uid][0])
             mark = (self.emoji.get(medals[i - 1], guild)
                     if i <= 3 else f"**{i}.**")
-            lines.append(f"{mark} **{name}** — **{gold:,}** {gold_em}")
+            lines.append(f"{mark} **{name}** — **{gold:,} $** {gold_em}")
         if not rows:
             lines.append("Chưa ai có $. Kiếm $ bằng nối từ, "
                          "`iywork`, `iyfish` nhé.")
@@ -763,18 +789,17 @@ class Neko(commands.Cog):
                          if uid == member.id), None)
         if own_rank:
             lines.append(f"Bạn hạng **{own_rank}** • "
-                         f"**{own_gold:,}** {gold_em}")
+                         f"**{own_gold:,} $** {gold_em}")
         else:
             all_rows = self._gold_rows()
             rank_all = next((i for i, (uid, _g)
                              in enumerate(all_rows, 1)
                              if uid == member.id), None)
             lines.append(
-                f"Bạn hạng **{rank_all}** • **{own_gold:,}** {gold_em}"
+                f"Bạn hạng **{rank_all}** • **{own_gold:,} $** {gold_em}"
                 if rank_all else
-                f"Bạn chưa có hạng • **{own_gold:,}** {gold_em}")
-        lines.append(f"Trang {page + 1}/{pages} • Top 50 toàn cục, "
-                     f"không tính bot.")
+                f"Bạn chưa có hạng • **{own_gold:,} $** {gold_em}")
+        lines[-1] += f" • Trang {page + 1}/{pages}"
         uid = member.id
         rows_btn = [[
             GoldTopButton(uid, "prev", max(0, page - 1), "Trước",
@@ -1247,7 +1272,7 @@ class Neko(commands.Cog):
             if row["net"] > 0:
                 lines.append(
                     f"{self.emoji.get('yan10_tick', guild)} <@{uid}> "
-                    f"({detail}) thắng **+{row['net']:,}** "
+                    f"({detail}) thắng **+{row['net']:,} $** "
                     f"{self._gold(guild)}")
             elif row["net"] < 0:
                 lines.append(

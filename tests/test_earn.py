@@ -109,7 +109,16 @@ def test_earn_work_pays_once_then_cooldown_persistent():
     ctx = FakeCtx()
     run(cog.work.callback(cog, ctx))
     board = board_text(ctx.sent[0][1])
-    assert "Pha trà sữa" in board and "Code thuê" in board
+    # Board chính gọn: tên việc + lương + cấp nằm trên nút,
+    # mô tả việc chỉ ở Chi tiết ephemeral.
+    assert len(board.splitlines()) <= 3
+    labels = [i.label for i in ctx.sent[0][1].items]
+    assert any(l.startswith("Pha trà sữa") and "Lv1" in l
+               for l in labels)
+    assert any(l.startswith("Code thuê") for l in labels)
+    assert "Chi tiết" in labels
+    detail = board_text(cog.work_detail_view(ctx.author))
+    assert "Pha từng ly" in detail and "Tăng ca" in detail
     assert nk.gold_of(store.user(111)) == 0  # chưa chọn việc chưa trả
     inter = FakeInteraction()
     run(cog._choose_job(inter, "coder"))
@@ -121,8 +130,8 @@ def test_earn_work_pays_once_then_cooldown_persistent():
     paid = nk.gold_of(store.user(111))
     assert 900 <= paid <= 2100
     final = board_text(inter.edits[-1]["view"])
-    assert "Thẻ Lương" in final and "Nhận:" in final
-    assert "`" not in final.split("Nhận:")[1].split("\n")[0]
+    assert "Thẻ Lương" in final and f"+{paid:,} $" in final
+    assert len(final.splitlines()) <= 3
     # Chốt lần hai không trả đôi (pending đã xóa, restart cũng vậy)
     cog2, _ = make_cog(store)
     run(cog2._resolve_work_event(FakeInteraction(), "overtime"))
@@ -138,7 +147,8 @@ def test_earn_wheel_image_and_spin_once():
     cog, store = make_cog(seed=9)
     ctx = FakeCtx(444)
     run(cog.wheel.callback(cog, ctx))
-    assert "Quay lại" in board_text(ctx.sent[0][1])
+    labels = [i.label for i in ctx.sent[0][1].items]
+    assert "Quay ngay" in labels  # lượt đầu không ghi Quay lại
     assert nk.gold_of(store.user(444)) == 0
     inter = FakeInteraction(444)
     run(cog._spin_wheel(inter))
@@ -147,7 +157,10 @@ def test_earn_wheel_image_and_spin_once():
     assert len(inter.edits) >= 5  # animation chậm dần + chốt
     assert all(e.get("attachments") for e in inter.edits)
     final = board_text(inter.edits[-1]["view"])
-    assert "Số dư mới:" in final and "`" not in final
+    assert "Số dư" in final and "$" in final and "`" not in final
+    spin = [i for i in inter.edits[-1]["view"].items
+            if getattr(i, "label", "") == "Quay tiếp"]
+    assert spin and spin[0].disabled
     # Quay lại ngay: cooldown, tiền không đổi
     run(cog._spin_wheel(FakeInteraction(444)))
     assert nk.gold_of(store.user(444)) == prize

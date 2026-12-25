@@ -23,7 +23,7 @@ PURPLE = discord.Color.from_rgb(167, 139, 250)
 GREY = discord.Color.from_rgb(148, 163, 184)
 RARITY_COLOR = {"thuong": TEAL, "hiem": BLUE, "sieu_hiem": PURPLE,
                 "huyen_thoai": GOLD, "than_thoai": PINK}
-PAGE = 12
+PAGE = 8  # album 8 dòng/trang cho đỡ dày chữ
 
 
 def _norm(text: str) -> str:
@@ -99,7 +99,12 @@ class Fishing(commands.Cog):
         got = self.em(sp["emoji"], guild)
         if got.startswith("<"):
             return got
-        return self.em(fd.FAMILY_FALLBACK[sp["family"]], guild) or got
+        fam = self.em(fd.FAMILY_FALLBACK[sp["family"]], guild)
+        if fam.startswith("<"):
+            return fam
+        big = any(k in sp["family"] for k in
+                  ("shark", "whale", "orca", "stingray"))
+        return self.em("yan5_shark" if big else "yan5_fish", guild)
 
     def gold(self, guild=None):
         return self.em("yan8_gold", guild)
@@ -118,58 +123,32 @@ class Fishing(commands.Cog):
 
     # -- board chính -----------------------------------------------------
     def home_view(self, member, guild=None, note=""):
+        """Board chính gọn: tiêu đề + 3 dòng + nút icon. Cơ hội/EV/
+        thời tiết/hướng dẫn nằm ở nút Chi tiết (ephemeral)."""
         user = self._user(member.id)
         data = gl.fish_of(user)
-        level, xp_in, xp_need = gl.fish_level(int(data["xp"]))
+        level, _xp_in, _xp_need = gl.fish_level(int(data["xp"]))
         zone = fd.ZONES[data["zone"]]
         rod = fd.RODS[data["rod"]]
         bait = fd.BAITS[data["bait"]]
         bait_qty = int(data["baits"].get(data["bait"], 0))
-        weather = gl.fishing_weather(time.time())
-        ev = fd.expected_value(data["zone"], rod["rare"], bait["rare"])
-        weights = zone["weights"]
-        total_w = sum(weights)
-        chance = " • ".join(
-            f"{fd.RARITIES[i][1]} {weights[i] / total_w * 100:.1f}%"
-            for i in range(5) if weights[i] / total_w >= 0.001)
-        tutorial = ""
-        if int(data["caught"]) < 5:
-            tutorial = (f"\n**Người mới ({data['caught']}/5):** bấm "
-                        f"**Câu ngay** — 5 lần đầu chắc chắn có cá, "
-                        f"lần 5 có cá Hiếm. Cá thường tự bán lấy $, "
-                        f"cá quý bot giữ trong Túi cá cho cậu.")
-        missing = [k for k in fd.zone_species(data["zone"])
-                   if k not in data["collection"]]
-        hint = ""
-        if missing:
-            k = missing[0]
-            hint = (f"\nAlbum còn thiếu ở khu này: "
-                    f"{self.fish_em(k, guild)} **{fd.SPECIES[k]['label']}**"
-                    f" ({fd.RARITY_LABEL[fd.SPECIES[k]['rarity']]}) "
-                    f"và {len(missing) - 1} loài nữa.")
-        event = self._event(interaction_channel=None)
-        text = (
+        lines = [
             f"# {self.em('yan28_ui_rod', guild)} Câu Cá — "
-            f"{zone['label']}\n"
-            f"{member.mention} • Cấp câu cá **{level}** "
-            f"({xp_in}/{xp_need} XP) • Đã câu **{data['caught']}** lần • "
-            f"Album **{len(data['collection'])}/320** loài\n"
-            f"{self.em('yan28_ui_wave', guild)} {zone['desc']}\n"
-            f"**Cần:** {rod['label']} (cá hiếm x{rod['rare']}, chờ "
-            f"{rod['cd']}s) • **Mồi:** {bait['label']} x{bait_qty} "
-            f"(mua {bait['price']} $/cái, cá hiếm x{bait['rare']})\n"
-            f"**Cơ hội khu này:** {chance}\n"
-            f"**Ước tính:** trung bình khoảng **{ev:.0f}** "
-            f"{self.gold(guild)}/lần trước tiền mồi • "
-            f"Thời tiết: **{weather['label']}**"
-            f"{' (cá hiếm dễ cắn hơn)' if weather['rare'] > 1 else ''}\n"
-            f"Pity: còn **{max(0, fd.PITY_RARE - data['pity_rare'])}** "
-            f"lần nữa chắc chắn Siêu hiếm+ • Chuỗi câu "
-            f"**x{data['combo']}** • Túi **{len(data['bag_items'])}"
-            f"/{fd.BAG_MAX}** • Số dư **{nk.gold_of(user):,} $** "
-            f"{self.gold(guild)}"
-            f"{tutorial}{hint}"
-            + (f"\n{note}" if note else ""))
+            f"{zone['label']}",
+            f"Cấp **{level}** • Album "
+            f"**{len(data['collection'])}/320** • Túi "
+            f"**{len(data['bag_items'])}/{fd.BAG_MAX}**",
+            f"{rod['label']} • {bait['label']} x{bait_qty} • "
+            f"**{nk.gold_of(user):,} $** {self.gold(guild)}",
+            f"Pity Siêu hiếm+ còn "
+            f"**{max(0, fd.PITY_RARE - data['pity_rare'])}** lần • "
+            f"Chuỗi x{data['combo']}",
+        ]
+        if int(data["caught"]) < 5:
+            lines.append("Người mới: 5 lần đầu chắc có cá, "
+                         "lần 5 cá Hiếm.")
+        if note:
+            lines.append(note)
         uid = member.id
         rows = [
             [self._btn(uid, "cast", "Câu ngay", guild, "yan28_ui_rod",
@@ -177,24 +156,68 @@ class Fishing(commands.Cog):
              self._btn(uid, "zones", "Đổi khu", guild,
                        "yan28_ui_compass"),
              self._btn(uid, "bag", "Túi cá", guild, "yan28_ui_basket"),
-             self._btn(uid, "album", "Album 320", guild,
+             self._btn(uid, "album", "Album", guild,
                        "yan28_ui_star")],
-            [self._btn(uid, "shop", "Shop cần/mồi", guild,
-                       "yan28_ui_bag"),
-             self._btn(uid, "quest", "Nhiệm vụ ngày", guild,
-                       "yan28_ui_sparkles"),
-             self._btn(uid, "sellall", "Bán hết", guild,
-                       "yan28_ui_coin"),
+            [self._btn(uid, "shop", "Shop", guild, "yan28_ui_bag"),
+             self._btn(uid, "quest", "Nhiệm vụ", guild,
+                        "yan28_ui_sparkles"),
+             self._btn(uid, "freebait", "Mồi free", guild,
+                        "yan28_ui_bait"),
+             self._btn(uid, "detail", "Chi tiết", guild,
+                        "yan28_ui_hook")],
+            [self._btn(uid, "top", "Top cá", guild, "yan28_ui_crown"),
              self._btn(uid, "bal", "Số dư", guild, "yan12_bag")],
-            [self._btn(uid, "freebait", "Nhận mồi miễn phí", guild,
-                       "yan28_ui_bait"),
-             self._btn(uid, "top", "Cá to/hiếm", guild,
-                       "yan28_ui_crown"),
-             self._btn(uid, "help", "Hướng dẫn", guild,
-                       "yan28_ui_hook")],
         ]
         return BoardView(timeout=None).set_board(
-            text=text, accent=BLUE, rows=rows)
+            text="\n".join(lines), accent=BLUE, rows=rows)
+
+    def detail_view(self, member, guild=None):
+        """Chi tiết ephemeral: cơ hội/EV/thời tiết/còn thiếu/hướng dẫn."""
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        zone = fd.ZONES[data["zone"]]
+        rod = fd.RODS[data["rod"]]
+        bait = fd.BAITS[data["bait"]]
+        weather = gl.fishing_weather(time.time())
+        ev = fd.expected_value(data["zone"], rod["rare"], bait["rare"])
+        weights, total_w = zone["weights"], sum(zone["weights"])
+        chance = " • ".join(
+            f"{fd.RARITIES[i][1]} {weights[i] / total_w * 100:.1f}%"
+            for i in range(5) if weights[i] / total_w >= 0.001)
+        missing = [k for k in fd.zone_species(data["zone"])
+                   if k not in data["collection"]]
+        lines = [
+            f"# {self.em('yan28_ui_hook', guild)} Chi Tiết Câu Cá",
+            f"**{zone['label']}:** {zone['desc']}",
+            f"Cơ hội: {chance}",
+            f"Ước tính ~**{ev:.0f} $**/lần trước tiền mồi • "
+            f"Thời tiết **{weather['label']}**"
+            f"{' (cá hiếm dễ cắn)' if weather['rare'] > 1 else ''}",
+            f"Cần {rod['label']}: hiếm x{rod['rare']}, chờ "
+            f"{rod['cd']}s • Mồi {bait['label']}: {bait['price']} $"
+            f"/cái, hiếm x{bait['rare']}",
+        ]
+        if missing:
+            k = missing[0]
+            lines.append(
+                f"Khu này còn thiếu {len(missing)} loài, vd "
+                f"{self.fish_em(k, guild)} **{fd.SPECIES[k]['label']}**")
+        lines += [
+            "**Cách chơi:** Câu ngay tốn 1 mồi. Cá Thường/Hiếm tự "
+            "bán, cá quý vào Túi cá (Khóa cá quý để không bán nhầm).",
+            "Người mới tặng cần tre + 20 mồi, 5 lần đầu chắc có cá. "
+            "Hết mồi bấm Mồi free (10/giờ) hoặc Shop.",
+            "Lên cấp mở Sông Quê → Bờ Biển → Biển Sâu → Đảo Thần "
+            "Thoại. SHINY bán x5. Pity 25 lần chắc Siêu hiếm+.",
+            "Lệnh: `iyfish` • `iyfish album <tên>` • `iyfish bag`",
+        ]
+        rows = [[self._btn(member.id, "cast", "Câu ngay", guild,
+                           "yan28_ui_rod",
+                           style=discord.ButtonStyle.success),
+                 self._btn(member.id, "home", "Board câu", guild,
+                           "yan28_ui_wave")]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=BLUE, rows=rows)
 
     def _event(self, interaction_channel=None):
         return None
@@ -214,9 +237,8 @@ class Fishing(commands.Cog):
             mark = self.em("yan10_tick" if unlocked else "yan10_cross",
                            guild)
             lines.append(
-                f"{mark} **{info['label']}** — {count} loài "
-                f"(đã có {owned}) • {info['desc']}"
-                + ("" if unlocked else f"\nMở khóa: {why}"))
+                f"{mark} **{info['label']}** — đã có {owned}/{count}"
+                + ("" if unlocked else f" • {why}"))
             options.append(discord.SelectOption(
                 label=info["label"] + ("" if unlocked else " (chưa mở)"),
                 value=key, description=f"{count} loài • cấp "
@@ -238,20 +260,18 @@ class Fishing(commands.Cog):
         lines = [f"# {self.em('yan28_ui_basket', guild)} Túi Cá "
                  f"({len(items)}/{fd.BAG_MAX})"]
         if not items:
-            lines.append("Túi trống. Cá Thường/Hiếm đang tự bán; "
-                         "cá quý hơn sẽ vào túi. Bấm Câu ngay nhé.")
-        for item in items[:15]:
+            lines.append("Túi trống — cá quý sẽ vào đây.")
+        for item in items[:8]:
             sp = fd.SPECIES[item["kind"]]
             lock = " • đã khóa" if item["kind"] in data["locked"] else ""
             shiny = " • SHINY x5" if item.get("shiny") else ""
             lines.append(
                 f"{self.fish_em(item['kind'], guild)} "
                 f"**{sp['label']}** [{fd.RARITY_LABEL[sp['rarity']]}] "
-                f"{item['cm']:.0f}cm • **{item['value']:,}** "
+                f"{item['cm']:.0f}cm • **{item['value']:,} $** "
                 f"{self.gold(guild)}{shiny}{lock}")
-        if len(items) > 15:
-            lines.append(f"…và {len(items) - 15} con nữa "
-                         f"(bán hết vẫn tính đủ).")
+        if len(items) > 8:
+            lines.append(f"…và {len(items) - 8} con nữa.")
         total = sum(i["value"] for i in items
                     if i["kind"] not in data["locked"])
         tier = data.get("autosell_tier", "all")
@@ -259,7 +279,7 @@ class Fishing(commands.Cog):
                       "hiem": "Thường+Hiếm",
                       "sieu_hiem": "tới Siêu hiếm"}.get(tier, tier)
         lines.append(
-            f"Bán được ngay: **{total:,}** {self.gold(guild)} • "
+            f"Bán được ngay: **{total:,} $** {self.gold(guild)} • "
             f"Tự bán: **{tier_label}**"
             f"{'' if data.get('autosell') else ' (đang tắt)'}")
         if note:
@@ -306,12 +326,9 @@ class Fishing(commands.Cog):
             state = f"x{got}" if got else "chưa có"
             lines.append(
                 f"{self.fish_em(k, guild)} **{sp['label']}** "
-                f"[{fd.RARITY_LABEL[sp['rarity']]} • "
-                f"{fd.ZONES[sp['zone']]['label']}] {state} • "
-                f"~{sp['sell']:,} {self.gold(guild)}{rec_text}")
-        lines.append(f"Trang {page + 1}/{pages} • "
-                     f"Bấm Trưng bày để hiện cá đẹp nhất lên iyme "
-                     f"(chọn loài đã bắt ở trang này).")
+                f"[{fd.RARITY_LABEL[sp['rarity']]}] {state} • "
+                f"~{sp['sell']:,} $ {self.gold(guild)}{rec_text}")
+        lines.append(f"Trang {page + 1}/{pages}")
         uid = member.id
         options = [discord.SelectOption(label="Tất cả bậc", value="all")]
         options += [discord.SelectOption(label=label, value=key)
@@ -328,9 +345,11 @@ class Fishing(commands.Cog):
                                     "Chọn cá trưng bày (iyme)",
                                     feature_opts)])
         rows.append([
-            self._btn(uid, "album", "Trước", guild, arg=f"{rarity}-{page - 1}",
+            self._btn(uid, "album", "Trước", guild, "yan28_ui_compass",
+                      arg=f"{rarity}-{max(0, page - 1)}",
                       disabled=page <= 0),
-            self._btn(uid, "album", "Sau", guild, arg=f"{rarity}-{page + 1}",
+            self._btn(uid, "album", "Sau", guild, "yan28_ui_wave",
+                      arg=f"{rarity}-{min(pages - 1, page + 1)}",
                       disabled=page >= pages - 1),
             self._btn(uid, "home", "Về board câu", guild,
                       "yan28_ui_rod")])
@@ -341,45 +360,41 @@ class Fishing(commands.Cog):
         user = self._user(member.id)
         data = gl.fish_of(user)
         lines = [f"# {self.em('yan28_ui_bag', guild)} Shop Cần & Mồi",
-                 f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)} • "
-                 f"Mồi miễn phí: 10 mồi thường mỗi giờ.",
-                 "**Cần câu** (mua 1 lần, bấm để dùng):"]
+                 f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}",
+                 "**Cần** (bấm để dùng):"]
         for key, rod in fd.RODS.items():
             state = ("đang dùng" if data["rod"] == key else
                      "đã có" if key in data["rods"] else
                      f"{rod['price']:,} $")
             lines.append(f"{self.em('yan28_ui_rod', guild)} "
-                         f"**{rod['label']}** — {state} • cá hiếm "
-                         f"x{rod['rare']} • chờ {rod['cd']}s • "
-                         f"{rod['desc']}")
-        lines.append("**Mồi** (bấm mua x10 và dùng luôn):")
+                         f"**{rod['label']}** — {state} • hiếm "
+                         f"x{rod['rare']} • chờ {rod['cd']}s")
+        lines.append("**Mồi** (bấm mua x10, dùng luôn):")
         for key, bait in fd.BAITS.items():
             qty = int(data["baits"].get(key, 0))
             lines.append(f"{self.em('yan28_ui_bait', guild)} "
                          f"**{bait['label']}** x{qty} — "
-                         f"{bait['price']} $/cái • cá hiếm "
-                         f"x{bait['rare']} • shiny x{bait['shiny']} • "
-                         f"{bait['desc']}")
+                         f"{bait['price']} $/cái • hiếm x{bait['rare']}")
         if note:
             lines.append(note)
         uid = member.id
         rod_row = [self._btn(uid, "buyrod", rod["label"].replace(
-            "Cần ", ""), guild, arg=key,
+            "Cần ", ""), guild, "yan28_ui_rod", arg=key,
             style=discord.ButtonStyle.success
             if data["rod"] == key else None)
             for key, rod in list(fd.RODS.items())[:3]]
         rod_row2 = [self._btn(uid, "buyrod", rod["label"].replace(
-            "Cần ", ""), guild, arg=key,
+            "Cần ", ""), guild, "yan28_ui_rod", arg=key,
             style=discord.ButtonStyle.success
             if data["rod"] == key else None)
             for key, rod in list(fd.RODS.items())[3:]]
         bait_row = [self._btn(uid, "buybait",
                               bait["label"].replace("Mồi ", "") + " x10",
-                              guild, arg=key)
+                              guild, "yan28_ui_bait", arg=key)
                     for key, bait in list(fd.BAITS.items())[:3]]
         bait_row2 = [self._btn(uid, "buybait",
                                bait["label"].replace("Mồi ", "") + " x10",
-                               guild, arg=key)
+                               guild, "yan28_ui_bait", arg=key)
                      for key, bait in list(fd.BAITS.items())[3:]]
         bait_row2.append(self._btn(uid, "freebait", "Mồi miễn phí",
                                    guild, "yan28_ui_bait"))
@@ -396,17 +411,17 @@ class Fishing(commands.Cog):
         items = gl.fish_quests(data, time.time())
         self._save(user)
         lines = [f"# {self.em('yan28_ui_sparkles', guild)} "
-                 f"Nhiệm Vụ Câu Cá Hôm Nay",
-                 "Nhiệm vụ dễ cho mọi người, không bắt săn cá thần thoại."]
+                 f"Nhiệm Vụ Câu Cá"]
         buttons = []
         for i, q in enumerate(items):
             state = ("đã nhận" if q["claimed"] else
                      "xong — bấm nhận" if q["progress"] >= q["target"]
                      else f"{q['progress']}/{q['target']}")
             lines.append(f"**{i + 1}. {q['label']}** — {state} • "
-                         f"thưởng **{q['reward']:,}** {self.gold(guild)}")
+                         f"thưởng **{q['reward']:,} $** {self.gold(guild)}")
             buttons.append(self._btn(
                 member.id, "claimquest", f"Nhận {i + 1}", guild,
+                "yan28_ui_sparkles",
                 arg=str(i), disabled=q["claimed"]
                 or q["progress"] < q["target"],
                 style=discord.ButtonStyle.success))
@@ -441,9 +456,9 @@ class Fishing(commands.Cog):
             lines.append(
                 f"**{i}.** {name} — {self.fish_em(best['kind'], guild)} "
                 f"**{sp['label']}** {best['cm']:.0f}cm • "
-                f"{value:,} {self.gold(guild)} • album {owned}/320")
+                f"{value:,} $ {self.gold(guild)}")
         if not rows:
-            lines.append("Chưa ai câu được cá. Bấm Câu ngay mở hàng nhé.")
+            lines.append("Chưa ai câu được cá.")
         view_rows = [[self._btn(member.id, "cast", "Câu ngay", guild,
                                 "yan28_ui_rod"),
                       self._btn(member.id, "home", "Về board câu",
@@ -452,32 +467,7 @@ class Fishing(commands.Cog):
             text="\n".join(lines), accent=GOLD, rows=view_rows)
 
     def help_view(self, member, guild=None):
-        text = (
-            f"# {self.em('yan28_ui_hook', guild)} Hướng Dẫn Câu Cá\n"
-            "**1.** Bấm **Câu ngay**. Mỗi lần tốn 1 mồi, chờ vài chục "
-            "giây rồi câu tiếp.\n"
-            "**2.** Người mới được tặng cần tre + 20 mồi thường, "
-            "5 lần đầu chắc chắn có cá.\n"
-            "**3.** Cá Thường/Hiếm tự bán lấy $. Cá quý vào "
-            "**Túi cá**, bấm **Bán hết** khi muốn bán; **Khóa cá quý** "
-            "để không bán nhầm.\n"
-            "**4.** Lên cấp câu cá để mở **Sông Quê → Bờ Biển → "
-            "Biển Sâu → Đảo Thần Thoại** (nút Đổi khu).\n"
-            "**5.** Hết mồi: **Nhận mồi miễn phí** 10 cái mỗi giờ "
-            "hoặc vào Shop. Cần/mồi xịn giúp cá hiếm cắn dễ hơn.\n"
-            "**6.** Cá **SHINY** lấp lánh bán gấp 5. Câu 25 lần "
-            "không ra Siêu hiếm+ thì lần sau chắc chắn có (pity).\n"
-            "**7.** **Album** có 320 loài, lọc theo bậc, chọn cá "
-            "trưng bày hiện lên `iyme`. **Nhiệm vụ ngày** thưởng thêm.\n"
-            "Lệnh nhanh: `iyfish` board • `iyfish album <tên>` tìm cá • "
-            "`iyfish bag` túi • `iycraft` shop cần.")
-        rows = [[self._btn(member.id, "cast", "Câu ngay", guild,
-                           "yan28_ui_rod",
-                           style=discord.ButtonStyle.success),
-                 self._btn(member.id, "home", "Về board câu", guild,
-                           "yan28_ui_wave")]]
-        return BoardView(timeout=None).set_board(
-            text=text, accent=BLUE, rows=rows)
+        return self.detail_view(member, guild)
 
     # -- câu cá ------------------------------------------------------------
     async def _cast(self, interaction, member, guild, edit):
@@ -523,44 +513,34 @@ class Fishing(commands.Cog):
                     text=frame, accent=BLUE, rows=[]))
                 await asyncio.sleep(0.85)
             shiny = (f" {self.em('yan28_ui_sparkles', guild)} "
-                     f"**SHINY lấp lánh — giá x5!**"
-                     if result["shiny"] else "")
-            sold_text = (f"Đã bán luôn: **+{result['value']:,}** "
+                     f"**SHINY x5!**" if result["shiny"] else "")
+            sold_text = (f"Bán luôn **+{result['value']:,} $** "
                          f"{self.gold(guild)}"
                          if result["sold"] else
-                         f"Đã vào Túi cá (giá khoảng "
-                         f"**{result['value']:,}** {self.gold(guild)})")
+                         f"Vào Túi cá ~**{result['value']:,} $** "
+                         f"{self.gold(guild)}")
             extras = []
             if result["is_new"]:
-                extras.append(f"Loài mới vào album "
-                              f"({result['collection']}/320)")
+                extras.append(f"Loài mới ({result['collection']}/320)")
             if result["is_record"]:
-                extras.append("Kỷ lục kích thước mới")
+                extras.append("Kỷ lục mới")
             if result["level_up"]:
-                extras.append(f"Lên cấp câu cá {result['level']} "
-                              f"— kiểm tra Đổi khu mở khu mới chưa")
+                extras.append(f"Lên cấp {result['level']}")
             if result["combo_bonus"]:
-                extras.append(f"Chuỗi x{result['combo']} thưởng "
-                              f"+{result['combo_bonus']:,} $")
+                extras.append(f"Chuỗi +{result['combo_bonus']:,} $")
             if result["golden_bonus"]:
-                extras.append(f"Bắt trúng sự kiện cá vàng cả kênh "
-                              f"+{result['golden_bonus']:,} $")
+                extras.append(f"Cá vàng +{result['golden_bonus']:,} $")
             if golden_started:
-                extras.append("Cá vàng vừa xuất hiện ở kênh này 10 "
-                              "phút — ai câu tiếp đầu tiên nhận "
-                              f"+{fd.GOLDEN_BONUS:,} $")
-            if result["beginner"]:
-                extras.append("Mẹo: cá quý bot giữ trong Túi cá, "
-                              "bấm Túi cá để xem/bán")
+                extras.append("Cá vàng xuất hiện 10 phút, câu tiếp "
+                              f"nhận +{fd.GOLDEN_BONUS:,} $")
             text = (
                 f"# {self.fish_em(result['kind'], guild)} "
                 f"{sp['label']}\n"
-                f"{member.mention} câu được cá "
                 f"**{fd.RARITY_LABEL[sp['rarity']]}** • "
-                f"**{result['cm']:.1f} cm**{shiny}\n"
-                f"{sold_text} • +{result['xp']} XP • Chuỗi "
-                f"x{result['combo']} • Số dư "
-                f"**{nk.gold_of(user):,}** {self.gold(guild)}"
+                f"**{result['cm']:.1f} cm**{shiny} • {sold_text}\n"
+                f"Số dư **{nk.gold_of(user):,} $** "
+                f"{self.gold(guild)} • +{result['xp']} XP • "
+                f"Chuỗi x{result['combo']}"
                 + ("\n" + " • ".join(extras) if extras else ""))
             uid = member.id
             rows = [
@@ -613,12 +593,13 @@ class Fishing(commands.Cog):
             return await edit(self.quest_view(member, guild))
         if action == "top":
             return await edit(self.top_view(member, guild))
-        if action == "help":
-            return await edit(self.help_view(member, guild))
+        if action in ("help", "detail"):
+            return await interaction.followup.send(
+                view=self.detail_view(member, guild), ephemeral=True)
         if action == "bal":
             return await interaction.followup.send(
                 f"{self.em('yan12_bag', guild)} {member.mention} có "
-                f"**{nk.gold_of(user):,}** {self.gold(guild)}.",
+                f"**{nk.gold_of(user):,} $** {self.gold(guild)}.",
                 ephemeral=True)
         if action == "freebait":
             qty, error = gl.claim_free_bait(user, time.time())
@@ -629,7 +610,7 @@ class Fishing(commands.Cog):
         if action == "sellall":
             total = gl.sell_fish(user, now=time.time())
             self._save(user)
-            note = (f"Đã bán cá được **+{total:,}** "
+            note = (f"Đã bán cá được **+{total:,} $** "
                     f"{self.gold(guild)} (cá khóa được giữ lại)."
                     if total else "Không có cá nào bán được "
                     "(túi trống hoặc cá đã khóa).")
@@ -671,7 +652,7 @@ class Fishing(commands.Cog):
                 user, int(arg or 0), time.time())
             self._save(user)
             note = error or (f"Nhận thưởng nhiệm vụ "
-                             f"**+{q['reward']:,}** {self.gold(guild)}.")
+                             f"**+{q['reward']:,} $** {self.gold(guild)}.")
             return await edit(self.quest_view(member, guild, note))
         return await edit(self.home_view(member, guild))
 
@@ -737,7 +718,7 @@ class Fishing(commands.Cog):
         self._save(user)
         await ctx.send(view=self.bag_view(
             ctx.author, ctx.guild,
-            f"Đã bán được **+{total:,}** {self.gold(ctx.guild)}."
+            f"Đã bán được **+{total:,} $** {self.gold(ctx.guild)}."
             if total else "Không có cá nào bán được."))
 
     @fish.command(name="lock", description="Khóa loài cá khỏi bị bán")

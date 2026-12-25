@@ -543,7 +543,7 @@ def test_bal_neko_template_with_pink_ticket_emoji():
     member = SimpleNamespace(id=910501, mention="<@910501>")
     ctx = SimpleNamespace(author=member, guild=None, send=send)
     asyncio.run(neko.bal.callback(neko, ctx))
-    assert sent == ["<:yan12_bag:1> | <@910501>, bạn hiện có **350** "
+    assert sent == ["<:yan12_bag:1> | <@910501>, bạn hiện có **350 $** "
                     "<a:yan8_gold:2> và **0** <:yan12_ticket:3> "
                     "trong tài khoản của mình."]
 
