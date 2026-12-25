@@ -14,7 +14,7 @@ from inky.cogs_earn import Earn
 from inky.cogs_fishing import Fishing
 from inky.cogs_hunt import Hunt
 from inky.cogs_neko import EMOJI_FALLBACK, Emoji
-from inky.cogs_pet import (SHOP_TABS, PetLife, _afk_duration, _bar,
+from inky.cogs_pet import (SHOP_TABS, PetLife, _afk_duration,
                            shop_tab_of_item)
 from inky.common import BoardView, resolve_prefix_command
 from inky.store import MemoryStore
@@ -158,12 +158,8 @@ def test_lobby_start_disabled_until_two_players():
     assert not start.disabled
 
 
-# -- 5) Pet thanh màu + % + select emoji loài --------------------------
+# -- 5) Pet thanh màu trong thẻ ảnh + % board, không ô unicode -------
 def test_pet_bars_colored_percent_and_select_emoji():
-    assert _bar(10, 5).startswith("🟥")
-    assert _bar(70, 5).startswith("🟨")
-    assert _bar(95, 5) == "🟩" * 5
-    assert "▓" not in _bar(50) and "░" not in _bar(50)
     app = {"yan30_kangaroo": "<:yan30_kangaroo:111>",
            "yan30_meo": "<:yan30_meo:222>"}
     cog, store, _bot = make(PetLife, emoji_app=app)
@@ -178,11 +174,19 @@ def test_pet_bars_colored_percent_and_select_emoji():
     cl.pet_new(user, "kangaroo", "Kanga")
     user["pet"].update({"hunger": 20, "happy": 65, "health": 90})
     store.save_user(user)
-    view, _file = cog.pet_view(MEMBER)
+    view, file = cog.pet_view(MEMBER)
     text = text_of(view)
-    assert "No 🟥" in text and "**20%**" in text
+    # Board chỉ icon + %, thanh No cam/Vui hồng/Khỏe xanh vẽ
+    # trong thẻ ảnh; không ô unicode 🟩⬛/▓░.
+    assert "No **20%**" in text or "**20%**" in text
     assert "**65%**" in text and "**90%**" in text
-    assert "▓" not in text
+    for block in ("🟩", "🟨", "🟥", "⬛", "▓", "░"):
+        assert block not in text
+    assert file is not None and file.filename == "pet.png"
+    from PIL import Image
+    import io as _io
+    card = Image.open(_io.BytesIO(cog.pet_card(store.user(7))))
+    assert card.size == (760, 640)
 
 
 # -- 6) Wordle lưới PIL + Hangman giá treo -----------------------------
@@ -197,14 +201,23 @@ def test_wordle_hangman_images_and_board():
             "guesses": ["thanh"], "letters": [], "wrong": 0}
     view, file = cog.word_view(room)
     text = text_of(view)
-    assert "~~" not in text and "🟩" in text and "🟨" in text
+    assert "~~" not in text
+    assert "ô xanh đúng chỗ" in text
+    assert "ô vàng có trong từ" in text
+    for block in ("🟩", "🟨", "⬛"):
+        assert block not in text
     assert file is not None and file.filename == "wordle.png"
     room = {"kind": "hangman", "channel_id": "42", "host": 7,
             "phase": "play", "answer": "meo", "guesses": [],
             "letters": ["e"], "wrong": 3}
     view, file = cog.word_view(room)
-    assert "Sai 3/6" in text_of(view)
+    text = text_of(view)
+    # Ô chữ lớn + pill Sai nằm trong ảnh; text không lặp ô trống
+    # code nhỏ hay dòng Sai trùng.
+    assert "Sai 3/6" not in text and "`_" not in text
+    assert "Đã đoán: e" in text
     assert file is not None and file.filename == "hangman.png"
+    assert hangman_image(3, "meo", ["e"]) != hangman_image(3)
 
 
 # -- 7) Tù và đúng hình --------------------------------------------------
@@ -228,7 +241,7 @@ def test_afk_duration_real_seconds():
     assert _afk_duration(3900) == "1 giờ 5 phút"
 
 
-# -- Shop 7 tab: mỗi tab chỉ món cùng nhóm, lưới 2 cột kèm giá -------
+# -- Shop 7 tab: mỗi tab chỉ món cùng nhóm, chọn bằng select ----
 def test_shop_tabs_grouped_grid_prices():
     cog, _store, _bot = make(PetLife)
     expect = {
@@ -249,20 +262,24 @@ def test_shop_tabs_grouped_grid_prices():
             assert nav_label in labels, (tab, nav_label)
             assert len(nav_label) <= 10  # nhãn nav ngắn mobile
         assert "Kho đồ" in labels
-        # Nút mua (trước 2 hàng nav) lưới tối đa 2 cột, kèm giá $,
-        # riêng quà/nhẫn hàng 3 đều nhau.
-        buy_rows = row_labels(view)[:-2]
+        # Chọn món bằng 1 select kiểu help, không lưới nút mua dài:
+        # option mô tả để giá $ lên đầu, nút còn lại chỉ nav tab.
+        selects = [i for i in view.items if hasattr(i, "options")]
+        assert len(selects) == 1, tab
+        assert selects[0].placeholder == "Chọn món muốn mua"
+        assert selects[0].options
+        for opt in selects[0].options:
+            assert "$" in opt.description, (tab, opt.label)
+            assert len(opt.description) <= 100
+        assert not any("$" in (label or "") for label in labels), tab
         if tab == "cuoi":
-            assert [len(r) for r in buy_rows] == [3, 3]
             assert "Quà tặng" in text and "Nhẫn cưới" in text
-            assert buy_rows[0][0].startswith("Hoa hồng")
-            assert buy_rows[1][0].startswith("Nhẫn bạc")
-            assert buy_rows[1][2].startswith("Nhẫn kim cương")
-        else:
-            assert all(len(r) <= 2 for r in buy_rows), (tab, buy_rows)
-        for row in buy_rows:
-            for label in row:
-                assert "$" in label, (tab, label)
+            values = [o.value for o in selects[0].options]
+            assert values[:3] == ["vatpham:hoa", "vatpham:socola",
+                                  "vatpham:gauteddy"]
+            assert values[3:] == ["vatpham:nhan_bac",
+                                  "vatpham:nhan_vang",
+                                  "vatpham:nhan_kimcuong"]
         if tab in expect:
             yes, no = expect[tab]
             for word in yes:
@@ -280,8 +297,8 @@ def test_shop_tabs_grouped_grid_prices():
     assert shop_tab_of_item("khien") == "baove"
 
 
-# -- Kho đồ nhóm theo loại ----------------------------------------------
-def test_inv_grouped_use_buttons_selects():
+# -- Kho đồ nhóm theo loại, chọn bằng select -----------------------
+def test_inv_grouped_use_select():
     app = {"yan31_star": "<:yan31_star:333>",
            "yan31_party": "<:yan31_party:444>"}
     cog, store, _bot = make(PetLife, emoji_app=app)
@@ -299,42 +316,57 @@ def test_inv_grouped_use_buttons_selects():
     positions = [text.index(h) for h in heads]
     assert positions == sorted(positions), text
     labels = labels_of(view)
-    # Đủ nút Dùng 10 món dùng được, gồm socola/teddy cuối nhóm quà.
-    for want in ("Dùng Thức ăn", "Dùng Vé gacha", "Dùng Khiên cướp",
-                 "Dùng Hoa hồng", "Dùng Socola", "Dùng Gấu teddy"):
-        assert want in labels, want
-    assert not any("Nhẫn" in (label or "") and "Dùng" in label
-                   for label in labels)
+    # Chọn đồ bằng 1 select kiểu help, không lưới nút Dùng dài:
+    # đủ món dùng được + nhẫn + danh hiệu/khung trong option,
+    # mô tả ghi nhóm + kho xN (danh hiệu/khung ghi giá $).
+    assert labels == ["Shop"]
     selects = [i for i in view.items if hasattr(i, "options")]
-    assert len(selects) == 2
-    for select in selects:
-        for opt in select.options:
+    assert len(selects) == 1
+    assert selects[0].placeholder == "Chọn đồ muốn dùng/trang bị"
+    values = [o.value for o in selects[0].options]
+    for want in ("item:petfood", "item:gachave", "item:khien",
+                 "item:hoa", "item:socola", "item:gauteddy",
+                 "item:nhan_bac", "title:nguoi_choi", "frame:hong"):
+        assert want in values, want
+    for opt in selects[0].options:
+        assert len(opt.description) <= 100
+        if opt.value.startswith(("title:", "frame:")):
             assert opt.emoji is not None
             assert "$" in opt.description
+        else:
+            assert "kho x2" in opt.description, opt.value
 
 
-# -- Fish/hunt shop tách mục + giá ở nút; work lưới 2 cột -------------
+# -- Fish/hunt shop tách mục + chọn select; work lưới 2 cột ----------
 def test_fish_hunt_shop_sections_and_work_grid():
     fish, _s, _b = make(Fishing)
     view = fish.shop_view(MEMBER)
     text = text_of(view)
     assert "**Cần câu**" in text and "**Mồi câu**" in text
     assert text.index("**Cần câu**") < text.index("**Mồi câu**")
-    labels = labels_of(view)
-    assert any("$" in (label or "") for label in labels)
-    assert all(len(r) <= 2 for r in row_labels(view)[:-1])
+    selects = [i for i in view.items if hasattr(i, "options")]
+    assert len(selects) == 1
+    assert selects[0].placeholder == "Chọn món muốn mua"
+    values = [o.value for o in selects[0].options]
+    assert values[0].startswith("rod:") and "bait:moi_thuong" in values
+    assert values[-1] == "free:"
+    for opt in selects[0].options:
+        assert "$" in opt.description and len(opt.description) <= 100
+    assert labels_of(view) == ["Về board câu"]
 
     hunt, _s, _b = make(Hunt)
     view = hunt.shop_view(MEMBER)
     text = text_of(view)
     assert "**Bẫy săn**" in text and "**Mồi săn**" in text
-    rows = row_labels(view)
-    # Mồi miễn phí nằm hàng mồi (sau hàng bẫy), không lẫn bẫy.
-    flat = [label for row in rows for label in row]
-    assert flat.index("Mồi miễn phí") > flat.index(
-        [label for label in flat if label
-         and label.startswith("pha lê")][0])
-    assert all(len(r) <= 2 for r in rows[:-1])
+    selects = [i for i in view.items if hasattr(i, "options")]
+    assert len(selects) == 1
+    assert selects[0].placeholder == "Chọn món muốn mua"
+    values = [o.value for o in selects[0].options]
+    assert values[0].startswith("trap:") and "bait:la_thom" in values
+    assert values[-1] == "free:"
+    for opt in selects[0].options:
+        assert "$" in opt.description and len(opt.description) <= 100
+    assert labels_of(view) == ["Về board săn"]
 
     earn, _s, _b = make(Earn)
     view = earn.work_board(MEMBER)

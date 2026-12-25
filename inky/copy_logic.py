@@ -167,16 +167,54 @@ def pet_evo(level: int):
     return 0, "Chưa tiến hóa (cấp 10 mở)"
 
 
+def _pet_migrate(user: dict) -> dict:
+    """Trạng thái pet riêng từng loài: ``user['pets'][slug]`` +
+    ``pet_active``; ``user['pet']`` giữ là dict của pet đang nuôi
+    (cùng object với pets[slug]) cho code cũ. Dữ liệu cũ chỉ có
+    ``pet`` thì migrate nguyên trạng, không mất stats."""
+    pets = user.get("pets")
+    if not isinstance(pets, dict):
+        pets = user["pets"] = {}
+    legacy = user.get("pet")
+    if isinstance(legacy, dict) and legacy.get("slug") \
+            and legacy["slug"] not in pets:
+        pets[legacy["slug"]] = legacy
+    active = user.get("pet_active")
+    if active not in pets:
+        active = legacy.get("slug") if isinstance(legacy, dict) \
+            else None
+    if active in pets:
+        user["pet_active"] = active
+        user["pet"] = pets[active]
+    return pets
+
+
 def pet_state(user: dict) -> dict | None:
+    _pet_migrate(user)
     pet = user.get("pet")
     return pet if isinstance(pet, dict) and pet.get("slug") else None
 
 
+def pet_saved(user: dict, slug: str) -> dict | None:
+    """Trạng thái đã lưu của 1 loài (None nếu chưa nuôi bao giờ)."""
+    return _pet_migrate(user).get(slug)
+
+
 def pet_new(user: dict, slug: str, name: str = "") -> dict:
-    pet = {"slug": slug, "name": (name or "")[:24], "xp": 0,
-           "hunger": 80, "happy": 80, "health": 100,
-           "last_ts": time.time(), "wins": 0, "losses": 0,
-           "last_play": 0, "food_date": "", "food_claimed": 0}
+    """Chọn pet active: loài đã nuôi thì khôi phục nguyên trạng
+    (tên/XP/No/Vui/Khỏe/thắng-thua), chưa nuôi mới tạo mới.
+    Đổi pet không bao giờ xóa trạng thái loài cũ."""
+    pets = _pet_migrate(user)
+    pet = pets.get(slug)
+    if pet is None:
+        pet = {"slug": slug, "name": (name or "")[:24], "xp": 0,
+               "hunger": 80, "happy": 80, "health": 100,
+               "last_ts": time.time(), "wins": 0, "losses": 0,
+               "last_play": 0, "food_date": "", "food_claimed": 0}
+        pets[slug] = pet
+    elif name:
+        pet["name"] = name[:24]
+    user["pet_active"] = slug
     user["pet"] = pet
     return pet
 

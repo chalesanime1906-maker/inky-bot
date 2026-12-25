@@ -144,35 +144,65 @@ def wordle_image(guesses, answer) -> bytes:
     return out.getvalue()
 
 
-def hangman_image(wrong: int) -> bytes:
-    """Giá treo Hangman PIL theo số lần sai 0-6: cột, xà, dây,
-    đầu, thân, tay, chân. Nét tròn dễ thương, không ghê."""
+def hangman_image(wrong: int, answer: str = "",
+                  guessed=()) -> bytes:
+    """Giá treo Hangman PIL theo số lần sai 0-6 + ô chữ LỚN dưới
+    chân giá (chữ đã mở hiện rõ, chưa mở gạch chân), pill Sai x/6
+    duy nhất trong ảnh — board text không lặp ô trống/Sai nữa."""
     wrong = max(0, min(6, int(wrong)))
-    img = _gradient(520, 400, (76, 29, 149), (15, 23, 42))
+    img = _gradient(760, 540, (76, 29, 149), (15, 23, 42))
     d = ImageDraw.Draw(img)
     wood, rope, body = (217, 164, 65), (226, 232, 240), (244, 114, 182)
-    # Đế + cột + xà ngang luôn có (khung cảnh), phần treo theo sai.
-    d.line([(70, 360), (250, 360)], fill=wood, width=14)
-    d.line([(110, 360), (110, 50)], fill=wood, width=14)
-    d.line([(110, 50), (330, 50)], fill=wood, width=14)
-    d.line([(110, 110), (170, 50)], fill=wood, width=10)
+    ox = 130  # giá treo lệch trái, chừa chỗ pill bên phải
+    d.line([(70 + ox, 370), (250 + ox, 370)], fill=wood, width=14)
+    d.line([(110 + ox, 370), (110 + ox, 50)], fill=wood, width=14)
+    d.line([(110 + ox, 50), (330 + ox, 50)], fill=wood, width=14)
+    d.line([(110 + ox, 110), (170 + ox, 50)], fill=wood, width=10)
     if wrong >= 1:  # dây
-        d.line([(330, 50), (330, 105)], fill=rope, width=6)
+        d.line([(330 + ox, 50), (330 + ox, 105)], fill=rope, width=6)
     if wrong >= 2:  # đầu
-        d.ellipse([295, 105, 365, 175], outline=body, width=9)
-        d.ellipse([318, 132, 326, 140], fill=body)
-        d.ellipse([336, 132, 344, 140], fill=body)
-        d.arc([315, 138, 347, 162], 20, 160, fill=body, width=5)
+        d.ellipse([295 + ox, 105, 365 + ox, 175],
+                  outline=body, width=9)
+        d.ellipse([318 + ox, 132, 326 + ox, 140], fill=body)
+        d.ellipse([336 + ox, 132, 344 + ox, 140], fill=body)
+        d.arc([315 + ox, 138, 347 + ox, 162], 20, 160,
+              fill=body, width=5)
     if wrong >= 3:  # thân
-        d.line([(330, 175), (330, 260)], fill=body, width=10)
+        d.line([(330 + ox, 175), (330 + ox, 260)], fill=body,
+               width=10)
     if wrong >= 4:  # tay trái
-        d.line([(330, 205), (282, 245)], fill=body, width=9)
+        d.line([(330 + ox, 205), (282 + ox, 245)], fill=body,
+               width=9)
     if wrong >= 5:  # tay phải
-        d.line([(330, 205), (378, 245)], fill=body, width=9)
+        d.line([(330 + ox, 205), (378 + ox, 245)], fill=body,
+               width=9)
     if wrong >= 6:  # hai chân
-        d.line([(330, 260), (292, 322)], fill=body, width=9)
-        d.line([(330, 260), (368, 322)], fill=body, width=9)
-    _pill(d, 430, 352, f"Sai {wrong}/6", (255, 255, 255), size=30)
+        d.line([(330 + ox, 260), (292 + ox, 322)], fill=body,
+               width=9)
+        d.line([(330 + ox, 260), (368 + ox, 322)], fill=body,
+               width=9)
+    _pill(d, 640, 90, f"Sai {wrong}/6", (255, 255, 255), size=34)
+    if answer:
+        guessed = set(guessed)
+        slot, gap = 46, 10
+        total = len(answer) * slot + (len(answer) - 1) * gap
+        x = (760 - total) / 2
+        y = 448
+        for ch in answer:
+            if ch == " ":
+                x += slot + gap
+                continue
+            d.rounded_rectangle([x, y, x + slot, y + 58], 10,
+                                fill=(30, 41, 59),
+                                outline=(148, 163, 184), width=2)
+            if ch in guessed:
+                d.text((x + slot / 2, y + 29), ch.upper(),
+                       font=_gfont(38), anchor="mm",
+                       fill=(255, 255, 255))
+            else:
+                d.line([(x + 10, y + 44), (x + slot - 10, y + 44)],
+                       fill=(244, 114, 182), width=5)
+            x += slot + gap
     out = io.BytesIO()
     img.save(out, "PNG")
     return out.getvalue()
@@ -596,19 +626,16 @@ class CopyGames(commands.Cog):
             lines.append(
                 f"Còn {6 - len(room.get('guesses', []))}/6 lượt • "
                 "đoán: `iywordle <từ 5 chữ>`\n"
-                "🟩 đúng chỗ • 🟨 có trong từ • ⬛ không có. "
+                f"{self.em('yan10_tick', guild)} ô xanh đúng chỗ • "
+                f"{self.em('yan31_sparkles', guild)} ô vàng có "
+                f"trong từ • {self.em('yan10_cross', guild)} "
+                "ô xám không có. "
                 "Thắng nhận 1,000 $ + thưởng ít lượt.")
         elif kind == "hangman":
-            answer = room["answer"]
             guessed = set(room.get("letters", []))
-            shown = " ".join(
-                ch.upper() if ch == " " or ch in guessed else "_"
-                for ch in answer)
-            wrong = room.get("wrong", 0)
             lines = [
                 f"# {self.em('yan31_sparkles', guild)} Hangman",
-                f"`{shown}`",
-                f"Sai {wrong}/6 • đã đoán: "
+                f"Đã đoán: "
                 f"{', '.join(sorted(guessed)) or 'chưa'} • đoán "
                 "chữ/cả cụm: `iyhangman <chữ>`. Thắng nhận 800 $.",
             ]
@@ -643,7 +670,9 @@ class CopyGames(commands.Cog):
                                room["answer"])
             fname = "wordle.png"
         else:
-            png = hangman_image(room.get("wrong", 0))
+            png = hangman_image(room.get("wrong", 0),
+                                room["answer"],
+                                room.get("letters", []))
             fname = "hangman.png"
         view = BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=BLUE, image=fname)
@@ -762,7 +791,8 @@ class CopyGames(commands.Cog):
                         image="hangman.png")
                     await self._edit_room_msg(room, view, discord.File(
                         io.BytesIO(hangman_image(
-                            room.get("wrong", 0))), "hangman.png"))
+                            room.get("wrong", 0), answer,
+                            set(answer))), "hangman.png"))
                     return await ctx.send("Đúng cả cụm! Nhận **800 $**.")
                 room["wrong"] = int(room.get("wrong", 0)) + 1
                 note = f"Đoán cả cụm sai (+1 lỗi)."
@@ -787,8 +817,9 @@ class CopyGames(commands.Cog):
                           "**800 $**."), accent=GOLD,
                     image="hangman.png")
                 await self._edit_room_msg(room, view, discord.File(
-                    io.BytesIO(hangman_image(room.get("wrong", 0))),
-                    "hangman.png"))
+                    io.BytesIO(hangman_image(
+                        room.get("wrong", 0), answer,
+                        set(answer))), "hangman.png"))
                 return await ctx.send("Mở hết chữ! Nhận **800 $**.")
             if int(room["wrong"]) >= 6:
                 self.store.delete("copy_rooms", key)
@@ -798,7 +829,9 @@ class CopyGames(commands.Cog):
                           f"**{answer.upper()}**."), accent=GREY,
                     image="hangman.png")
                 await self._edit_room_msg(room, view, discord.File(
-                    io.BytesIO(hangman_image(6)), "hangman.png"))
+                    io.BytesIO(hangman_image(
+                        6, answer, room.get("letters", []))),
+                    "hangman.png"))
                 return await ctx.send(
                     f"Sai 6 lần, đáp án **{answer.upper()}**.")
             self.store.put("copy_rooms", key, room)

@@ -1,0 +1,419 @@
+"""Chọn đồ bằng select kiểu help (shop/kho/cá/săn) + xác nhận
+Mua/Hủy + giới hạn /goiy 5 lần/ngày giờ VN."""
+import asyncio
+import random
+from types import SimpleNamespace
+
+from inky import copy_logic as cl
+from inky.cogs_fishing import Fishing
+from inky.cogs_hunt import Hunt
+from inky.cogs_neko import Neko, Emoji
+from inky.cogs_pet import SHOP_TABS, PetLife
+from inky.store import MemoryStore
+
+MEMBER = SimpleNamespace(id=7, mention="<@7>", display_name="Kou")
+OTHER = SimpleNamespace(id=8, mention="<@8>", display_name="Khác")
+
+
+def make(cls, gold=200_000, emoji_app=None):
+    store = MemoryStore()
+    user = store.user(7)
+    user["gold"] = gold
+    store.save_user(user)
+    bot = SimpleNamespace(
+        store=store, user=SimpleNamespace(id=999),
+        get_user=lambda uid: None, get_channel=lambda cid: None)
+    emoji = Emoji(bot)
+    if emoji_app:
+        emoji.app.update(emoji_app)
+    bot.get_cog = lambda name: SimpleNamespace(emoji=emoji)
+    cog = cls.__new__(cls)
+    cog.bot, cog.store = bot, store
+    cog.rng = random.Random(3)
+    cog._locks = {}
+    cog._goiy_locks = {}
+    return cog, store
+
+
+def text_of(view):
+    return "\n".join(
+        child["content"] for comp in view.to_components()
+        for child in comp.get("components", [])
+        if child["type"] == 10)
+
+
+def selects_of(view):
+    return [i for i in view.items if hasattr(i, "options")]
+
+
+def buttons_of(view):
+    return [i for i in view.items if getattr(i, "label", None)]
+
+
+def custom_ids(view):
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("custom_id"):
+                found.append(node["custom_id"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(view.to_components())
+    return found
+
+
+class FakeInteraction:
+    def __init__(self, user=MEMBER):
+        self.user = user
+        self.guild = None
+        self.channel = None
+        self.edited = []
+        self.sent = []
+        outer = self
+
+        class Resp:
+            def is_done(self):
+                return True
+
+            async def send_message(self, msg, ephemeral=False):
+                outer.sent.append((msg, ephemeral))
+
+        class Follow:
+            async def send(self, msg=None, **kwargs):
+                outer.sent.append((msg, kwargs.get("ephemeral")))
+
+        self.response = Resp()
+        self.followup = Follow()
+
+    async def edit_original_response(self, **kwargs):
+        self.edited.append(kwargs)
+
+
+# -- Shop chính: select + xác nhận mua/hủy/đã sở hữu/thiếu $ ----------
+def test_shop_select_confirm_buy_cancel():
+    app = {f"yan32_ring_{k}": f"<:yan32_ring_{k}:1>"
+           for k in ("silver", "gold", "diamond")}
+    cog, store = make(PetLife, gold=1_000, emoji_app=app)
+
+    # Tab danh hiệu: 1 select, option giá đầu mô tả, không nút mua.
+    view = cog.shop_view(MEMBER, page="danhhieu")
+    selects = selects_of(view)
+    assert len(selects) == 1
+    assert selects[0].placeholder == "Chọn món muốn mua"
+    assert [o.value for o in selects[0].options] == [
+        f"danhhieu:{k}" for k in cl.TITLES]
+    assert selects[0].options[0].description.startswith("2,000 $")
+    assert not any("$" in (b.label or "") for b in buttons_of(view))
+
+    # Tab cưới: nhẫn option emoji nhẫn riêng từng bậc.
+    view = cog.shop_view(MEMBER, page="cuoi")
+    ring_opts = selects_of(view)[0].options[3:]
+    assert [str(o.emoji) for o in ring_opts] == [
+        "<:yan32_ring_silver:1>", "<:yan32_ring_gold:1>",
+        "<:yan32_ring_diamond:1>"]
+
+    # Chọn món rẻ -> board xác nhận giá/số dư + Mua ngay/Hủy.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle_select(inter, 7, "shopbuy",
+                                  "vatpham:petfood"))
+    confirm = inter.edited[-1]["view"]
+    assert "Thức ăn pet" in text_of(confirm)
+    assert "120 $" in text_of(confirm)
+    assert "1,000 $" in text_of(confirm)
+    labels = [b.label for b in buttons_of(confirm)]
+    assert labels == ["Mua ngay • 120 $", "Hủy"]
+
+    # Hủy -> về đúng tab Pet, chưa trừ tiền.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle(inter, 7, "shopp", "pet"))
+    back = inter.edited[-1]["view"]
+    assert "Shop • Pet" in text_of(back)
+    assert store.user(7)["gold"] == 1_000
+
+    # Mua ngay -> trừ đúng giá, vào kho, ở lại tab Pet.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle(inter, 7, "buy", "vatpham-petfood"))
+    assert store.user(7)["gold"] == 880
+    assert cl.inv_of(store.user(7))["petfood"] == 1
+    assert "Shop • Pet" in text_of(inter.edited[-1]["view"])
+
+    # Người khác bấm select board người mua -> chặn ephemeral.
+    inter = FakeInteraction(user=OTHER)
+    asyncio.run(cog.handle_select(inter, 7, "shopbuy",
+                                  "vatpham:petfood"))
+    assert inter.edited == []
+    assert inter.sent and inter.sent[0][1] is True
+
+
+def test_shop_owned_and_insufficient_confirm():
+    cog, store = make(PetLife, gold=10)
+    user = store.user(7)
+    user["titles_owned"] = ["nguoi_choi", "cao_thu"]
+    user["equipped_title"] = "nguoi_choi"
+    store.save_user(user)
+
+    view = cog.shop_view(MEMBER, page="danhhieu")
+    descs = {o.value: o.description
+             for o in selects_of(view)[0].options}
+    assert descs["danhhieu:nguoi_choi"].startswith("đang trang bị")
+    assert descs["danhhieu:cao_thu"].startswith("đã sở hữu")
+
+    # Đang trang bị: nút Trang bị khóa.
+    confirm = cog.shop_confirm_view(MEMBER, None, "danhhieu",
+                                    "nguoi_choi")
+    main = buttons_of(confirm)[0]
+    assert main.label == "Trang bị ngay" and main.disabled
+
+    # Đã sở hữu chưa trang bị: bấm Trang bị ngay đổi danh hiệu.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle(inter, 7, "equipshop",
+                           "danhhieu-cao_thu"))
+    assert store.user(7)["equipped_title"] == "cao_thu"
+
+    # Thiếu $: Mua ngay khóa + ghi số thiếu, không trừ tiền.
+    confirm = cog.shop_confirm_view(MEMBER, None, "danhhieu",
+                                    "than_thu_su")
+    main = buttons_of(confirm)[0]
+    assert main.disabled and "Thiếu **499,990 $**" in text_of(confirm)
+    assert store.user(7)["gold"] == 10
+
+
+# -- Kho đồ: 1 select dùng/trang bị + xác nhận -------------------------
+def test_inv_select_confirm_use_equip_ring():
+    cog, store = make(PetLife)
+    user = store.user(7)
+    cl.inv_add(user, "petfood", 2)
+    cl.inv_add(user, "nhan_bac", 1)
+    user["titles_owned"] = ["nguoi_choi"]
+    store.save_user(user)
+
+    view = cog.inv_view(MEMBER)
+    selects = selects_of(view)
+    assert len(selects) == 1
+    assert selects[0].placeholder == "Chọn đồ muốn dùng/trang bị"
+    values = [o.value for o in selects[0].options]
+    assert values == ["item:petfood", "item:nhan_bac",
+                      "title:nguoi_choi"]
+    assert "kho x2" in selects[0].options[0].description
+
+    # Chọn thức ăn -> xác nhận Dùng ngay/Hủy -> dùng thật trừ kho.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle_select(inter, 7, "invuse", "item:petfood"))
+    confirm = inter.edited[-1]["view"]
+    assert [b.label for b in buttons_of(confirm)] == ["Dùng ngay",
+                                                      "Hủy"]
+    # Chưa có pet nên dùng lỗi, kho giữ nguyên (không trừ oan).
+    inter = FakeInteraction()
+    asyncio.run(cog.handle(inter, 7, "use", "petfood"))
+    assert cl.inv_of(store.user(7))["petfood"] == 2
+
+    # Nhẫn: nút Dùng khóa, chỉ đường cầu hôn.
+    confirm = cog.inv_confirm_view(MEMBER, None, "item", "nhan_bac")
+    assert buttons_of(confirm)[0].disabled
+    assert "iymarry @người" in text_of(confirm)
+
+    # Danh hiệu: Trang bị ngay qua xác nhận kho.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle(inter, 7, "equipinv",
+                           "danhhieu-nguoi_choi"))
+    assert store.user(7)["equipped_title"] == "nguoi_choi"
+    assert "Kho đồ" in text_of(inter.edited[-1]["view"])
+
+
+# -- Shop cá/săn: select + xác nhận, cần/bẫy đã có ---------------------
+def test_fish_hunt_shop_select_confirm_buy():
+    fish, store = make(Fishing, gold=5_000)
+    view = fish.shop_view(MEMBER)
+    selects = selects_of(view)
+    assert len(selects) == 1
+    assert selects[0].placeholder == "Chọn món muốn mua"
+    descs = {o.value: o.description for o in selects[0].options}
+    assert descs["rod:tre"].startswith("Cần câu • đang dùng")
+    assert "2,000 $" in descs["rod:go"]
+    assert descs["free:"].startswith("Mồi câu • 0 $")
+
+    # Cần đang dùng: xác nhận khóa nút.
+    confirm = fish.shop_confirm_view(MEMBER, None, "rod", "tre")
+    assert buttons_of(confirm)[0].disabled
+    assert buttons_of(confirm)[0].label == "Đang dùng"
+
+    # Chọn cần gỗ -> xác nhận -> mua thật, ở lại shop.
+    inter = FakeInteraction()
+    asyncio.run(fish.handle_select(inter, 7, "shopbuy", "rod:go"))
+    confirm = inter.edited[-1]["view"]
+    assert [b.label for b in buttons_of(confirm)] == [
+        "Mua ngay • 2,000 $", "Hủy"]
+    inter = FakeInteraction()
+    asyncio.run(fish.handle(inter, 7, "buyrod", "go"))
+    assert store.user(7)["gold"] == 3_000
+    assert "Shop Cần & Mồi" in text_of(inter.edited[-1]["view"])
+
+    # Hủy xác nhận mồi -> về shop, không trừ tiền.
+    inter = FakeInteraction()
+    asyncio.run(fish.handle(inter, 7, "shop", ""))
+    assert "Shop Cần & Mồi" in text_of(inter.edited[-1]["view"])
+    assert store.user(7)["gold"] == 3_000
+
+    hunt, store = make(Hunt, gold=5_000)
+    view = hunt.shop_view(MEMBER)
+    selects = selects_of(view)
+    assert len(selects) == 1
+    descs = {o.value: o.description for o in selects[0].options}
+    assert descs["trap:go"].startswith("Bẫy săn • đang dùng")
+    assert "3,000 $" in descs["trap:sat"]
+    confirm = hunt.shop_confirm_view(MEMBER, None, "trap", "sat")
+    assert [b.label for b in buttons_of(confirm)] == [
+        "Mua ngay • 3,000 $", "Hủy"]
+    inter = FakeInteraction()
+    asyncio.run(hunt.handle(inter, 7, "buytrap", "sat"))
+    assert store.user(7)["gold"] == 2_000
+    assert "Shop Bẫy & Mồi" in text_of(inter.edited[-1]["view"])
+
+
+def test_shop_board_custom_ids_unique():
+    cog, store = make(PetLife)
+    user = store.user(7)
+    for key in cl.ITEMS:
+        cl.inv_add(user, key, 1)
+    user["titles_owned"] = list(cl.TITLES)
+    user["frames_owned"] = list(cl.FRAMES)
+    store.save_user(user)
+    views = [cog.shop_view(MEMBER, page=tab)
+             for tab, *_ in SHOP_TABS]
+    views.append(cog.inv_view(MEMBER))
+    views.append(cog.shop_confirm_view(MEMBER, None, "vatpham",
+                                       "nhan_vang"))
+    fish, _ = make(Fishing)
+    hunt, _ = make(Hunt)
+    views += [fish.shop_view(MEMBER), hunt.shop_view(MEMBER),
+              fish.shop_confirm_view(MEMBER, None, "bait",
+                                     "moi_thuong"),
+              hunt.shop_confirm_view(MEMBER, None, "free", "")]
+    for view in views:
+        ids = custom_ids(view)
+        assert len(ids) == len(set(ids)), ids
+
+
+# -- /goiy tối đa 5 lần/ngày -------------------------------------------
+def test_goiy_limit_5_per_day_errors_free_reset():
+    cog, store = make(Neko)
+    # Lỗi cú pháp + cụt đường không trừ lượt.
+    assert cog._goiy_use(7, "hai từ", today="2026-12-25")[2] == "syntax"
+    assert cog._goiy_use(7, "123", today="2026-12-25")[2] == "syntax"
+    assert cog._goiy_use(7, "xyzabc", today="2026-12-25")[2] == "noword"
+    assert "goiy" not in store.user(7)
+
+    lefts = []
+    for _ in range(5):
+        word, left, error = cog._goiy_use(7, "cá",
+                                          today="2026-12-25")
+        assert word and error is None
+        lefts.append(left)
+    assert lefts == [4, 3, 2, 1, 0]
+    # Lần 6 chặn, đếm persistent trong user doc.
+    assert cog._goiy_use(7, "cá", today="2026-12-25") == \
+        (None, 0, "limit")
+    assert store.user(7)["goiy"] == {"date": "2026-12-25",
+                                     "count": 5}
+    # Người khác không chung lượt; qua ngày reset.
+    assert cog._goiy_use(8, "cá", today="2026-12-25")[1] == 4
+    assert cog._goiy_use(7, "cá", today="2026-12-26")[1] == 4
+
+
+def test_goiy_command_spam_race_and_messages():
+    cog, store = make(Neko)
+    sent = []
+
+    class Ctx:
+        author = MEMBER
+        interaction = None
+
+        async def send(self, msg, ephemeral=False):
+            sent.append(msg)
+
+    async def run_all():
+        await asyncio.gather(*[
+            Neko.goiy.callback(cog, Ctx(), "cá") for _ in range(10)])
+
+    asyncio.run(run_all())
+    ok = [m for m in sent if "lượt gợi ý hôm nay" in m
+          and "Còn" in m]
+    blocked = [m for m in sent if m.startswith("Hết 5 lượt")]
+    assert len(ok) == 5 and len(blocked) == 5
+    assert store.user(7)["goiy"]["count"] == 5
+
+
+# -- Pet đổi qua lại giữ stats từng loài + migrate dữ liệu cũ ----------
+def test_pet_switch_restores_per_species_state():
+    cog, store = make(PetLife)
+    user = store.user(7)
+    user["gacha"] = {"collection": {"meo": 1, "kangaroo": 1},
+                     "featured": "meo"}
+    # Pet cũ kiểu legacy chỉ có user["pet"], chưa có pets/pet_active.
+    user["pet"] = {"slug": "meo", "name": "Miu", "xp": 250,
+                   "hunger": 33, "happy": 44, "health": 55,
+                   "last_ts": 9999999999, "wins": 7, "losses": 2,
+                   "last_play": 0, "food_date": "", "food_claimed": 0}
+    store.save_user(user)
+
+    # Migrate không mất stats, pet_state vẫn là Miu.
+    migrated = store.user(7)
+    pet = cl.pet_state(migrated)
+    store.save_user(migrated)
+    assert pet["name"] == "Miu" and pet["xp"] == 250
+    assert store.user(7)["pets"]["meo"]["wins"] == 7
+
+    # Đổi sang kangaroo nuôi mới, cho stats riêng.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle_select(inter, 7, "petpick", "kangaroo"))
+    user = store.user(7)
+    assert user["pet_active"] == "kangaroo"
+    user["pet"].update({"name": "Kanga", "xp": 40, "hunger": 90,
+                        "happy": 91, "health": 92, "wins": 1,
+                        "losses": 0})
+    store.save_user(user)
+
+    # Picker Đổi pet không xóa pet đang nuôi, option ghi stats đã lưu.
+    view, _file = cog.pet_view(MEMBER, picker=True)
+    assert "Đổi pet" in text_of(view)
+    assert store.user(7)["pet_active"] == "kangaroo"
+    descs = {o.value: o.description
+             for o in selects_of(view)[0].options}
+    assert "đã nuôi Lv3" in descs["meo"]
+    assert "thắng 7/thua 2" in descs["meo"]
+    assert "đang nuôi" in descs["kangaroo"]
+
+    # Chọn lại mèo: khôi phục nguyên tên/XP/No/Vui/Khỏe/thắng-thua.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle_select(inter, 7, "petpick", "meo"))
+    pet = cl.pet_state(store.user(7))
+    assert (pet["name"], pet["xp"], pet["hunger"], pet["happy"],
+            pet["health"], pet["wins"], pet["losses"]) == \
+        ("Miu", 250, 33, 44, 55, 7, 2)
+    assert "khôi phục nguyên trạng" in text_of(inter.edited[-1]["view"])
+
+    # Đổi lại kangaroo: stats riêng của kangaroo còn nguyên.
+    inter = FakeInteraction()
+    asyncio.run(cog.handle_select(inter, 7, "petpick", "kangaroo"))
+    pet = cl.pet_state(store.user(7))
+    assert (pet["name"], pet["xp"], pet["hunger"], pet["wins"]) == \
+        ("Kanga", 40, 90, 1)
+    # Board pet không ô unicode block.
+    text = text_of(inter.edited[-1]["view"])
+    for block in ("🟩", "🟨", "🟥", "⬛", "▓", "░"):
+        assert block not in text
+
+
+def test_profile_detail_dollar_order_no_unicode_bar():
+    from inky.cogs_profile import Profile
+    cog, store = make(Profile, gold=5_095)
+    detail = cog.profile_text(MEMBER, guild=None)
+    assert "**5,095 $**" in detail
+    assert "$ **5,095**" not in detail
+    for block in ("▓", "░", "✨"):
+        assert block not in detail

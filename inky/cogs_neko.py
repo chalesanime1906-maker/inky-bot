@@ -554,6 +554,8 @@ class Neko(commands.Cog):
         self._stop_until: dict[int, float] = {}  # chống spam stop! đổi ván
         # Chống spam nhắc sai âm đầu: (kênh, người, âm chờ) -> mốc hết chờ
         self._wrong_start_until: dict[tuple, float] = {}
+        # Khóa đếm lượt /goiy theo người, chống gõ spam race đếm đôi.
+        self._goiy_locks: dict[int, asyncio.Lock] = {}
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
@@ -1372,7 +1374,8 @@ class Neko(commands.Cog):
     async def noitu(self, ctx):
         await ctx.send("`/noitu start` nối từ tiếng Việt, `/noitu english` "
                        "nối từ tiếng Anh, gõ `stop!` đổi ván mới ngay, "
-                       "`/goiy <âm>` gợi ý. Mỗi từ đúng +300 $, "
+                       "`/goiy <âm>` gợi ý (tối đa 5 lần/ngày). "
+                       "Mỗi từ đúng +300 $, "
                        "từ thắng không ai nối lại được tổng +1.600 $.")
 
     @noitu.command(name="start", description="Bắt đầu ván nối từ tiếng Việt")
@@ -1399,11 +1402,59 @@ class Neko(commands.Cog):
             await ctx.send("Chưa có ván nối từ nào ở kênh này. "
                            "Gõ `/noitu start` để mở ván nhé.")
 
-    @commands.hybrid_command(name="goiy", description="Gợi ý từ nối từ")
-    async def goiy(self, ctx, syllable: str):
+    GOIY_DAILY_LIMIT = 5
+
+    def _goiy_use(self, uid, syllable, today=None):
+        """Một lượt gợi ý nối từ, tối đa 5/người/ngày (giờ VN,
+        reset 00:00 Asia/Saigon), đếm trong user doc nên restart
+        không reset. Trả (word, còn_lại, lỗi): lỗi 'syntax' âm
+        không hợp lệ / 'noword' cụt đường / 'limit' hết lượt —
+        hai lỗi đầu không trừ lượt, chỉ gợi ý thành công mới đếm."""
+        syllable = noi_tu.normalize(syllable)
+        if not syllable or " " in syllable \
+                or not syllable.replace("-", "").isalpha():
+            return None, None, "syntax"
         word = noi_tu.suggest(syllable)
-        await ctx.send(f"Âm **{syllable}**: **{word}**" if word
-                       else f"Âm **{syllable}** cụt đường rồi.")
+        if not word:
+            return None, None, "noword"
+        today = today or datetime.now(util.TZ).date().isoformat()
+        user = self._user(uid)
+        state = user.get("goiy")
+        if not isinstance(state, dict) or state.get("date") != today:
+            state = {"date": today, "count": 0}
+        if int(state.get("count", 0)) >= self.GOIY_DAILY_LIMIT:
+            return None, 0, "limit"
+        state["count"] = int(state.get("count", 0)) + 1
+        user["goiy"] = state
+        self._save(user)
+        return word, self.GOIY_DAILY_LIMIT - state["count"], None
+
+    @commands.hybrid_command(
+        name="goiy",
+        description="Gợi ý từ nối từ (tối đa 5 lần/ngày)")
+    async def goiy(self, ctx, syllable: str):
+        # Khóa theo người: gõ spam song song không đếm đôi/vượt trần.
+        lock = self._goiy_locks.setdefault(ctx.author.id,
+                                           asyncio.Lock())
+        async with lock:
+            word, left, error = self._goiy_use(ctx.author.id,
+                                               syllable)
+        if error == "syntax":
+            return await ctx.send(
+                "Gõ 1 âm thôi nhé: `/goiy <âm>` (vd `/goiy cá`). "
+                "Lượt này không bị trừ.")
+        if error == "noword":
+            return await ctx.send(
+                f"Âm **{syllable}** cụt đường rồi, không có từ "
+                "nối tiếp. Lượt này không bị trừ.")
+        if error == "limit":
+            msg = ("Hết 5 lượt gợi ý hôm nay rồi, mai 00:00 "
+                   "(giờ Việt Nam) reset nhé.")
+            if ctx.interaction is not None:
+                return await ctx.send(msg, ephemeral=True)
+            return await ctx.send(msg)
+        await ctx.send(f"Âm **{syllable}**: **{word}**\n"
+                       f"Còn {left}/5 lượt gợi ý hôm nay.")
 
     @staticmethod
     def _message_reference(message):

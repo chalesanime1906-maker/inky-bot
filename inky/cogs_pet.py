@@ -70,16 +70,6 @@ ITEM_SHORT = {
 SHOP_LEGACY_PAGES = {"vatpham": "pet", "vatpham2": "cuoi"}
 
 
-def _compact_price(price: int) -> str:
-    """Giá gọn cho nhãn nút: 120 $ / 1.5k $ / 100k $."""
-    price = int(price)
-    if price < 1000:
-        return f"{price} $"
-    value = price / 1000
-    text = f"{value:.1f}".rstrip("0").rstrip(".")
-    return f"{text}k $"
-
-
 def shop_tab_of_item(key: str) -> str:
     """Món vật phẩm thuộc tab shop nào (để mua xong ở lại tab)."""
     if key in cl.GIFTS or key in cl.RINGS:
@@ -135,17 +125,6 @@ class PetSelect(discord.ui.DynamicItem[discord.ui.Select],
 
 
 PET_DYNAMIC_ITEMS = (PetButton, PetSelect)
-
-
-def _bar(value: int, width: int = 10) -> str:
-    """Thanh ô vuông màu theo mức: đỏ -> cam -> vàng -> xanh,
-    ô trống xám đậm; đọc nhanh hơn block ▓░ xám cũ."""
-    value = max(0, min(100, int(value)))
-    # >0 luôn ít nhất 1 ô màu, không tròn xuống thành thanh trống.
-    filled = min(width, -(-value * width // 100)) if value else 0
-    cell = ("🟥" if value < 30 else "🟧" if value < 55
-            else "🟨" if value < 80 else "🟩")
-    return cell * filled + "⬛" * (width - filled)
 
 
 def _afk_duration(seconds: float) -> str:
@@ -205,63 +184,107 @@ class PetLife(commands.Cog):
         tops = {"N": (71, 85, 105), "R": (37, 99, 235),
                 "SR": (124, 58, 237), "SSR": (217, 119, 6),
                 "UR": (219, 39, 119), "SSS": (180, 83, 9)}
-        img = _gradient(760, 520, tops[rarity], (15, 23, 42))
+        img = _gradient(760, 640, tops[rarity], (15, 23, 42))
         d = ImageDraw.Draw(img, "RGBA")
         # Hào quang tiến hóa: vòng sáng sau thú, cấp càng cao càng rõ.
         glow = [(148, 163, 184), (226, 232, 240), (252, 211, 77),
                 (244, 114, 182)][evo]
-        for r in range(210, 120, -18):
+        for r in range(200, 115, -18):
             alpha = 26 + evo * 22
-            d.ellipse([380 - r, 235 - r, 380 + r, 235 + r],
+            d.ellipse([380 - r, 215 - r, 380 + r, 215 + r],
                       outline=glow + (alpha,), width=10)
-        animal = _animal_image(slug, 340)
+        animal = _animal_image(slug, 320)
         if animal is not None:
             img.paste(animal, (380 - animal.width // 2,
-                               235 - animal.height // 2), animal)
+                               215 - animal.height // 2), animal)
         display = pet.get("name") or name
-        _pill(d, 380, 462, f"{display} • Lv{level} [{rarity}]",
+        _pill(d, 380, 418, f"{display} • Lv{level} [{rarity}]",
               (255, 255, 255), size=36)
+        # Thanh chip màu riêng từng chỉ số + % trong thẻ, thay ô
+        # unicode 🟩⬛ trên board: No cam, Vui hồng, Khỏe xanh.
+        stats = [("No", pet.get("hunger", 80), (249, 115, 22)),
+                 ("Vui", pet.get("happy", 80), (244, 114, 182)),
+                 ("Khỏe", pet.get("health", 100), (34, 197, 94))]
+        for i, (label, value, color) in enumerate(stats):
+            value = max(0, min(100, int(value)))
+            y = 478 + i * 52
+            d.text((150, y), label, font=_gfont(28),
+                   anchor="rm", fill=(255, 255, 255))
+            d.rounded_rectangle([170, y - 13, 600, y + 13], 13,
+                                fill=(30, 41, 59, 220),
+                                outline=(148, 163, 184), width=2)
+            if value:
+                d.rounded_rectangle(
+                    [170, y - 13, 170 + 430 * value // 100, y + 13],
+                    13, fill=color + (255,))
+            d.text((618, y), f"{value}%", font=_gfont(28),
+                   anchor="lm", fill=(255, 255, 255))
         out = io.BytesIO()
         img.save(out, "PNG")
         return out.getvalue()
 
     # -- Pet board ---------------------------------------------------------
-    def pet_view(self, member, guild=None, note=""):
+    def pet_view(self, member, guild=None, note="",
+                 picker=False):
         user = self.store.user(member.id)
         pet = cl.pet_state(user)
         uid = member.id
-        if not pet:
+        if not pet or picker:
+            # Picker đổi pet: pet đang nuôi giữ nguyên trạng thái
+            # riêng loài, chọn lại là khôi phục, không reset.
             state = gacha_state(user)
             collection = state.get("collection", {})
             owned = sorted(
                 (s for s in ANIMAL if int(collection.get(s, 0)) > 0),
                 key=lambda s: -RARITY_ORDER[ANIMAL[s][1]])[:25]
-            text = (f"# {self.em('yan24_cage', guild)} Pet của cậu\n"
-                    "Chọn 1 thú gacha đã sở hữu làm pet: cho ăn, "
-                    "lên cấp, tiến hóa, đấu pet.\n"
-                    "Chưa có thú? Quay `iygacha` 500 $/lượt trước "
-                    "nhé, thua đấu không mất thú đâu.")
+            if pet:
+                cur = pet.get("name") or ANIMAL[pet["slug"]][0]
+                text = (f"# {self.em('yan24_cage', guild)} Đổi pet\n"
+                        f"Đang nuôi **{cur}** "
+                        f"Lv{cl.pet_level(pet.get('xp', 0))}. "
+                        "Mỗi loài giữ riêng tên/XP/No/Vui/Khỏe/"
+                        "thắng-thua, đổi qua lại không mất stats.")
+            else:
+                text = (f"# {self.em('yan24_cage', guild)} Pet của cậu\n"
+                        "Chọn 1 thú gacha đã sở hữu làm pet: cho ăn, "
+                        "lên cấp, tiến hóa, đấu pet.\n"
+                        "Chưa có thú? Quay `iygacha` 500 $/lượt trước "
+                        "nhé, thua đấu không mất thú đâu.")
+            if note:
+                text += "\n" + note
             rows = []
             if owned:
                 options = []
                 for slug in owned:
                     name, rarity, _e = ANIMAL[slug]
-                    # Emoji loài trong option (Discord cho phép);
-                    # yan30 chưa gắn thì fallback yan25 cùng loài.
                     icon = _btn_emoji(
                         self.em(gacha_data.emoji_name(slug), guild)
                         or self.em(f"yan25_{slug}", guild))
+                    saved = cl.pet_saved(user, slug)
+                    if saved:
+                        desc = (f"Bậc {rarity} • đã nuôi "
+                                f"Lv{cl.pet_level(saved.get('xp', 0))} "
+                                f"• thắng {saved.get('wins', 0)}/"
+                                f"thua {saved.get('losses', 0)}")
+                        if pet and pet["slug"] == slug:
+                            desc += " • đang nuôi"
+                    else:
+                        desc = (f"Bậc {rarity} • chưa nuôi • cho ăn, "
+                                "lên cấp, tiến hóa, đấu pet")
                     options.append(discord.SelectOption(
                         label=f"{name} [{rarity}]"[:100], value=slug,
-                        emoji=icon,
-                        description=f"Bậc {rarity} • cho ăn, lên "
-                                    "cấp, tiến hóa, đấu pet"))
+                        emoji=icon, description=desc[:100]))
                 rows.append([PetSelect(
                     uid, "petpick", "Chọn thú làm pet (25 con hiếm nhất)",
                     options)])
-            rows.append([self._btn(
+            bottom = [self._btn(
                 uid, "gacha", "Quay gacha", guild, "yan24_cage",
-                style=discord.ButtonStyle.success)])
+                style=discord.ButtonStyle.success)]
+            if pet:
+                bottom.append(self._btn(
+                    uid, "petboard", "Giữ pet hiện tại", guild,
+                    "yan10_tick"))
+            rows.append(bottom)
             return BoardView(timeout=None).set_board(
                 text=text, accent=PINK, rows=rows), None
         cl.pet_decay(pet)
@@ -280,11 +303,11 @@ class PetLife(commands.Cog):
             f"Sức mạnh **{power}** • {cl.RARITY_SKILL[rarity]} • "
             f"{evo_label}",
             f"{self.em('yan20_carot', guild)} No "
-            f"{_bar(pet['hunger'], 5)} **{pet['hunger']}%** • "
+            f"**{pet['hunger']}%** • "
             f"{self.em('yan31_party', guild)} Vui "
-            f"{_bar(pet['happy'], 5)} **{pet['happy']}%** • "
+            f"**{pet['happy']}%** • "
             f"{self.em('yan5_heart', guild)} Khỏe "
-            f"{_bar(pet['health'], 5)} **{pet['health']}%**",
+            f"**{pet['health']}%**",
             f"Thắng **{pet.get('wins', 0)}**/Thua "
             f"**{pet.get('losses', 0)}** • Thức ăn x{food} • "
             f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}",
@@ -575,18 +598,42 @@ class PetLife(commands.Cog):
                       f"(tổng {marry['intimacy']}).")
 
     # -- Shop / kho ----------------------------------------------------------
-    def _buy_btn(self, uid, kind, key, label, price, guild, icon,
-                 disabled=False):
-        return self._btn(uid, "buy",
-                         f"{label} • {_compact_price(price)}"[:32],
-                         guild, icon, arg=f"{kind}-{key}",
-                         disabled=disabled)
+    def _shop_entries(self, page):
+        """(kind, key) mọi món trong tab, đúng thứ tự list hiện."""
+        if page == "danhhieu":
+            return [("danhhieu", k) for k in cl.TITLES]
+        if page == "khung":
+            return [("khung", k) for k in cl.FRAMES]
+        if page == "cuoi":
+            return ([("vatpham", k) for k in ("hoa", "socola",
+                                               "gauteddy")]
+                    + [("vatpham", k) for k in cl.RINGS])
+        return [("vatpham", k) for k in SHOP_ITEM_GROUPS[page]]
+
+    def _entry_info(self, user, kind, key):
+        """(tên, giá, icon, mô tả, trạng thái sở hữu) của 1 món shop."""
+        if kind == "danhhieu":
+            name, price, icon = cl.TITLES[key]
+            owned = key in (user.get("titles_owned") or [])
+            state = ("đang trang bị" if owned and
+                     user.get("equipped_title") == key else
+                     "đã sở hữu" if owned else "")
+            return name, price, icon, "hiện trên iyme", state
+        if kind == "khung":
+            name, price, icon, _rgb = cl.FRAMES[key]
+            owned = key in (user.get("frames_owned") or [])
+            state = ("đang trang bị" if owned and
+                     user.get("equipped_frame") == key else
+                     "đã sở hữu" if owned else "")
+            return name, price, icon, "đổi màu viền iyme", state
+        name, price, icon, desc = cl.ITEMS[key]
+        have = int(cl.inv_of(user).get(key, 0))
+        return name, price, icon, desc, (f"kho x{have}" if have else "")
 
     def shop_view(self, member, guild=None, page="danhhieu", note=""):
-        """Shop 7 tab theo nhóm: mỗi tab chỉ món cùng nhóm, list
-        emoji + tên + giá $ + tác dụng, nút mua lưới 2 cột nhãn
-        ngắn kèm giá. Tab Quà & Nhẫn tách mục Quà tặng/Nhẫn cưới,
-        mỗi mục một hàng 3 nút đều."""
+        """Shop 7 tab; chọn món bằng select kiểu help (không lưới
+        nút mua dài): list gọn emoji+tên+giá để nhìn, select
+        'Chọn món muốn mua' ở dưới, chọn xong qua board xác nhận."""
         page = SHOP_LEGACY_PAGES.get(page, page)
         if page not in dict((t[0], t) for t in SHOP_TABS):
             page = "danhhieu"
@@ -596,53 +643,25 @@ class PetLife(commands.Cog):
         lines = [f"# {self.em('yan20_shop', guild)} Shop • "
                  f"{tab_label} • **{nk.gold_of(user):,} $** "
                  f"{self.gold(guild)}"]
-        buy_rows = []
-
-        def item_line(key):
-            name, price, icon, desc = cl.ITEMS[key]
-            have = int(cl.inv_of(user).get(key, 0))
+        options = []
+        for kind, key in self._shop_entries(page):
+            if page == "cuoi" and key == "hoa":
+                lines.append("**Quà tặng** (tăng thân mật bạn đời):")
+            if page == "cuoi" and key == cl.RINGS[0]:
+                lines.append("**Nhẫn cưới** (cầu hôn `iymarry @người`):")
+            name, price, icon, desc, state = self._entry_info(
+                user, kind, key)
+            mark = state or f"{price:,} $"
             lines.append(f"{self.em(icon, guild)} **{name}** "
-                         f"{price:,} $ • {desc}"
-                         + (f" • kho x{have}" if have else ""))
-            return self._buy_btn(uid, "vatpham", key,
-                                 ITEM_SHORT.get(key, name), price,
-                                 guild, icon)
-
-        if page == "danhhieu":
-            owned = user.get("titles_owned") or []
-            buttons = []
-            for key, (name, price, icon) in cl.TITLES.items():
-                mark = "đã có" if key in owned else f"{price:,} $"
-                lines.append(f"{self.em(icon, guild)} **{name}** "
-                             f"• {mark} • hiện trên iyme")
-                buttons.append(self._buy_btn(
-                    uid, "danhhieu", key, name, price, guild, icon,
-                    disabled=key in owned))
-            buy_rows = [buttons[i:i + 2]
-                        for i in range(0, len(buttons), 2)]
-        elif page == "khung":
-            owned = user.get("frames_owned") or []
-            buttons = []
-            for key, (name, price, icon, _rgb) in cl.FRAMES.items():
-                mark = "đã có" if key in owned else f"{price:,} $"
-                lines.append(f"{self.em(icon, guild)} **{name}** "
-                             f"• {mark} • đổi màu viền iyme")
-                buttons.append(self._buy_btn(
-                    uid, "khung", key, name.replace("Khung ", ""),
-                    price, guild, icon, disabled=key in owned))
-            buy_rows = [buttons[i:i + 2]
-                        for i in range(0, len(buttons), 2)]
-        elif page == "cuoi":
-            lines.append("**Quà tặng** (tăng thân mật bạn đời):")
-            gift_btns = [item_line(k) for k in
-                         ("hoa", "socola", "gauteddy")]
-            lines.append("**Nhẫn cưới** (cầu hôn `iymarry @người`):")
-            ring_btns = [item_line(k) for k in cl.RINGS]
-            buy_rows = [gift_btns, ring_btns]
-        else:
-            buttons = [item_line(k) for k in SHOP_ITEM_GROUPS[page]]
-            buy_rows = [buttons[i:i + 2]
-                        for i in range(0, len(buttons), 2)]
+                         f"• {mark} • {desc}")
+            # Giá để đầu mô tả option, mobile cắt đuôi vẫn thấy giá.
+            opt_desc = f"{price:,} $ • {desc}"
+            if state:
+                opt_desc = f"{state} • {opt_desc}"
+            options.append(discord.SelectOption(
+                label=name[:100], value=f"{kind}:{key}",
+                emoji=_btn_emoji(self.em(icon, guild)),
+                description=opt_desc[:100]))
         if note:
             lines.append(note)
         nav = [self._btn(
@@ -652,7 +671,49 @@ class PetLife(commands.Cog):
             for key, _label, icon, nav_label in SHOP_TABS]
         nav.append(self._btn(uid, "inv", "Kho đồ", guild,
                              "yan12_bag"))
-        rows = buy_rows + [nav[:4], nav[4:]]
+        rows = [[PetSelect(uid, "shopbuy", "Chọn món muốn mua",
+                           options)],
+                nav[:4], nav[4:]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GOLD, rows=rows)
+
+    def shop_confirm_view(self, member, guild, kind, key):
+        """Board xác nhận mua: icon món + giá + số dư, Mua ngay/Hủy.
+        Đã sở hữu danh hiệu/khung thì nút thành Trang bị; thiếu $
+        thì Mua ngay khóa, ghi rõ còn thiếu bao nhiêu."""
+        user = self.store.user(member.id)
+        uid = member.id
+        name, price, icon, desc, state = self._entry_info(
+            user, kind, key)
+        balance = nk.gold_of(user)
+        page = kind if kind in ("danhhieu", "khung") \
+            else shop_tab_of_item(key)
+        owned = state in ("đã sở hữu", "đang trang bị")
+        lines = [
+            f"# {self.em(icon, guild)} {name}",
+            f"Giá **{price:,} $** {self.gold(guild)} • số dư "
+            f"**{balance:,} $**"
+            + (f" • {state}" if state else ""),
+            desc[:1].upper() + desc[1:] + ".",
+        ]
+        if owned:
+            main = self._btn(uid, "equipshop", "Trang bị ngay", guild,
+                             icon, arg=f"{kind}-{key}",
+                             style=discord.ButtonStyle.success,
+                             disabled=state == "đang trang bị")
+            if state == "đang trang bị":
+                lines.append("Đang trang bị món này rồi.")
+        else:
+            main = self._btn(uid, "buy", f"Mua ngay • {price:,} $",
+                             guild, icon, arg=f"{kind}-{key}",
+                             style=discord.ButtonStyle.success,
+                             disabled=balance < price)
+            if balance < price:
+                lines.append(f"Thiếu **{price - balance:,} $** nữa "
+                             "mới mua được.")
+        rows = [[main,
+                 self._btn(uid, "shopp", "Hủy", guild, "yan10_cross",
+                           arg=page)]]
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=GOLD, rows=rows)
 
@@ -663,9 +724,9 @@ class PetLife(commands.Cog):
         await ctx.send(view=self.shop_view(ctx.author, ctx.guild))
 
     def inv_view(self, member, guild=None, note=""):
-        """Kho đồ nhóm theo loại Pet/Tiêu hao/Bảo vệ/Quà/Nhẫn/
-        Danh hiệu-Khung; mỗi nhóm một dòng, nút Dùng lưới 2 cột
-        theo thứ tự nhóm, select trang bị kèm emoji + giá."""
+        """Kho đồ nhóm theo loại; chọn đồ bằng 1 select kiểu help
+        'Chọn đồ muốn dùng/trang bị' (mô tả ghi nhóm + kho xN),
+        chọn xong qua board xác nhận Dùng/Trang bị."""
         user = self.store.user(member.id)
         uid = member.id
         inv = cl.inv_of(user)
@@ -673,7 +734,7 @@ class PetLife(commands.Cog):
         frame = user.get("equipped_frame")
         lines = [f"# {self.em('yan12_bag', guild)} Kho đồ • "
                  f"**{nk.gold_of(user):,} $** {self.gold(guild)}"]
-        usable = []
+        options = []
         for group_label, group_icon, keys in INV_GROUPS:
             owned = [(k, int(inv.get(k, 0))) for k in keys
                      if int(inv.get(k, 0)) > 0]
@@ -681,14 +742,15 @@ class PetLife(commands.Cog):
                 continue
             parts = []
             for key, qty in owned:
-                name, _price, icon, _desc = cl.ITEMS[key]
+                name, price, icon, desc = cl.ITEMS[key]
                 parts.append(f"{self.em(icon, guild)} {name} x{qty}")
-                if key not in cl.RINGS:
-                    usable.append(self._btn(
-                        uid, "use",
-                        f"Dùng {ITEM_SHORT.get(key, name)}"[:28],
-                        guild, icon, arg=key,
-                        style=discord.ButtonStyle.success))
+                use_desc = ("cầu hôn iymarry @người" if key in cl.RINGS
+                            else desc)
+                options.append(discord.SelectOption(
+                    label=f"{name} x{qty}"[:100], value=f"item:{key}",
+                    emoji=_btn_emoji(self.em(icon, guild)),
+                    description=f"{group_label} • kho x{qty} • "
+                                f"{use_desc}"[:100]))
             suffix = (" • cầu hôn `iymarry @người`"
                       if group_label == "Nhẫn cưới" else "")
             lines.append(f"{self.em(group_icon, guild)} "
@@ -701,38 +763,80 @@ class PetLife(commands.Cog):
             + " • "
             + (cl.FRAMES[frame][0] if frame in cl.FRAMES
                else "khung mặc định"))
-        if len(lines) == 2:
+        for key in (user.get("titles_owned") or []):
+            if key not in cl.TITLES:
+                continue
+            name, price, icon = cl.TITLES[key]
+            state = ("đang trang bị" if title == key
+                     else "đã sở hữu")
+            options.append(discord.SelectOption(
+                label=name[:100], value=f"title:{key}",
+                emoji=_btn_emoji(self.em(icon, guild)),
+                description=f"Danh hiệu • {state} • {price:,} $"
+                            [:100]))
+        for key in (user.get("frames_owned") or []):
+            if key not in cl.FRAMES:
+                continue
+            name, price, icon, _rgb = cl.FRAMES[key]
+            state = ("đang trang bị" if frame == key
+                     else "đã sở hữu")
+            options.append(discord.SelectOption(
+                label=name[:100], value=f"frame:{key}",
+                emoji=_btn_emoji(self.em(icon, guild)),
+                description=f"Khung • {state} • {price:,} $"[:100]))
+        if len(lines) == 2 and not options:
             lines.append("Kho trống. Mua đồ ở `iyshop` nhé.")
         if note:
             lines.append(note)
-        # Đủ nút Dùng cho mọi món dùng được (tối đa 10), lưới 2 cột.
-        rows = [usable[i:i + 2]
-                for i in range(0, len(usable), 2)]
-        titles_owned = [t for t in (user.get("titles_owned") or [])
-                        if t in cl.TITLES]
-        if titles_owned:
+        rows = []
+        if options:
             rows.append([PetSelect(
-                uid, "title", "Trang bị danh hiệu",
-                [discord.SelectOption(
-                    label=cl.TITLES[t][0], value=t,
-                    emoji=_btn_emoji(self.em(cl.TITLES[t][2], guild)),
-                    description=f"{cl.TITLES[t][1]:,} $ • hiện "
-                                "trên iyme")
-                 for t in titles_owned])])
-        frames_owned = [f for f in (user.get("frames_owned") or [])
-                        if f in cl.FRAMES]
-        if frames_owned:
-            rows.append([PetSelect(
-                uid, "frame", "Trang bị khung",
-                [discord.SelectOption(
-                    label=cl.FRAMES[f][0], value=f,
-                    emoji=_btn_emoji(self.em(cl.FRAMES[f][2], guild)),
-                    description=f"{cl.FRAMES[f][1]:,} $ • đổi màu "
-                                "viền iyme")
-                 for f in frames_owned])])
+                uid, "invuse", "Chọn đồ muốn dùng/trang bị",
+                options[:25])])
         rows.append([self._btn(uid, "shop", "Shop", guild,
                                "yan20_shop",
                                style=discord.ButtonStyle.primary)])
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=TEAL, rows=rows)
+
+    def inv_confirm_view(self, member, guild, kind, key):
+        """Xác nhận dùng/trang bị 1 món trong kho: Dùng ngay/Hủy,
+        nhẫn thì chỉ đường cầu hôn, đang trang bị thì khóa nút."""
+        user = self.store.user(member.id)
+        uid = member.id
+        if kind == "item":
+            name, _price, icon, desc = cl.ITEMS[key]
+            qty = int(cl.inv_of(user).get(key, 0))
+            lines = [f"# {self.em(icon, guild)} {name} x{qty}",
+                     desc[:1].upper() + desc[1:] + "."]
+            if key in cl.RINGS:
+                lines.append("Nhẫn dùng để cầu hôn: "
+                             "`iymarry @người`.")
+                main = self._btn(uid, "use", "Dùng ngay", guild, icon,
+                                 arg=key, disabled=True,
+                                 style=discord.ButtonStyle.success)
+            else:
+                main = self._btn(uid, "use", "Dùng ngay", guild, icon,
+                                 arg=key, disabled=qty <= 0,
+                                 style=discord.ButtonStyle.success)
+                if qty <= 0:
+                    lines.append("Món này hết trong kho rồi.")
+        else:
+            catalog = cl.TITLES if kind == "title" else cl.FRAMES
+            name, price, icon = catalog[key][:3]
+            equipped = user.get("equipped_title" if kind == "title"
+                                else "equipped_frame") == key
+            lines = [f"# {self.em(icon, guild)} {name}",
+                     f"{'Danh hiệu' if kind == 'title' else 'Khung'}"
+                     f" • {price:,} $ • "
+                     + ("đang trang bị" if equipped else "đã sở hữu")]
+            main = self._btn(
+                uid, "equipinv", "Trang bị ngay", guild, icon,
+                arg=f"{'danhhieu' if kind == 'title' else 'khung'}"
+                    f"-{key}",
+                style=discord.ButtonStyle.success, disabled=equipped)
+        rows = [[main,
+                 self._btn(uid, "inv", "Hủy", guild, "yan10_cross")]]
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=TEAL, rows=rows)
 
@@ -1115,7 +1219,7 @@ class PetLife(commands.Cog):
         text = (f"# {self.em('yan5_heart', ctx.guild)} Ship\n"
                 f"{a.mention} {self.em('yan5_heart', ctx.guild)} "
                 f"{b.mention}: **{percent}%**\n"
-                f"{_bar(percent, 10)} {verdict}")
+                f"{verdict}")
         await ctx.send(view=BoardView(timeout=None).set_board(
             text=text, accent=PINK))
 
@@ -1156,15 +1260,40 @@ class PetLife(commands.Cog):
                 if old and old.get("slug") == value:
                     note = "Đang là pet của cậu rồi."
                 else:
+                    restored = cl.pet_saved(user, value) is not None
                     cl.pet_new(user, value)
                     state["featured"] = value
-                    note = (f"Đã chọn **{ANIMAL[value][0]}** làm pet. "
-                            "Đặt tên: `iypet ten Mochi`.")
+                    note = (f"Đã đổi sang **{ANIMAL[value][0]}**"
+                            + (" — khôi phục nguyên trạng đã nuôi."
+                               if restored else
+                               " làm pet. Đặt tên: `iypet ten Mochi`."))
                 self.store.save_user(user)
                 view, file = self.pet_view(interaction.user, guild,
                                            note)
                 return await interaction.edit_original_response(
                     **board_kwargs(view, [file] if file else []))
+            if kind == "shopbuy":
+                skind, _, key = value.partition(":")
+                catalog = {"danhhieu": cl.TITLES, "khung": cl.FRAMES,
+                           "vatpham": cl.ITEMS}.get(skind, {})
+                if key not in catalog:
+                    return await interaction.edit_original_response(
+                        **board_kwargs(self.shop_view(
+                            interaction.user, guild)))
+                return await interaction.edit_original_response(
+                    **board_kwargs(self.shop_confirm_view(
+                        interaction.user, guild, skind, key)))
+            if kind == "invuse":
+                ikind, _, key = value.partition(":")
+                catalog = {"item": cl.ITEMS, "title": cl.TITLES,
+                           "frame": cl.FRAMES}.get(ikind, {})
+                if key not in catalog:
+                    return await interaction.edit_original_response(
+                        **board_kwargs(self.inv_view(
+                            interaction.user, guild)))
+                return await interaction.edit_original_response(
+                    **board_kwargs(self.inv_confirm_view(
+                        interaction.user, guild, ikind, key)))
             if kind == "title":
                 if value in (user.get("titles_owned") or []):
                     user["equipped_title"] = value
@@ -1265,6 +1394,25 @@ class PetLife(commands.Cog):
                 return await interaction.edit_original_response(
                     **board_kwargs(self.shop_view(
                         interaction.user, guild, page, msg)))
+            if action in ("equipshop", "equipinv"):
+                kind, _, key = arg.partition("-")
+                catalog = cl.TITLES if kind == "danhhieu" else cl.FRAMES
+                owned = user.get("titles_owned" if kind == "danhhieu"
+                                 else "frames_owned") or []
+                if key in catalog and key in owned:
+                    user["equipped_title" if kind == "danhhieu"
+                         else "equipped_frame"] = key
+                    self.store.save_user(user)
+                    msg = f"Đã trang bị **{catalog[key][0]}**."
+                else:
+                    msg = "Món này cậu chưa sở hữu."
+                if action == "equipinv":
+                    view = self.inv_view(interaction.user, guild, msg)
+                else:
+                    view = self.shop_view(interaction.user, guild,
+                                          kind, msg)
+                return await interaction.edit_original_response(
+                    **board_kwargs(view))
             if action == "use":
                 ok, msg = await self.use_item(
                     user, arg, guild, interaction.channel)
@@ -1273,12 +1421,11 @@ class PetLife(commands.Cog):
                     **board_kwargs(self.inv_view(
                         interaction.user, guild, msg)))
             if action == "petboard" or action == "petpick2":
-                if action == "petpick2":
-                    # Đổi pet: giữ XP/thắng thua? Pet mới bắt đầu lại,
-                    # thú cũ vẫn trong zoo, không mất gì.
-                    user.pop("pet", None)
-                    self.store.save_user(user)
-                view, file = self.pet_view(interaction.user, guild)
+                # Đổi pet chỉ mở picker, KHÔNG xóa pet đang nuôi:
+                # trạng thái từng loài lưu riêng, chọn lại khôi phục.
+                view, file = self.pet_view(
+                    interaction.user, guild,
+                    picker=action == "petpick2")
                 return await interaction.edit_original_response(
                     **board_kwargs(view, [file] if file else []))
             if action == "pettop":
@@ -1297,9 +1444,13 @@ class PetLife(commands.Cog):
                 today = datetime.now(util.TZ).date().isoformat()
                 if pet is None:
                     note = "Chưa có pet. Chọn thú trước nhé."
-                elif pet.get("food_date") == today:
+                elif user.get("pet_food_date", pet.get("food_date")) \
+                        == today:
+                    # Nhận free tính theo người/ngày, đổi pet qua
+                    # lại không farm thêm thức ăn.
                     note = "Hôm nay nhận thức ăn free rồi, mai nhé."
                 else:
+                    user["pet_food_date"] = today
                     pet["food_date"] = today
                     cl.inv_add(user, "petfood", 2)
                     note = "Nhận **2 thức ăn pet** miễn phí hôm nay."

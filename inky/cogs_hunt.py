@@ -380,11 +380,15 @@ class Hunt(commands.Cog):
             text="\n".join(lines), accent=PURPLE, rows=rows)
 
     def shop_view(self, member, guild=None, note=""):
+        """Shop bẫy/mồi: list gọn để nhìn + 1 select kiểu help
+        'Chọn món muốn mua' (bẫy/mồi/mồi miễn phí), chọn xong
+        qua board xác nhận Mua ngay/Hủy, không lưới nút dài."""
         user = self._user(member.id)
         data = hd.state_of(user)
         lines = [f"# {self.em('yan29_ui_trap', guild)} Shop Bẫy & Mồi",
                  f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}",
-                 "**Bẫy săn** — bấm mua/dùng, giá ở nút:"]
+                 "**Bẫy săn** — chọn ở menu dưới để mua/dùng:"]
+        options = []
         for key, trap in hd.TRAPS.items():
             state = ("đang dùng" if data["trap"] == key else
                      "đã có" if key in data["traps"] else
@@ -392,46 +396,99 @@ class Hunt(commands.Cog):
             lines.append(f"{self.em('yan29_ui_trap', guild)} "
                          f"**{trap['label']}** — {state} • bắt "
                          f"+{trap['catch']}% • hiếm x{trap['rare']}")
-        lines.append("**Mồi săn** — bấm mua x10, dùng luôn:")
+            desc = (f"{state} • {trap['price']:,} $ • bắt "
+                    f"+{trap['catch']}% • hiếm x{trap['rare']}")
+            options.append(discord.SelectOption(
+                label=trap["label"][:100], value=f"trap:{key}",
+                emoji=_btn_emoji(self.em("yan29_ui_trap", guild)),
+                description=f"Bẫy săn • {desc}"[:100]))
+        lines.append("**Mồi săn** — mua x10, dùng luôn:")
         for key, bait in hd.BAITS.items():
+            qty = int(data["baits"].get(key, 0))
             lines.append(f"{self.em('yan29_ui_bait', guild)} "
-                         f"**{bait['label']}** "
-                         f"x{int(data['baits'].get(key, 0))} — "
+                         f"**{bait['label']}** x{qty} — "
                          f"{bait['price']} $/cái • hiếm x{bait['rare']}")
+            options.append(discord.SelectOption(
+                label=f"{bait['label']} x10"[:100],
+                value=f"bait:{key}",
+                emoji=_btn_emoji(self.em("yan29_ui_bait", guild)),
+                description=f"Mồi săn • {bait['price'] * 10:,} $ "
+                            f"• kho x{qty} • hiếm x{bait['rare']}"
+                            [:100]))
+        options.append(discord.SelectOption(
+            label="Mồi miễn phí", value="free:",
+            emoji=_btn_emoji(self.em("yan29_ui_bait", guild)),
+            description=f"Mồi săn • 0 $ • nhận "
+                        f"{hd.FREE_BAIT_QTY} lá thơm, hồi "
+                        f"{hd.FREE_BAIT_CD // 3600} giờ"[:100]))
         if note:
             lines.append(note)
         uid = member.id
+        rows = [[HuntSelect(uid, "shopbuy", "Chọn món muốn mua",
+                            options)],
+                [self._btn(uid, "home", "Về board săn", guild,
+                           "yan29_ui_forest",
+                           style=discord.ButtonStyle.primary)]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GOLD, rows=rows)
 
-        def price_tag(price):
-            return (f"{price} $" if price < 1000
-                    else f"{price / 1000:g}k $")
-
-        trap_btns = []
-        for key, trap in hd.TRAPS.items():
-            tag = ("đang dùng" if data["trap"] == key else
-                   "đã có" if key in data["traps"]
-                   else price_tag(trap["price"]))
-            trap_btns.append(self._btn(
-                uid, "buytrap",
-                f"{trap['label'].replace('Bẫy ', '')} • {tag}",
-                guild, "yan29_ui_trap", arg=key,
-                style=discord.ButtonStyle.success
-                if data["trap"] == key else None))
-        bait_btns = [self._btn(
-            uid, "buybait",
-            f"{bait['label']} x10 • {price_tag(bait['price'] * 10)}",
-            guild, "yan29_ui_bait", arg=key)
-            for key, bait in hd.BAITS.items()]
-        # Mồi miễn phí thuộc mục Mồi, không lẫn hàng bẫy.
-        bait_btns.append(self._btn(uid, "freebait", "Mồi miễn phí",
-                                   guild, "yan29_ui_bait"))
-        rows = [trap_btns[i:i + 2]
-                for i in range(0, len(trap_btns), 2)]
-        rows += [bait_btns[i:i + 2]
-                 for i in range(0, len(bait_btns), 2)]
-        rows.append([self._btn(uid, "home", "Về board săn", guild,
-                               "yan29_ui_forest",
-                               style=discord.ButtonStyle.primary)])
+    def shop_confirm_view(self, member, guild, kind, key):
+        """Xác nhận mua bẫy/mồi: giá + số dư, Mua ngay/Hủy.
+        Bẫy đã có thì nút thành Dùng bẫy này, đang dùng/thiếu $
+        thì khóa nút và ghi rõ lý do."""
+        user = self._user(member.id)
+        data = hd.state_of(user)
+        uid = member.id
+        balance = nk.gold_of(user)
+        if kind == "trap":
+            trap = hd.TRAPS[key]
+            owned = key in data["traps"]
+            using = data["trap"] == key
+            price = 0 if owned else trap["price"]
+            lines = [f"# {self.em('yan29_ui_trap', guild)} "
+                     f"{trap['label']}",
+                     f"Giá **{price:,} $** {self.gold(guild)} • "
+                     f"số dư **{balance:,} $**"
+                     + (" • đang dùng" if using else
+                        " • đã có" if owned else ""),
+                     f"Bắt +{trap['catch']}% • hiếm x{trap['rare']}. "
+                     f"{trap['desc']}"]
+            label = ("Đang dùng" if using else
+                     "Dùng bẫy này" if owned else
+                     f"Mua ngay • {price:,} $")
+            main = self._btn(uid, "buytrap", label, guild,
+                             "yan29_ui_trap", arg=key,
+                             style=discord.ButtonStyle.success,
+                             disabled=using or balance < price)
+        elif kind == "bait":
+            bait = hd.BAITS[key]
+            price = bait["price"] * 10
+            qty = int(data["baits"].get(key, 0))
+            lines = [f"# {self.em('yan29_ui_bait', guild)} "
+                     f"{bait['label']} x10",
+                     f"Giá **{price:,} $** {self.gold(guild)} • "
+                     f"số dư **{balance:,} $** • kho x{qty}",
+                     f"Hiếm x{bait['rare']}. {bait['desc']} "
+                     "Mua xong dùng luôn."]
+            main = self._btn(uid, "buybait",
+                             f"Mua ngay • {price:,} $", guild,
+                             "yan29_ui_bait", arg=key,
+                             style=discord.ButtonStyle.success,
+                             disabled=balance < price)
+        else:
+            price = 0
+            lines = [f"# {self.em('yan29_ui_bait', guild)} "
+                     "Mồi miễn phí",
+                     f"Nhận **{hd.FREE_BAIT_QTY} lá thơm** • 0 $ • "
+                     f"hồi {hd.FREE_BAIT_CD // 3600} giờ/lần"]
+            main = self._btn(uid, "freebaitshop", "Nhận mồi", guild,
+                             "yan29_ui_bait",
+                             style=discord.ButtonStyle.success)
+        if price and balance < price:
+            lines.append(f"Thiếu **{price - balance:,} $** nữa mới "
+                         "mua được.")
+        rows = [[main,
+                 self._btn(uid, "shop", "Hủy", guild, "yan10_cross")]]
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=GOLD, rows=rows)
 
@@ -623,6 +680,20 @@ class Hunt(commands.Cog):
                         f" làm thú trưng bày trên `iyme`.")
             self._save(user)
             return await edit(self.home_view(member, guild, note))
+        if action == "freebaitshop":
+            wait = hd.FREE_BAIT_CD - (time.time()
+                                      - float(data.get("free_bait_at", 0)))
+            if wait > 0 and data.get("free_bait_at"):
+                note = (f"Mồi miễn phí hồi sau "
+                        f"{int(wait // 60) + 1} phút nữa.")
+            else:
+                data["free_bait_at"] = time.time()
+                data["baits"][hd.FREE_BAIT] = int(
+                    data["baits"].get(hd.FREE_BAIT, 0)) \
+                    + hd.FREE_BAIT_QTY
+                note = f"Đã nhận **{hd.FREE_BAIT_QTY} lá thơm miễn phí**."
+            self._save(user)
+            return await edit(self.shop_view(member, guild, note))
         if action == "freebait":
             wait = hd.FREE_BAIT_CD - (time.time()
                                       - float(data.get("free_bait_at", 0)))
@@ -696,7 +767,16 @@ class Hunt(commands.Cog):
         member, guild = interaction.user, interaction.guild
         user = self._user(uid)
         data = hd.state_of(user)
-        if kind == "zone":
+        if kind == "shopbuy":
+            skind, _, key = value.partition(":")
+            catalog = {"trap": hd.TRAPS, "bait": hd.BAITS}.get(skind)
+            if skind != "free" and (catalog is None
+                                    or key not in catalog):
+                view = self.shop_view(member, guild)
+            else:
+                view = self.shop_confirm_view(member, guild,
+                                              skind, key)
+        elif kind == "zone":
             unlocked, why = hd.zone_unlocked(data, value)
             if unlocked:
                 data["zone"] = value

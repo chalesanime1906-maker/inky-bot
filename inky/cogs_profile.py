@@ -396,10 +396,6 @@ class Profile(commands.Cog):
                     if gl.plot_state(p, time.time())
                     in ("ripe", "wilted"))
         owned, total = collection_progress(user)
-        bar_len = 20
-        filled = max(1 if owned else 0,
-                     round(owned * bar_len / total))
-        bar = "▓" * filled + "░" * (bar_len - filled)
         featured = state.get("featured")
         if featured in ANIMAL:
             name, rarity, _e = ANIMAL[featured]
@@ -469,7 +465,7 @@ class Profile(commands.Cog):
             f"{self.em('yan21_trophy', guild)} Danh hiệu: "
             f"**{shown_title}** • <@{member.id}>{life_line}\n"
             f"**{self.em('yan12_bag', guild)} Tài sản**\n"
-            f"{gold} $ **{nk.gold_of(user):,}** • "
+            f"{gold} **{nk.gold_of(user):,} $** • "
             f"{self.em('yan12_ticket', guild)} Ticket "
             f"**{tickets:,}** • Mảnh gacha "
             f"**{int(state.get('shards', 0)):,}**\n"
@@ -477,18 +473,20 @@ class Profile(commands.Cog):
             f"{' (server này)' if guild_id else ''}\n"
             f"Thắng nối từ **{vn_wins}**/{vn_moves} từ • Vua thắng "
             f"**{vua_wins}** hiệp • Tổng $ kiếm từ nối từ "
-            f"**{int(user.get('noitu_gold_earned', 0)):,}** {gold}\n"
+            f"**{int(user.get('noitu_gold_earned', 0)):,} $** {gold}\n"
             f"**{self.em('yan5_calendar', guild)} Điểm danh**\n"
             f"Chuỗi **{int(user.get('daily_streak', 0))} ngày** • "
             f"Lần tiếp theo: {daily_next}\n"
             f"**{self.em('yan20_sprout', guild)} Nông trại**\n"
             f"Đang trồng **{len(plots)}/{int(farm.get('land', 3))}** "
             f"ô • Sẵn sàng thu **{ready}** cây"
-            + (f" {self.em('yan20_ripe', guild)}" if ready else "")
+            + (f" {self.em('yan31_sparkles', guild)}"
+               if ready and self.em('yan31_sparkles', guild)
+               .startswith("<") else "")
             + f"\n**{self.em('yan24_cage', guild)} Bộ sưu tập "
               f"động vật**\n"
-              f"**{owned}/{total}** ({owned * 100 // total}%) "
-              f"`{bar}` • Pity SSR+ còn "
+              f"**{owned}/{total}** ({owned * 100 // total}%) • "
+              f"Pity SSR+ còn "
               f"**{31 - int(state.get('pity_ssr', 0))}** lượt • "
               f"SSS còn **{91 - int(state.get('pity_sss', 0))}** "
               f"lượt\n"

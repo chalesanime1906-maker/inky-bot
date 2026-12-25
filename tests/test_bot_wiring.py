@@ -1096,7 +1096,8 @@ def test_help_board_neko_style():
                           help_home_embed)
     home = help_home_embed()
     assert home.color == discord.Color.red()
-    assert home.description.startswith("# 🔮 Hướng dẫn sử dụng BOT")
+    assert home.description.startswith("# Hướng dẫn sử dụng BOT")
+    assert "🔮" not in home.description
     assert [(f.name, f.inline) for f in home.fields] == [
         ("Invite", True), ("Hỗ trợ", True), ("Donate", True)]
     assert "client_id=1585208511174938647" in home.fields[0].value
@@ -1124,7 +1125,7 @@ def test_help_board_neko_style():
         user=SimpleNamespace(id=999), data={"values": ["gold"]},
         response=Resp(), edit_original_response=edit_original_response)
     asyncio.run(select.callback(interaction))
-    assert events == ["defer", ("edit", "# 🔮 Hướng dẫn kiếm Đô")]
+    assert events == ["defer", ("edit", "# Hướng dẫn kiếm Đô")]
     assert [o.label for o in select.options] == [
         "Minigame & Casino", "Gacha động vật", "Câu cá 320 loài",
         "Săn thú 180 loài", "Chơi nối từ",
@@ -1137,21 +1138,29 @@ def test_help_board_neko_style():
               for k, _l, _d, _b in HELP_CATEGORIES}
     # Heading chính đổi theo mục kiểu Neko, không giữ heading trang đầu
     headings = {k: b.splitlines()[0] for k, b in bodies.items()}
+    # Heading icon custom theo mục; chưa gắn emoji thì bỏ icon,
+    # không unicode mặc định (🔮/🎮/🎰/🎣/🦌 đều hết).
     assert headings == {
-        "minigame": "# 🎮 Các Game Minigame & Casino",
-        "gacha": "# 🎰 Gacha Động Vật",
-        "cauca": "# 🎣 Câu Cá 320 Loài",
-        "santhu": "# 🦌 Săn Thú 180 Loài",
-        "noitu": "# 🔮 Hướng dẫn chơi nối từ",
-        "vua": "# 🔮 Vua Tiếng Việt",
-        "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
-        "gold": "# 🔮 Hướng dẫn kiếm Đô",
-        "baucua": "# 🔮 Game Bầu Cua",
-        "xuxi": "# 🔮 Game Xù xi",
-        "khac": "# 🔮 Tính năng khác",
-        "pet": "# 🔮 Pet, Kết Hôn & Shop",
-        "copygame": "# 🔮 Bài, Wordle, Boss & Casino Mới",
-        "bot": "# 🔮 Thông tin BOT"}
+        "minigame": "# Các Game Minigame & Casino",
+        "gacha": "# Gacha Động Vật",
+        "cauca": "# Câu Cá 320 Loài",
+        "santhu": "# Săn Thú 180 Loài",
+        "noitu": "# Hướng dẫn chơi nối từ",
+        "vua": "# Vua Tiếng Việt",
+        "wordchain": "# Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
+        "gold": "# Hướng dẫn kiếm Đô",
+        "baucua": "# Game Bầu Cua",
+        "xuxi": "# Game Xù xi",
+        "khac": "# Tính năng khác",
+        "pet": "# Pet, Kết Hôn & Shop",
+        "copygame": "# Bài, Wordle, Boss & Casino Mới",
+        "bot": "# Thông tin BOT"}
+    assert all("🔮" not in b for b in bodies.values())
+    # Có emoji custom thật thì heading hiện markup <:tên:id>.
+    custom = help_category_embed(
+        "gold", emoji=lambda name: f"<:{name}:123>").description
+    assert custom.splitlines()[0] == \
+        "# <:yan12_bag:123> Hướng dẫn kiếm Đô"
     assert all("Hướng dẫn sử dụng BOT" not in b for b in bodies.values())
     assert "+300 $" in bodies["noitu"] and "1.600" in bodies["noitu"]
     assert "+500 $" in bodies["vua"]

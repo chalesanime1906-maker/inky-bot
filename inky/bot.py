@@ -40,22 +40,34 @@ HELP_RED = discord.Color.red()
 
 # Heading chính từng mục help kiểu Neko: chọn mục nào đổi heading mục đó,
 # không giữ heading trang đầu cho mọi mục.
+# (icon application emoji, tiêu đề) — icon chỉ hiện khi đã gắn
+# custom thật (<:tên:id>), chưa gắn thì bỏ icon, không lọt unicode.
 HELP_HEADINGS = {
-    "minigame": "# 🎮 Các Game Minigame & Casino",
-    "gacha": "# 🎰 Gacha Động Vật",
-    "cauca": "# 🎣 Câu Cá 320 Loài",
-    "santhu": "# 🦌 Săn Thú 180 Loài",
-    "noitu": "# 🔮 Hướng dẫn chơi nối từ",
-    "vua": "# 🔮 Vua Tiếng Việt",
-    "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
-    "gold": "# 🔮 Hướng dẫn kiếm Đô",
-    "baucua": "# 🔮 Game Bầu Cua",
-    "xuxi": "# 🔮 Game Xù xi",
-    "khac": "# 🔮 Tính năng khác",
-    "pet": "# 🔮 Pet, Kết Hôn & Shop",
-    "copygame": "# 🔮 Bài, Wordle, Boss & Casino Mới",
-    "bot": "# 🔮 Thông tin BOT",
+    "minigame": ("yan18_chip", "Các Game Minigame & Casino"),
+    "gacha": ("yan24_cage", "Gacha Động Vật"),
+    "cauca": ("yan28_ui_rod", "Câu Cá 320 Loài"),
+    "santhu": ("yan29_ui_forest", "Săn Thú 180 Loài"),
+    "noitu": ("yan31_sparkles", "Hướng dẫn chơi nối từ"),
+    "vua": ("yan21_crown", "Vua Tiếng Việt"),
+    "wordchain": ("yan31_artist",
+                  "Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)"),
+    "gold": ("yan12_bag", "Hướng dẫn kiếm Đô"),
+    "baucua": ("yan16_bc", "Game Bầu Cua"),
+    "xuxi": ("yan18_cards", "Game Xù xi"),
+    "khac": ("yan31_star", "Tính năng khác"),
+    "pet": ("yan24_cage", "Pet, Kết Hôn & Shop"),
+    "copygame": ("yan18_cards", "Bài, Wordle, Boss & Casino Mới"),
+    "bot": ("yan31_briefcase", "Thông tin BOT"),
 }
+
+
+def _help_heading(icon, title, emoji=None):
+    """'# <emoji custom> Tiêu đề'; emoji chưa gắn custom thì
+    '# Tiêu đề' — không bao giờ unicode mặc định."""
+    mark = emoji(icon) if emoji else ""
+    if mark and mark.startswith("<"):
+        return f"# {mark} {title}"
+    return f"# {title}"
 
 # (value, nhãn select, mô tả select, nội dung embed mục)
 HELP_CATEGORIES = [
@@ -111,7 +123,7 @@ HELP_CATEGORIES = [
      "Từ đã dùng bị khóa 20 ván, không tự nối 2 lượt liên tiếp.\n"
      "**`/noitu start`** · `iynoitu start` — Mở ván nối từ tiếng Việt\n"
      "**`stop!`** — Đổi sang ván mới ngay\n"
-     "**`/goiy <âm>`** · `iygoiy <âm>` — Gợi ý từ nối\n"
+     "**`/goiy <âm>`** · `iygoiy <âm>` · `lygoiy <âm>` — Gợi ý từ nối (tối đa 5 lần/ngày, reset 00:00 giờ VN)\n"
      "**`/rank`** · `iyrank` — Bảng xếp hạng riêng server này: nối từ / Word Chain / Vua"),
     ("vua", "Vua Tiếng Việt", "Sắp xếp chữ cái thành từ đúng",
      "**`start!`** — Bắt đầu Vua Tiếng Việt, nhìn hình sắp xếp chữ thành từ có nghĩa\n"
@@ -179,10 +191,13 @@ HELP_CATEGORIES = [
 ]
 
 
-def help_home_embed() -> discord.Embed:
-    """Embed trang đầu bảng help: viền đỏ, heading + 3 field inline."""
+def help_home_embed(emoji=None) -> discord.Embed:
+    """Embed trang đầu bảng help: viền đỏ, heading icon custom
+    + 3 field inline."""
     e = discord.Embed(
-        description="# 🔮 Hướng dẫn sử dụng BOT\n"
+        description=_help_heading("yan31_sparkles",
+                                  "Hướng dẫn sử dụng BOT",
+                                  emoji) + "\n"
                     "Chọn một mục trợ giúp bên dưới để xem lệnh của Inky.",
         color=HELP_RED)
     e.add_field(name="Invite", value=f"[Mời Inky vào server]({INVITE_URL})",
@@ -192,16 +207,18 @@ def help_home_embed() -> discord.Embed:
     return e
 
 
-def help_category_embed(value: str) -> discord.Embed:
-    """Embed một mục help: viền đỏ, heading chính đổi theo mục kiểu Neko."""
+def help_category_embed(value: str, emoji=None) -> discord.Embed:
+    """Embed một mục help: viền đỏ, heading icon custom theo mục."""
     for key, label, _desc, body in HELP_CATEGORIES:
         if key == value:
-            heading = HELP_HEADINGS.get(key, f"# 🔮 {label}")
+            icon, title = HELP_HEADINGS.get(
+                key, ("yan31_sparkles", label))
+            heading = _help_heading(icon, title, emoji)
             e = discord.Embed(
                 description=f"{heading}\n{body}",
                 color=HELP_RED)
             return e
-    return help_home_embed()
+    return help_home_embed(emoji)
 
 
 class HelpView(BoardView):
@@ -212,9 +229,11 @@ class HelpView(BoardView):
     trước khi sửa bảng để không bị 'không phản hồi kịp thời'.
     """
 
-    def __init__(self, author_id: int | None = None, board=None):
+    def __init__(self, author_id: int | None = None, board=None,
+                 emoji=None):
         super().__init__(timeout=None)
         self.author_id = author_id  # giữ tương thích, không khóa người bấm
+        self._emoji = emoji  # callable tên -> markup emoji custom
         select = discord.ui.Select(
             custom_id="inky_help_category",
             placeholder="Chọn mục trợ giúp",
@@ -222,12 +241,13 @@ class HelpView(BoardView):
                                           value=key)
                      for key, label, desc, _body in HELP_CATEGORIES])
         select.callback = self._on_select
-        self.set_board(board or help_home_embed(), rows=[[select]])
+        self.set_board(board or help_home_embed(self._emoji),
+                       rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
         await ack_interaction(interaction)
         value = interaction.data["values"][0]
-        self.set_board(help_category_embed(value))
+        self.set_board(help_category_embed(value, self._emoji))
         await interaction.edit_original_response(**board_kwargs(self))
 
 
@@ -290,7 +310,7 @@ class InkyBot(commands.Bot):
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
         self.add_view(CloseTicketView(community))
-        self.add_view(HelpView())
+        self.add_view(HelpView(emoji=neko.emoji.get))
         self.add_view(RankView(neko))
         self.add_view(TaiXiuView(neko))
         self.add_view(BauCuaView(games))
@@ -377,7 +397,9 @@ def build_bot() -> InkyBot:
 
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
-        await ctx.send(view=HelpView())
+        neko = bot.get_cog("Neko")
+        await ctx.send(view=HelpView(
+            emoji=neko.emoji.get if neko else None))
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):

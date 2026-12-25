@@ -283,7 +283,8 @@ def test_wordle_hangman_quiz_data():
     view, file = cog.word_view(room)
     assert file is not None and file.filename == "wordle.png"
     text = assert_board(view, max_lines=5)
-    assert "🟩" in text and "🟨" in text and "~~" not in text
+    assert "ô xanh đúng chỗ" in text and "ô vàng" in text
+    assert "🟩" not in text and "🟨" not in text and "~~" not in text
     room = {"kind": "quiz", "channel_id": "1", "qidx": 0,
             "locked": [], "deadline": time.time() + 30}
     qview, qfile = cog.word_view(room)
