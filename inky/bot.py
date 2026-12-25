@@ -1,5 +1,7 @@
 """Bot hỗ trợ quản lý Động Yan của Inky — slash `/`, prefix `iy`/`ly` dự phòng."""
 import re
+import time
+from pathlib import Path
 
 import discord
 from discord.ext import commands
@@ -187,24 +189,46 @@ HELP_CATEGORIES = [
     ("bot", "Thông tin BOT", "Giới thiệu Inky và cách dùng lệnh",
      "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm minigame và nối từ kiếm $.\n"
      "Mọi lệnh dùng được: slash **`/lệnh`**, prefix **`iy lệnh`**/**`ly lệnh`** và viết liền **`iylệnh`**/**`lylệnh`** (vd `iydaily`, `lybal`, `lytaixiu`).\n"
-     "Lệnh prefix bot reply thẳng vào tin lệnh cho dễ theo dõi."),
+     "Lệnh prefix bot reply thẳng vào tin lệnh cho dễ theo dõi.\n"
+     "**`iydonate`** · `lydonate` · `/donate` — Thẻ QR ủng hộ Inky (VietQR/Napas 247)."),
 ]
 
 
+DONATE_CARD = Path(__file__).parent / "assets" / "donate_card.png"
+
+
+def donate_file() -> discord.File:
+    """Thẻ QR donate (QR nguyên pixel từ ảnh Kou cấp, payload đã
+    verify decode giống hệt; không ghi thông tin tài khoản text)."""
+    return discord.File(DONATE_CARD, filename="donate_card.png")
+
+
 def help_home_embed(emoji=None) -> discord.Embed:
-    """Embed trang đầu bảng help: viền đỏ, heading icon custom
-    + 3 field inline."""
+    """Trang đầu help đúng layout Kou chỉ: heading, dòng chọn mục,
+    Invite / Hỗ trợ / Donate; thẻ QR MediaGallery hiện NGAY dưới
+    mục Donate (thay dòng 'Chưa mở donate'), select ở cuối."""
     e = discord.Embed(
         description=_help_heading("yan31_sparkles",
-                                  "Hướng dẫn sử dụng BOT",
-                                  emoji) + "\n"
-                    "Chọn một mục trợ giúp bên dưới để xem lệnh của Inky.",
+                                  "Hướng dẫn sử dụng BOT", emoji)
+        + "\nChọn một mục trợ giúp bên dưới để xem lệnh của Inky.",
         color=HELP_RED)
-    e.add_field(name="Invite", value=f"[Mời Inky vào server]({INVITE_URL})",
-                inline=True)
-    e.add_field(name="Hỗ trợ", value="Động Yan của Inky", inline=True)
-    e.add_field(name="Donate", value="Chưa mở donate", inline=True)
+    e.add_field(name="Invite",
+                value=f"[Mời Inky vào server]({INVITE_URL})",
+                inline=False)
+    e.add_field(name="Hỗ trợ", value="Động Yan của Inky",
+                inline=False)
+    e.add_field(name="Donate",
+                value="Ủng hộ Inky • Quét VietQR/Napas 247",
+                inline=False)
     return e
+
+
+def donate_embed(emoji=None) -> discord.Embed:
+    """Board donate riêng (iydonate): 2 dòng + thẻ QR lớn."""
+    return discord.Embed(
+        description=_help_heading("yan5_heart", "Ủng hộ Inky", emoji)
+        + "\nQuét VietQR/Napas 247 • Động Yan cảm ơn cậu rất nhiều",
+        color=HELP_RED)
 
 
 def help_category_embed(value: str, emoji=None) -> discord.Embed:
@@ -222,33 +246,72 @@ def help_category_embed(value: str, emoji=None) -> discord.Embed:
 
 
 class HelpView(BoardView):
-    """Select 9 mục help TRONG Container viền đỏ, persistent.
+    """Select mục help TRONG Container viền đỏ, persistent.
 
-    custom_id cố định + đăng ký trong setup_hook để select ở tin cũ
-    vẫn bấm được sau restart; ai cũng bấm được, ack ngay bằng defer
-    trước khi sửa bảng để không bị 'không phản hồi kịp thời'.
+    Trang chính gắn thẳng thẻ QR donate (MediaGallery, bấm phóng
+    to quét được); chọn mục khác gỡ attachment QR, chọn lại
+    "Trang chính • Donate" gắn lại file. custom_id cố định + đăng
+    ký setup_hook để select tin cũ sống qua restart; ai cũng bấm
+    được. Callback ack defer NGAY dòng đầu (trước render/emoji
+    lookup), dispatch đôi thì lần hai thấy đã ack và dừng, chậm
+    >1 giây thì log để truy nguyên nhân timeout.
     """
 
     def __init__(self, author_id: int | None = None, board=None,
-                 emoji=None):
+                 emoji=None, initial="home"):
         super().__init__(timeout=None)
         self.author_id = author_id  # giữ tương thích, không khóa người bấm
         self._emoji = emoji  # callable tên -> markup emoji custom
+        options = [discord.SelectOption(
+            label="Trang chính • Donate",
+            description="QR ủng hộ Inky, invite và hỗ trợ",
+            value="home")]
+        options += [discord.SelectOption(label=label, description=desc,
+                                         value=key)
+                    for key, label, desc, _body in HELP_CATEGORIES]
         select = discord.ui.Select(
             custom_id="inky_help_category",
-            placeholder="Chọn mục trợ giúp",
-            options=[discord.SelectOption(label=label, description=desc,
-                                          value=key)
-                     for key, label, desc, _body in HELP_CATEGORIES])
+            placeholder="Chọn mục trợ giúp", options=options)
         select.callback = self._on_select
-        self.set_board(board or help_home_embed(self._emoji),
-                       rows=[[select]])
+        if board is not None:
+            self.set_board(board, rows=[[select]])
+        elif initial == "donate":
+            self.set_board(donate_embed(self._emoji),
+                           image="donate_card.png", rows=[[select]])
+        else:
+            self.set_board(help_home_embed(self._emoji),
+                           image="donate_card.png", rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
-        await ack_interaction(interaction)
+        started = time.perf_counter()
+        acked = await ack_interaction(interaction)
+        if not acked:
+            return  # dispatch đôi/đã ack: không render/edit lần hai
         value = interaction.data["values"][0]
-        self.set_board(help_category_embed(value, self._emoji))
-        await interaction.edit_original_response(**board_kwargs(self))
+        try:
+            if value in ("home", "donate"):
+                self.set_board(help_home_embed(self._emoji),
+                               image="donate_card.png")
+                kwargs = board_kwargs(self, files=[donate_file()])
+            else:
+                self.set_board(help_category_embed(value, self._emoji))
+                kwargs = board_kwargs(self, files=[])
+            await interaction.edit_original_response(**kwargs)
+        except Exception as exc:
+            print(f"[inky] Help select {value} lỗi sau "
+                  f"{time.perf_counter() - started:.2f}s: "
+                  f"{type(exc).__name__}: {exc}")
+            try:
+                await interaction.followup.send(
+                    "Mở mục trợ giúp lỗi rồi, chọn lại giúp tôi nhé.",
+                    ephemeral=True)
+            except Exception:
+                pass
+            return
+        elapsed = time.perf_counter() - started
+        if elapsed > 1:
+            print(f"[inky] Help select {value} chậm {elapsed:.2f}s "
+                  "(ack đã gửi ngay, chậm ở render/edit).")
 
 
 class InkyBot(commands.Bot):
@@ -399,7 +462,16 @@ def build_bot() -> InkyBot:
     async def help_cmd(ctx):
         neko = bot.get_cog("Neko")
         await ctx.send(view=HelpView(
-            emoji=neko.emoji.get if neko else None))
+            emoji=neko.emoji.get if neko else None),
+            file=donate_file())
+
+    @bot.hybrid_command(name="donate", aliases=["ungho"],
+                        description="Thẻ QR ủng hộ Inky (VietQR/Napas 247)")
+    async def donate_cmd(ctx):
+        neko = bot.get_cog("Neko")
+        await ctx.send(view=HelpView(
+            emoji=neko.emoji.get if neko else None, initial="donate"),
+            file=donate_file())
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):

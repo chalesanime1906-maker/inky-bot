@@ -9,7 +9,8 @@ import discord
 from discord.ext import commands, tasks
 
 from . import cards, config, neko_logic as nk, util
-from .common import embed, find_channel, find_role, staff_only
+from .common import (ack_interaction, embed, find_channel,
+                     find_role, staff_only)
 
 TICKET_TYPES = {
     "support": "Hỗ trợ / Ban kỷ luật",
@@ -81,6 +82,10 @@ class TicketSelect(discord.ui.Select):
                      for key, label in TICKET_TYPES.items()])
 
     async def callback(self, interaction: discord.Interaction):
+        # Ack NGAY trước khi tạo category/kênh (API nặng, quá 3s
+        # là Discord báo không phản hồi kịp thời).
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
         await self.cog.open_ticket(interaction, self.values[0])
 
 
@@ -98,6 +103,8 @@ class CloseTicketView(discord.ui.View):
     @discord.ui.button(label="Đóng ticket", style=discord.ButtonStyle.danger,
                        custom_id="inky_ticket_close")
     async def close(self, interaction: discord.Interaction, _button):
+        if not await ack_interaction(interaction, ephemeral=True):
+            return
         await self.cog.close_ticket(interaction.channel, interaction.user)
 
 
@@ -309,8 +316,11 @@ class Community(commands.Cog):
                         "Cậu trình bày ở đây nhé, Ban kỷ luật sẽ vào hỗ trợ. "
                         "Xong thì bấm nút đóng ticket."),
             view=CloseTicketView(self))
-        await interaction.response.send_message(
-            f"Đã mở {channel.mention} cho cậu.", ephemeral=True)
+        msg = f"Đã mở {channel.mention} cho cậu."
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True)
+        else:
+            await interaction.response.send_message(msg, ephemeral=True)
 
     async def close_ticket(self, channel, closer):
         lines = [f"Ticket {channel.name} đóng bởi {closer}"]

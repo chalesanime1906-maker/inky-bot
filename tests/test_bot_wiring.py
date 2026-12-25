@@ -1099,7 +1099,9 @@ def test_help_board_neko_style():
     assert home.description.startswith("# Hướng dẫn sử dụng BOT")
     assert "🔮" not in home.description
     assert [(f.name, f.inline) for f in home.fields] == [
-        ("Invite", True), ("Hỗ trợ", True), ("Donate", True)]
+        ("Invite", False), ("Hỗ trợ", False), ("Donate", False)]
+    assert "Chưa mở donate" not in home.fields[2].value
+    assert "VietQR/Napas 247" in home.fields[2].value
     assert "client_id=1585208511174938647" in home.fields[0].value
     assert "scope=bot+applications.commands" in home.fields[0].value
     view = HelpView()
@@ -1127,7 +1129,7 @@ def test_help_board_neko_style():
     asyncio.run(select.callback(interaction))
     assert events == ["defer", ("edit", "# Hướng dẫn kiếm Đô")]
     assert [o.label for o in select.options] == [
-        "Minigame & Casino", "Gacha động vật", "Câu cá 320 loài",
+        "Trang chính • Donate", "Minigame & Casino", "Gacha động vật", "Câu cá 320 loài",
         "Săn thú 180 loài", "Chơi nối từ",
         "Vua Tiếng Việt",
         "Nối từ tiếng anh", "Kiếm Đô", "Game Bầu Cua", "Game Xù xi",

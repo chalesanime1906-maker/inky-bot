@@ -3823,6 +3823,7 @@ class TargetView(discord.ui.View):
         self.add_item(select)
 
     async def _pick(self, interaction):
+        await self.cog._ack(interaction, ephemeral=True)
         target = int(interaction.data["values"][0])
         await self.cog.ww_target_pick(interaction, self.channel_id,
                                       self.action, target)
@@ -3991,6 +3992,7 @@ class EkPlayView(discord.ui.View):
         if self.uid and interaction.user.id != self.uid:
             return await self.cog._ephemeral(
                 interaction, "Menu này của người khác.")
+        await self.cog._ack(interaction, ephemeral=True)
         await self.cog.ek_play_pick(
             interaction, interaction.data["values"][0])
 
@@ -4018,6 +4020,7 @@ class EkTargetView(discord.ui.View):
         if self.uid and interaction.user.id != self.uid:
             return await self.cog._ephemeral(
                 interaction, "Menu này của người khác.")
+        await self.cog._ack(interaction, ephemeral=True)
         await self.cog.ek_play_card(
             interaction, self.card,
             target=int(interaction.data["values"][0]))
@@ -4136,6 +4139,7 @@ class FarmButton(discord.ui.DynamicItem[discord.ui.Button],
             return await cog._ephemeral(
                 interaction,
                 "Nông trại của người khác, gõ `iy farm` xem của cậu.")
+        await cog._ack(interaction)
         await cog.farm_button(interaction, self.action)
 
 
@@ -4159,6 +4163,7 @@ class FarmLegacyButton(discord.ui.DynamicItem[discord.ui.Button],
         action = {"plant_menu": "plant_menu", "harvest": "harvest",
                   "uproot_menu": "uproot_menu",
                   "land": "land"}.get(self.action, self.action)
+        await cog._ack(interaction)
         await cog.farm_button(interaction, action)
 
 
@@ -4180,6 +4185,7 @@ class FarmSelect(discord.ui.DynamicItem[discord.ui.Select],
         if interaction.user.id != self.owner:
             return await cog._ephemeral(
                 interaction, "Nông trại của người khác.")
+        await cog._ack(interaction)
         await cog.farm_button(interaction, self.action,
                               interaction.data["values"][0])
 
@@ -4669,6 +4675,7 @@ class WwTargetSelect(
     async def callback(self, interaction):
         cog = _games_cog(interaction)
         if cog:
+            await cog._ack(interaction, ephemeral=True)
             await cog.ww_target_pick(
                 interaction, self.channel_id, self.action,
                 int(interaction.data["values"][0]))
@@ -4709,6 +4716,7 @@ class EkPlaySelect(discord.ui.DynamicItem[discord.ui.Select],
     async def callback(self, interaction):
         cog = _games_cog(interaction)
         if cog:
+            await cog._ack(interaction, ephemeral=True)
             await cog.ek_play_pick(interaction,
                                    interaction.data["values"][0])
 
@@ -4730,6 +4738,7 @@ class EkTargetSelect(discord.ui.DynamicItem[discord.ui.Select],
     async def callback(self, interaction):
         cog = _games_cog(interaction)
         if cog:
+            await cog._ack(interaction, ephemeral=True)
             await cog.ek_play_card(
                 interaction, self.card,
                 target=int(interaction.data["values"][0]))

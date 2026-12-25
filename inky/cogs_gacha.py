@@ -510,8 +510,9 @@ class ZooSelect(
             return await interaction.response.send_message(
                 "Bộ sưu tập này của người khác, gõ `iyzoo` xem của "
                 "cậu nhé.", ephemeral=True)
+        if not await ack_interaction(interaction):
+            return
         value = interaction.data["values"][0]
-        await ack_interaction(interaction)
         if self.kind == "featured":
             user = cog.store.user(self.owner)
             state = gacha_state(user)

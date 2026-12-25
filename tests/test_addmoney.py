@@ -146,7 +146,7 @@ def test_addmoney_hidden_prefix_only_no_slash_no_help():
     assert bot.get_command("addmoney") is not None  # iyaddmoney chạy
     slash = {c.name for c in bot.tree.get_commands()}
     assert "addmoney" not in slash
-    assert len(slash) == 91  # 78 cũ + 13 slash copy Neko (pet/marry/shop/inv/baicao/tienlen/wordle/hangman/quiz/worldboss/baccarat/lo/keno)
+    assert len(slash) == 92  # 91 cũ + /donate
 
 
 def test_addmoney_dm_closed_falls_back_channel_delete_5s():

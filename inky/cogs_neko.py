@@ -335,7 +335,8 @@ class RankView(BoardView):
                        accent=RANK_BLUE, rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
-        await ack_interaction(interaction)
+        if not await ack_interaction(interaction):
+            return  # dispatch đôi: không đọc store/render lần hai
         if interaction.guild_id is None:
             return await interaction.edit_original_response(
                 **board_kwargs(text_board(
