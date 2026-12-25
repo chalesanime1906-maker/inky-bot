@@ -1,10 +1,12 @@
 """Bot hỗ trợ quản lý Động Yan của Inky — slash `/`, prefix `iy`/`ly` dự phòng."""
+import asyncio
 import re
 import time
 from pathlib import Path
 
 import discord
 from discord.ext import commands
+from discord.http import Route
 
 from . import config
 from .cogs_admin import ADMIN_DYNAMIC_ITEMS, Admin
@@ -37,6 +39,15 @@ from .store import make_store
 # viết liền `iy<lệnh>` (vd `iydaily`, `iytaixiu`).
 INVITE_URL = config.INVITE_URL
 HELP_RED = discord.Color.red()
+
+# Display Name Style giống ảnh mẫu Kou chốt: font Cherry Bomb/Sakura
+# (3), effect Solid (1), hồng #FF4FD8. Style tính theo từng guild,
+# set qua PATCH members/@me; không đổi nickname text/role/invite perms.
+NAME_STYLE_PAYLOAD = {
+    "display_name_font_id": 3,
+    "display_name_effect_id": 1,
+    "display_name_colors": [16728408],  # #FF4FD8
+}
 
 # Heading chính từng mục help kiểu Neko: chọn mục nào đổi heading mục đó,
 # không giữ heading trang đầu cho mọi mục.
@@ -438,6 +449,10 @@ class InkyBot(commands.Bot):
             intents=intents, help_command=None)
         self.store = make_store()
         self.tree.on_error = self.on_app_command_error
+        # Guild đã thử áp name style trong process này: on_ready bắn
+        # lại khi reconnect không gọi PATCH trùng; restart áp lại.
+        self._name_style_done: set[int] = set()
+        self._name_style_task = None
 
     def _joined_command(self, token: str):
         """Giữ tương thích: token dính -> lệnh đã đăng ký/None."""
@@ -551,10 +566,61 @@ class InkyBot(commands.Bot):
         else:
             await interaction.response.send_message(msg, ephemeral=True)
 
+    async def _apply_name_style(self, guild) -> str:
+        """Áp Display Name Style cho bot ở một guild.
+
+        Trả "ok" / "noperm" / "error" / "skip" (đã thử trong process
+        này). Thiếu Change Nickname (và không Administrator) thì bỏ
+        qua, không gọi API; lỗi API cũng không sập ready/join.
+        """
+        if guild.id in self._name_style_done:
+            return "skip"
+        self._name_style_done.add(guild.id)
+        perms = getattr(getattr(guild, "me", None),
+                        "guild_permissions", None)
+        if perms is None or not (getattr(perms, "change_nickname", False)
+                                 or getattr(perms, "administrator", False)):
+            return "noperm"
+        try:
+            await self.http.request(
+                Route("PATCH", "/guilds/{guild_id}/members/@me",
+                      guild_id=guild.id),
+                json=dict(NAME_STYLE_PAYLOAD))
+        except Exception:
+            return "error"
+        return "ok"
+
+    async def _apply_name_styles(self, guilds):
+        counts = {"ok": 0, "noperm": 0, "error": 0}
+        for guild in guilds:
+            result = await self._apply_name_style(guild)
+            if result in counts:
+                counts[result] += 1
+        if sum(counts.values()):
+            print("[inky] Name style Cherry Bomb hồng: "
+                  f"{counts['ok']} server ok, "
+                  f"{counts['noperm']} thiếu quyền Change Nickname, "
+                  f"{counts['error']} lỗi.")
+
     async def on_ready(self):
         print(f"[inky] Đã đăng nhập {self.user} — Động Yan sẵn sàng")
         await self.change_presence(activity=discord.Activity(
             type=discord.ActivityType.watching, name="Động Yan của Inky"))
+        # Áp nền không chặn ready; marker theo guild chống trùng
+        # khi reconnect bắn on_ready lại.
+        if self._name_style_task is None or self._name_style_task.done():
+            self._name_style_task = asyncio.create_task(
+                self._apply_name_styles(list(self.guilds)))
+
+    async def on_guild_join(self, guild):
+        # Server blacklist Admin cog sẽ tự rời ngay: khỏi áp style.
+        try:
+            doc = self.store.get("admin_meta", "blacklist") or {}
+            if guild.id in {int(i) for i in doc.get("ids") or []}:
+                return
+        except Exception:
+            pass
+        await self._apply_name_styles([guild])
 
     async def on_command_error(self, ctx, error):
         if isinstance(error, commands.CommandNotFound):
