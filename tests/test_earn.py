@@ -199,7 +199,7 @@ def test_earn_rob_blocks_and_transfers():
 
 def test_earn_hunt_dig_wheel_boards_and_cooldowns():
     cog, store = make_cog(seed=5)
-    for name, cd in (("hunt", "30 phút"), ("dig", "45 phút")):
+    for name, cd in (("dig", "45 phút"),):
         ctx = FakeCtx()
         run(getattr(cog, name).callback(cog, ctx))
         _c, _v, msg = ctx.sent[0]

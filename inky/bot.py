@@ -11,6 +11,7 @@ from .cogs_gacha import GACHA_DYNAMIC_ITEMS, Gacha
 from .cogs_profile import PROFILE_DYNAMIC_ITEMS, Profile
 from .cogs_earn import EARN_DYNAMIC_ITEMS, Earn
 from .cogs_fishing import FISHING_DYNAMIC_ITEMS, Fishing
+from .cogs_hunt import HUNT_DYNAMIC_ITEMS, Hunt
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
 from .cogs_extra import Extra
@@ -259,6 +260,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(mini)
         await self.add_cog(Earn(self))
         await self.add_cog(Fishing(self))
+        await self.add_cog(Hunt(self))
         await self.add_cog(Banker(self))
         await self.add_cog(Bingo(self))
         await self.add_cog(Gacha(self))
@@ -305,7 +307,8 @@ class InkyBot(commands.Bot):
                                *GACHA_DYNAMIC_ITEMS,
                                *PROFILE_DYNAMIC_ITEMS,
                                *FISHING_DYNAMIC_ITEMS,
-                               *NEKO_DYNAMIC_ITEMS)
+                               *NEKO_DYNAMIC_ITEMS,
+                               *HUNT_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:

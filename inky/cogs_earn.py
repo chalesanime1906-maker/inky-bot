@@ -676,41 +676,6 @@ class Earn(commands.Cog):
         await self._animate(ctx, ctx.author.id, frames, final, accent,
                             frame_accent=ORANGE)
 
-    # -- hunt ---------------------------------------------------------------
-    @commands.hybrid_command(
-        name="hunt",
-        description="Săn thú bán lấy Gold, thú huyền thoại tới 8.000 (hồi 30 phút)")
-    async def hunt(self, ctx):
-        user, left = self._claim(ctx, "hunt")
-        if left:
-            return await self._cooldown_board(ctx, "hunt", left, user)
-        result = roll_hunt(self.rng)
-        amount = result["amount"]
-        balance = nk.add_gold(user, amount)
-        self._save(user)
-        deer = self.em("yan19_deer", ctx.guild)
-        head = f"**{deer} {ctx.author.mention} vào rừng săn thú...**"
-        frames = [f"{head}\n🌲🌳🌲 Lần theo dấu chân trong rừng sâu...",
-                  f"{head}\n🍃🌿🍃 Bụi cây rung động, có gì đó đang tới...",
-                  f"{head}\n🏹 Giương cung, nín thở chờ đợi..."]
-        if result["ok"]:
-            icon, animal = result["animal"]
-            final = (f"{head}\n{self.em(icon, ctx.guild)} Bắt được "
-                     f"**{animal}** ({result['rarity']})! "
-                     f"Bán cho thương lái được giá hời.\n"
-                     + self._chips(ctx.guild, delta=amount,
-                                   balance=balance, kind="hunt"))
-            accent = GREEN if result["rarity"] != "Huyền thoại" \
-                else YELLOW
-        else:
-            final = (f"{head}\n🍂 Rừng vắng tanh, tay trắng trở về. "
-                     f"Lần sau may mắn hơn nhé!\n"
-                     + self._chips(ctx.guild, delta=0,
-                                   balance=balance, kind="hunt"))
-            accent = GREY
-        await self._animate(ctx, ctx.author.id, frames, final, accent,
-                            frame_accent=GREEN)
-
     # -- dig ----------------------------------------------------------------
     @commands.hybrid_command(
         name="dig",

@@ -220,3 +220,13 @@ Laptop, Ferris wheel, Trophy, 1st/2nd/3rd place medal, Money bag,
 Alarm clock, Calendar, Star, Sparkles, Party popper, Briefcase,
 Crescent moon, Fire, Check mark button, Counterclockwise arrows.
 Resize 128px, image-check qua contact sheet icon việc làm.
+
+## Săn thú yan29_* (180 loài + 12 icon UI)
+Emoji gốc Microsoft Fluent Emoji 3D (MIT) đúng họ: Chipmunk, Rabbit,
+Fox, Owl, Boar, Deer, Horse, Cow, Goat, Ewe, Chicken, Duck, Bear,
+Wolf, Eagle, Ram, Leopard, Monkey, Polar bear, Penguin, Seal,
+Camel, Snake, Scorpion, Lion, Elephant, Giraffe, Dragon, Unicorn,
+Bird, Tiger, Panda, Koala + icon Basket/Herb/Deciduous tree/Paw
+prints/Star/Sparkles/Crown/Money bag/Compass/Leaf/Crescent moon/
+Nest with eggs. Mỗi loài một file riêng recolor/ánh kim/cầu vồng/
+đốm ngọc từ emoji họ, image-check contact sheet.
