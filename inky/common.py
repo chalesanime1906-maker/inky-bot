@@ -3,6 +3,7 @@
 Mọi embed của bot đi qua ``embed()`` để đồng bộ: viền sakura pastel, tiêu đề
 rõ kèm icon, footer Động Yan + giờ. Không rank/XP.
 """
+import re
 from datetime import datetime, timezone
 
 import discord
@@ -55,8 +56,63 @@ async def ack_interaction(interaction, ephemeral=False):
     return True
 
 
+# Lệnh ẩn chủ bot chỉ nhận prefix iy, không thêm ly.
+_LY_EXCLUDED = frozenset({"addmoney"})
+
+
+def _joined_command_name(token: str, all_commands):
+    """Token viết dính -> 'lệnh' hoặc 'nhóm lệnhcon', None nếu
+    không khớp đúng tên/alias đã đăng ký."""
+    if token in all_commands:
+        return token
+    for name, cmd in all_commands.items():
+        subs = getattr(cmd, "all_commands", None)
+        if subs and token.startswith(name):
+            sub = token[len(name):]
+            if sub in subs:
+                return f"{name} {sub}"
+    return None
+
+
+def resolve_prefix_command(content, all_commands, *,
+                           prefixes=("iy", "ly"), canonical="iy"):
+    """Chuẩn hóa lệnh prefix iy/ly về dạng canonical '<iy> <lệnh>...'.
+
+    Nhận cả dạng cách (``ly fish``) lẫn dính (``lyfish``), không
+    phân biệt hoa thường, CHỈ khi phần sau prefix khớp đúng
+    tên/alias lệnh đã đăng ký (dính: hoặc nhóm+lệnh con như
+    ``lyfarmshop``). Chat thường ``ly hôn``/``lý do``/``lyric``
+    không khớp nên trả None, không bị nuốt. Lệnh ẩn chủ bot
+    không nhận prefix ly. Trả None nếu không phải lệnh prefix.
+    """
+    if not content or not all_commands:
+        return None
+    pattern = (r"(?i)^(" + "|".join(re.escape(p) for p in prefixes)
+               + r")(\s+)?([a-z][a-z0-9-]*)(?=\s|$)")
+    m = re.match(pattern, content)
+    if not m:
+        return None
+    prefix = m.group(1).lower()
+    spaced = bool(m.group(2))
+    token = m.group(3).lower()
+    if spaced:
+        if token not in all_commands:
+            return None
+        joined = token
+    else:
+        joined = _joined_command_name(token, all_commands)
+        if not joined:
+            return None
+    root = joined.split()[0]
+    cmd = all_commands.get(root)
+    if prefix == "ly" and cmd is not None \
+            and getattr(cmd, "name", root) in _LY_EXCLUDED:
+        return None
+    return f"{canonical} {joined}" + content[m.end():]
+
+
 class InkyContext(commands.Context):
-    """Context lệnh: prefix `iy` thì tin trả lời đầu tiên reply thẳng
+    """Context lệnh: prefix `iy`/`ly` thì tin trả lời đầu tiên reply thẳng
     vào tin lệnh của người dùng cho dễ theo dõi; slash giữ interaction
     như cũ. Các tin phụ sau đó (đếm ngược, xúc xắc...) gửi thường."""
 
@@ -203,8 +259,13 @@ class BoardView(discord.ui.LayoutView):
         children = [discord.ui.TextDisplay(b) for b in blocks if b]
         if image:
             names = [image] if isinstance(image, str) else list(image)
+            # Tên file đính kèm -> attachment://; URL http(s) (avatar/
+            # banner Discord CDN) dùng thẳng. Components V2 cấm gửi
+            # kèm embed nên ảnh ngoài phải đi qua MediaGallery này.
             children.append(discord.ui.MediaGallery(*[
-                discord.MediaGalleryItem(f"attachment://{name}")
+                discord.MediaGalleryItem(
+                    name if str(name).startswith(("http://", "https://"))
+                    else f"attachment://{name}")
                 for name in names]))
         if children and self._rows:
             children.append(discord.ui.Separator())

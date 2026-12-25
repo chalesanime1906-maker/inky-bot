@@ -149,7 +149,12 @@ def test_ring_gift_emoji_dung_chu_the():
     shop = text_of(cog.shop_view(MEMBER, page="vatpham2"))
     for bad in ("✨", "👑", "💎"):
         assert bad not in shop
-    assert sum("Nhẫn" in ln for ln in shop.splitlines()) == 3
+    # Tab Quà & Nhẫn cưới: 3 dòng nhẫn kèm giá (tiêu đề/mục
+    # "Nhẫn cưới" không tính là dòng món).
+    assert sum(ln.strip().startswith("**Nhẫn") and "$" in ln
+               or "**Nhẫn" in ln and "$" in ln and "cưới" not in ln
+               for ln in shop.splitlines()) == 3
+    assert "**Quà tặng**" in shop and "**Nhẫn cưới**" in shop
     user = store.user(7)
     for key in expect:
         cl.inv_add(user, key)
@@ -202,7 +207,7 @@ def test_use_items_effects():
     assert "Kho đồ" in assert_board(cog.inv_view(MEMBER),
                                     max_lines=14)
     for page in ("danhhieu", "khung", "vatpham", "vatpham2"):
-        assert "Shop Inky" in assert_board(
+        assert "# " in assert_board(
             cog.shop_view(MEMBER, page=page), max_lines=10)
 
 
@@ -275,11 +280,15 @@ def test_wordle_hangman_quiz_data():
     cog, _store = make(CopyGames)
     room = {"kind": "wordle", "channel_id": "1", "answer": "thanh",
             "guesses": ["trang"], "deadline": time.time() + 600}
-    text = assert_board(cog.word_view(room), max_lines=5)
-    assert "**[T]**" in text
+    view, file = cog.word_view(room)
+    assert file is not None and file.filename == "wordle.png"
+    text = assert_board(view, max_lines=5)
+    assert "🟩" in text and "🟨" in text and "~~" not in text
     room = {"kind": "quiz", "channel_id": "1", "qidx": 0,
             "locked": [], "deadline": time.time() + 30}
-    assert "Quiz" in assert_board(cog.word_view(room), max_lines=5)
+    qview, qfile = cog.word_view(room)
+    assert qfile is None
+    assert "Quiz" in assert_board(qview, max_lines=5)
 
 
 # -- Boss -------------------------------------------------------------------------

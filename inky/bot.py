@@ -1,4 +1,4 @@
-"""Bot hỗ trợ quản lý Động Yan của Inky — slash `/`, prefix `iy` dự phòng."""
+"""Bot hỗ trợ quản lý Động Yan của Inky — slash `/`, prefix `iy`/`ly` dự phòng."""
 import re
 
 import discord
@@ -26,7 +26,8 @@ from .cogs_minigames import MINI_DYNAMIC_ITEMS, Minigames, XocDiaView
 from .cogs_neko import NEKO_DYNAMIC_ITEMS, Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
 from .common import (CASINO_DYNAMIC_ITEMS, BoardView, InkyContext,
-                     ack_interaction, board_kwargs)
+                     ack_interaction, board_kwargs,
+                     resolve_prefix_command)
 from .store import make_store
 
 # Bảng help copy kiểu Neko: embed viền đỏ + select 9 mục (không emoji),
@@ -173,7 +174,7 @@ HELP_CATEGORIES = [
      "**`iykeno [cược] <số,số,...>`** — Chọn 1-10 số 1-80, quay 20 số"),
     ("bot", "Thông tin BOT", "Giới thiệu Inky và cách dùng lệnh",
      "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm minigame và nối từ kiếm $.\n"
-     "Mọi lệnh dùng được 3 cách: slash **`/lệnh`**, prefix **`iy lệnh`** và viết liền **`iylệnh`** (vd `iydaily`, `iybal`, `iytaixiu`).\n"
+     "Mọi lệnh dùng được: slash **`/lệnh`**, prefix **`iy lệnh`**/**`ly lệnh`** và viết liền **`iylệnh`**/**`lylệnh`** (vd `iydaily`, `lybal`, `lytaixiu`).\n"
      "Lệnh prefix bot reply thẳng vào tin lệnh cho dễ theo dõi."),
 ]
 
@@ -243,28 +244,21 @@ class InkyBot(commands.Bot):
         self.tree.on_error = self.on_app_command_error
 
     def _joined_command(self, token: str):
-        """`iy<token>` viết liền -> lệnh đã đăng ký, None nếu không khớp.
-
-        Chỉ nhận khi token khớp đúng tên/alias lệnh (vd `daily`, `bal`),
-        hoặc lệnh nhóm + lệnh con viết dính (vd `farmshop`, `noitustart`).
-        Từ nối từ kiểu `iyên` không khớp lệnh nào nên không bị nuốt.
-        """
-        token = token.lower()
-        if token in self.all_commands:
-            return token
-        for name, cmd in self.all_commands.items():
-            if token.startswith(name) and hasattr(cmd, "all_commands"):
-                sub = token[len(name):]
-                if sub in cmd.all_commands:
-                    return f"{name} {sub}"
-        return None
+        """Giữ tương thích: token dính -> lệnh đã đăng ký/None."""
+        from .common import _joined_command_name
+        return _joined_command_name(token.lower(), self.all_commands)
 
     async def get_context(self, origin, *, cls=InkyContext):
-        # Lệnh viết liền: iydaily / iytaixiu chạy như iy daily / iy taixiu.
+        # Prefix iy/ly, cách hoặc dính, mọi hoa thường:
+        # ly fish / lyfish / LY FISH đều chạy như iy fish, chỉ khi
+        # khớp lệnh thật (ly hôn/lý do/lyric không bị nuốt, lệnh
+        # ẩn không nhận ly). Chuẩn hóa tạm content rồi khôi phục.
         content = getattr(origin, "content", "") or ""
-        m = re.match(r"(?i)iy([a-z][a-z0-9-]*)(?=\s|$)", content)
-        if m and (joined := self._joined_command(m.group(1))):
-            origin.content = f"iy {joined}" + content[m.end():]
+        canonical = resolve_prefix_command(
+            content, self.all_commands, prefixes=config.PREFIXES,
+            canonical=config.PREFIX)
+        if canonical is not None and canonical != content:
+            origin.content = canonical
             try:
                 return await super().get_context(origin, cls=cls)
             finally:
@@ -369,8 +363,11 @@ class InkyBot(commands.Bot):
             return
         if isinstance(error, (commands.CheckFailure, commands.MissingPermissions)):
             return await ctx.send(str(error) or "Cậu không có quyền dùng lệnh này.")
-        if isinstance(error, commands.BadArgument):
-            return await ctx.send("Sai cú pháp rồi. Gõ `/help` xem lại nhé.")
+        if isinstance(error, (commands.BadArgument,
+                              commands.MissingRequiredArgument)):
+            return await ctx.send(
+                "Sai cú pháp rồi. Gõ `/help`, `iyhelp` hoặc "
+                "`lyhelp` xem lại nhé.")
         print(f"[inky] Lỗi lệnh {ctx.command}: {type(error).__name__}: {error}")
         await ctx.send("Có lỗi xảy ra, Inky xử lý chưa được. Thử lại sau nhé.")
 

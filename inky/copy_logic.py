@@ -48,7 +48,7 @@ ITEMS = {  # id: (tên, giá, icon, mô tả ngắn)
               "24 giờ không bị iyrob cướp (chặn 1 lần là hết)"),
     "mayman": ("Bùa may mắn 2h", 2_000, "yan29_ui_leaf",
                "2 giờ: pet XP x2, boss chí mạng 20%"),
-    "bosshorn": ("Tù và gọi boss", 3_000, "yan31_fire",
+    "bosshorn": ("Tù và gọi boss", 3_000, "yan33_bosshorn",
                  "Gọi boss thế giới ngay vào kênh"),
     "hoa": ("Hoa hồng", 500, "yan32_rose",
             "+10 thân mật"),

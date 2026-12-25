@@ -112,6 +112,72 @@ def cards_image(hands, labels=None, w_card=104) -> bytes:
     return out.getvalue()
 
 
+def wordle_image(guesses, answer) -> bytes:
+    """Lưới ô Wordle PIL: 6 hàng x 5 ô, xanh đúng chỗ, vàng có
+    trong từ, xám không có; hàng chưa đoán ô tối trống."""
+    cell, gap, pad = 76, 10, 24
+    w = pad * 2 + cell * 5 + gap * 4
+    h = pad * 2 + cell * 6 + gap * 5
+    img = _gradient(w, h, (49, 46, 129), (15, 23, 42))
+    d = ImageDraw.Draw(img)
+    colors = {"dung": (34, 197, 94), "co": (234, 179, 8),
+              "sai": (100, 116, 139)}
+    for row in range(6):
+        guess = guesses[row] if row < len(guesses) else ""
+        fb = cl.wordle_feedback(guess, answer) if guess else []
+        for col in range(5):
+            x = pad + col * (cell + gap)
+            y = pad + row * (cell + gap)
+            fill = colors[fb[col]] if guess else (30, 41, 59)
+            d.rounded_rectangle([x, y, x + cell, y + cell], 14,
+                                fill=fill,
+                                outline=(148, 163, 184), width=2)
+            if guess:
+                ch = guess[col].upper()
+                font = _gfont(44)
+                box = d.textbbox((0, 0), ch, font=font)
+                d.text((x + cell / 2 - (box[2] - box[0]) / 2 - box[0],
+                        y + cell / 2 - (box[3] - box[1]) / 2 - box[1]),
+                       ch, font=font, fill=(255, 255, 255))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+def hangman_image(wrong: int) -> bytes:
+    """Giá treo Hangman PIL theo số lần sai 0-6: cột, xà, dây,
+    đầu, thân, tay, chân. Nét tròn dễ thương, không ghê."""
+    wrong = max(0, min(6, int(wrong)))
+    img = _gradient(520, 400, (76, 29, 149), (15, 23, 42))
+    d = ImageDraw.Draw(img)
+    wood, rope, body = (217, 164, 65), (226, 232, 240), (244, 114, 182)
+    # Đế + cột + xà ngang luôn có (khung cảnh), phần treo theo sai.
+    d.line([(70, 360), (250, 360)], fill=wood, width=14)
+    d.line([(110, 360), (110, 50)], fill=wood, width=14)
+    d.line([(110, 50), (330, 50)], fill=wood, width=14)
+    d.line([(110, 110), (170, 50)], fill=wood, width=10)
+    if wrong >= 1:  # dây
+        d.line([(330, 50), (330, 105)], fill=rope, width=6)
+    if wrong >= 2:  # đầu
+        d.ellipse([295, 105, 365, 175], outline=body, width=9)
+        d.ellipse([318, 132, 326, 140], fill=body)
+        d.ellipse([336, 132, 344, 140], fill=body)
+        d.arc([315, 138, 347, 162], 20, 160, fill=body, width=5)
+    if wrong >= 3:  # thân
+        d.line([(330, 175), (330, 260)], fill=body, width=10)
+    if wrong >= 4:  # tay trái
+        d.line([(330, 205), (282, 245)], fill=body, width=9)
+    if wrong >= 5:  # tay phải
+        d.line([(330, 205), (378, 245)], fill=body, width=9)
+    if wrong >= 6:  # hai chân
+        d.line([(330, 260), (292, 322)], fill=body, width=9)
+        d.line([(330, 260), (368, 322)], fill=body, width=9)
+    _pill(d, 430, 352, f"Sai {wrong}/6", (255, 255, 255), size=30)
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
 class CopyGames(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -229,15 +295,21 @@ class CopyGames(commands.Cog):
                     f"{title} • cược **{room['bet']:,} $**/người\n"
                     f"Người chơi ({len(players)}/"
                     f"{6 if kind == 'baicao' else 4}): {names}\n"
-                    f"Quỹ **{pot:,} $** {self.gold(guild)} • chủ "
-                    f"phòng bấm Bắt đầu khi đủ 2 người (chờ 5 phút).")
+                    f"Quỹ **{pot:,} $** {self.gold(guild)} • "
+                    + ("chờ thêm 1 người nữa mới bắt đầu được "
+                       "(chờ tối đa 5 phút)."
+                       if len(players) < 2 else
+                       "chủ phòng bấm Bắt đầu nhé (chờ 5 phút)."))
             rows = [[
                 self._btn(0, "join", "Vào phòng", guild,
                           "yan18_cards", arg=chan,
                           style=discord.ButtonStyle.success),
-                self._btn(room["host"], "start", "Bắt đầu", guild,
+                self._btn(room["host"], "start",
+                          "Bắt đầu" if len(players) >= 2
+                          else "Chờ thêm 1 người", guild,
                           "yan31_fire", arg=chan,
-                          style=discord.ButtonStyle.primary),
+                          style=discord.ButtonStyle.primary,
+                          disabled=len(players) < 2),
                 self._btn(0, "leave", "Rời phòng", guild,
                           "yan22_flag", arg=chan),
             ]]
@@ -521,19 +593,11 @@ class CopyGames(commands.Cog):
         if kind == "wordle":
             lines = [f"# {self.em('yan31_sparkles', guild)} Wordle "
                      "Tiếng Việt • từ 5 chữ không dấu"]
-            for guess in room.get("guesses", []):
-                fb = cl.wordle_feedback(guess, room["answer"])
-                cells = []
-                for ch, state in zip(guess.upper(), fb):
-                    cells.append(f"**[{ch}]**" if state == "dung"
-                                 else f"({ch})" if state == "co"
-                                 else f"~~{ch}~~")
-                lines.append(" ".join(cells))
             lines.append(
                 f"Còn {6 - len(room.get('guesses', []))}/6 lượt • "
-                "đoán: `iywordle <từ 5 chữ>` • **[X]** đúng chỗ, "
-                "(X) có trong từ, ~~X~~ không có. Thắng nhận "
-                "1,000 $ + thưởng ít lượt.")
+                "đoán: `iywordle <từ 5 chữ>`\n"
+                "🟩 đúng chỗ • 🟨 có trong từ • ⬛ không có. "
+                "Thắng nhận 1,000 $ + thưởng ít lượt.")
         elif kind == "hangman":
             answer = room["answer"]
             guessed = set(room.get("letters", []))
@@ -571,11 +635,19 @@ class CopyGames(commands.Cog):
             if note:
                 lines.append(note)
             return BoardView(timeout=None).set_board(
-                text="\n".join(lines), accent=BLUE, rows=rows)
+                text="\n".join(lines), accent=BLUE, rows=rows), None
         if note:
             lines.append(note)
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=BLUE)
+        if kind == "wordle":
+            png = wordle_image(room.get("guesses", []),
+                               room["answer"])
+            fname = "wordle.png"
+        else:
+            png = hangman_image(room.get("wrong", 0))
+            fname = "hangman.png"
+        view = BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=BLUE, image=fname)
+        return view, discord.File(io.BytesIO(png), fname)
 
     async def _start_word_room(self, ctx, kind):
         key = self._word_key(kind, ctx.channel.id)
@@ -599,7 +671,9 @@ class CopyGames(commands.Cog):
                     len(cl.QUIZ_QUESTIONS))
                 room["deadline"] = time.time() + 30
             self.store.put("copy_rooms", key, room)
-        msg = await ctx.send(view=self.word_view(room, ctx.guild))
+        view, file = self.word_view(room, ctx.guild)
+        msg = await ctx.send(view=view, file=file) if file else \
+            await ctx.send(view=view)
         room["msg_id"] = str(msg.id)
         self.store.put("copy_rooms", key, room)
         self._ensure_task(key)
@@ -636,8 +710,11 @@ class CopyGames(commands.Cog):
                           f"đoán đúng **{guess.upper()}** sau "
                           f"{len(room['guesses'])} lượt, nhận "
                           f"**{reward:,} $**."),
-                    accent=GOLD)
-                await self._edit_room_msg(room, view)
+                    accent=GOLD, image="wordle.png")
+                await self._edit_room_msg(room, view, discord.File(
+                    io.BytesIO(wordle_image(room["guesses"],
+                                            room["answer"])),
+                    "wordle.png"))
                 return await ctx.send(
                     f"Đúng rồi! Nhận **{reward:,} $**.")
             if len(room["guesses"]) >= 6:
@@ -646,13 +723,16 @@ class CopyGames(commands.Cog):
                     text=(f"# {self.em('yan10_cross', ctx.guild)} "
                           f"Wordle thua\nHết 6 lượt, đáp án là "
                           f"**{room['answer'].upper()}**."),
-                    accent=GREY)
-                await self._edit_room_msg(room, view)
+                    accent=GREY, image="wordle.png")
+                await self._edit_room_msg(room, view, discord.File(
+                    io.BytesIO(wordle_image(room["guesses"],
+                                            room["answer"])),
+                    "wordle.png"))
                 return await ctx.send(
                     f"Hết lượt, đáp án **{room['answer'].upper()}**.")
             self.store.put("copy_rooms", key, room)
-            view = self.word_view(room, ctx.guild)
-        await self._edit_room_msg(room, view)
+            view, file = self.word_view(room, ctx.guild)
+        await self._edit_room_msg(room, view, file)
 
     @commands.hybrid_command(
         name="hangman", description="Hangman đoán chữ tiếng Việt",
@@ -678,8 +758,11 @@ class CopyGames(commands.Cog):
                         text=(f"# {self.em('yan21_trophy', ctx.guild)} "
                               f"Hangman thắng!\n{ctx.author.mention} "
                               f"đoán đúng **{answer.upper()}**, "
-                              "nhận **800 $**."), accent=GOLD)
-                    await self._edit_room_msg(room, view)
+                              "nhận **800 $**."), accent=GOLD,
+                        image="hangman.png")
+                    await self._edit_room_msg(room, view, discord.File(
+                        io.BytesIO(hangman_image(
+                            room.get("wrong", 0))), "hangman.png"))
                     return await ctx.send("Đúng cả cụm! Nhận **800 $**.")
                 room["wrong"] = int(room.get("wrong", 0)) + 1
                 note = f"Đoán cả cụm sai (+1 lỗi)."
@@ -701,21 +784,26 @@ class CopyGames(commands.Cog):
                     text=(f"# {self.em('yan21_trophy', ctx.guild)} "
                           f"Hangman thắng!\n{ctx.author.mention} "
                           f"mở hết **{answer.upper()}**, nhận "
-                          "**800 $**."), accent=GOLD)
-                await self._edit_room_msg(room, view)
+                          "**800 $**."), accent=GOLD,
+                    image="hangman.png")
+                await self._edit_room_msg(room, view, discord.File(
+                    io.BytesIO(hangman_image(room.get("wrong", 0))),
+                    "hangman.png"))
                 return await ctx.send("Mở hết chữ! Nhận **800 $**.")
             if int(room["wrong"]) >= 6:
                 self.store.delete("copy_rooms", key)
                 view = BoardView(timeout=None).set_board(
                     text=(f"# {self.em('yan10_cross', ctx.guild)} "
                           f"Hangman thua\nSai 6 lần, đáp án là "
-                          f"**{answer.upper()}**."), accent=GREY)
-                await self._edit_room_msg(room, view)
+                          f"**{answer.upper()}**."), accent=GREY,
+                    image="hangman.png")
+                await self._edit_room_msg(room, view, discord.File(
+                    io.BytesIO(hangman_image(6)), "hangman.png"))
                 return await ctx.send(
                     f"Sai 6 lần, đáp án **{answer.upper()}**.")
             self.store.put("copy_rooms", key, room)
-            view = self.word_view(room, ctx.guild, note)
-        await self._edit_room_msg(room, view)
+            view, file = self.word_view(room, ctx.guild, note)
+        await self._edit_room_msg(room, view, file)
 
     @commands.hybrid_command(
         name="quiz", description="Quiz tranh nút, đúng nhanh nhất 500 $",

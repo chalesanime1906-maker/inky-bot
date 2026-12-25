@@ -6,7 +6,9 @@ import discord
 from discord.ext import commands
 
 from . import util
-from .common import embed, find_channel, staff_only
+from . import config
+from .common import (embed, find_channel,
+                     resolve_prefix_command, staff_only)
 
 
 class Moderation(commands.Cog):
@@ -34,7 +36,18 @@ class Moderation(commands.Cog):
             return
         if self.bot.user in message.mentions and \
                 len(message.content.split()) <= 3:
-            await message.reply(random.choice(util.YAN_TAG_REPLIES))
+            # Tag kèm lệnh iy/ly khớp lệnh thật thì để lệnh chạy,
+            # không chen câu banter tag.
+            stripped = message.content
+            for mention in (f"<@{self.bot.user.id}>",
+                            f"<@!{self.bot.user.id}>"):
+                stripped = stripped.replace(mention, " ").strip()
+            if resolve_prefix_command(
+                    stripped, self.bot.all_commands,
+                    prefixes=config.PREFIXES,
+                    canonical=config.PREFIX) is None:
+                await message.reply(
+                    random.choice(util.YAN_TAG_REPLIES))
             return
         reply = util.match_trigger(message.content, self._triggers())
         if reply:

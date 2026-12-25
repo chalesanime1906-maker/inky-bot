@@ -23,7 +23,8 @@ from .common import (BoardView, _btn_emoji, ack_interaction,
                      board_kwargs,
                      casino_rows, casino_summary_embed,
                      casino_summary_view, embed, find_channel,
-                     send_room_summary, text_board)
+                     send_room_summary, text_board,
+                     resolve_prefix_command)
 
 EMOJI_FALLBACK = {name: "" for name in (
     "yan8_gold", "yan12_ticket", "yan12_bag", "yan10_tick", "yan10_cross", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_head", "yan15_coin_tail", "yan15_coin_spin", "yan5_dice", "yan5_trophy", "yan5_calendar", "yan5_heart", "yan12_nai", "yan12_bau", "yan12_ga", "yan12_ca", "yan12_cua", "yan12_tom", "yan5_cherry", "yan5_lemon", "yan5_bell", "yan5_star", "yan5_gem", "yan5_seedling", "yan5_wheat", "yan5_carrot", "yan5_corn", "yan5_rod", "yan5_fish", "yan5_shark", "yan5_wolf", "yan5_spy", "yan5_bomb", "yan5_coin", "yan5_sword", "yan5_shield", "yan5_moon", "yan5_sun",
@@ -122,7 +123,10 @@ _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 # nhẫn không lọt unicode ✨👑💎 sai chủ thể.
 EMOJI_FALLBACK.update({name: "" for name in (
     "yan32_ring_silver", "yan32_ring_gold", "yan32_ring_diamond",
-    "yan32_rose", "yan32_chocolate", "yan32_teddy")})
+    "yan32_rose", "yan32_chocolate", "yan32_teddy",
+    # Tù và gọi boss: Fluent Postal horn đúng hình kèn/tù và,
+    # thay yan31_fire lửa sai chủ thể; gắn ngay lúc load.
+    "yan33_bosshorn")})
 EMOJI_FALLBACK.update({"yan8_gold": "💸", "yan12_bag": "🎒",
                        "yan12_ticket": "🎟️"})
 _BULK_PREFIXES = ("yan28_", "yan29_", "yan30_", "yan31_")
@@ -1666,8 +1670,12 @@ class Neko(commands.Cog):
                 return await self._vua_round(message.channel)
             if len(content.split()) == 2:
                 return  # đoán sai: im, không chấm nối từ chen vào
-        # Nối từ VN/EN. Lệnh iy/... không phải nước nối.
-        if content.lower().startswith((f"{config.PREFIX} ", "/")):
+        # Nối từ VN/EN. Lệnh iy/ly (cách/dính khớp lệnh thật) và
+        # slash không phải nước nối; "ly hôn" vẫn là nước nối thường.
+        if content.startswith("/") or resolve_prefix_command(
+                content, self.bot.all_commands,
+                prefixes=config.PREFIXES,
+                canonical=config.PREFIX) is not None:
             return
         # Khóa theo kênh + lưu ván TRƯỚC khi thả reaction: trước đây reaction
         # await xong mới lưu, tin gửi nhanh đọc trạng thái cũ nên lặp từ /

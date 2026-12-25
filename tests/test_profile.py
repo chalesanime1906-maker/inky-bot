@@ -10,8 +10,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import discord
 
 from inky.cogs_gacha import RARITY_COLORS, gacha_state
-from inky.cogs_profile import PINK, Profile, profile_accent, \
-    profile_title
+from inky.cogs_profile import (PINK, Profile, clean_profile_name,
+                               profile_accent, profile_card_image,
+                               profile_stats, profile_title)
 from inky.store import MemoryStore
 
 
@@ -42,22 +43,37 @@ def _text(view):
     return "\n".join(parts)
 
 
-def test_new_user_profile_renders_all_fields():
+def test_new_user_profile_compact_card_and_detail():
     cog, store = _cog()
-    view = cog.profile_view(_member(), guild=None)
+    view, file = cog.profile_view(_member(), guild=None)
     text = _text(view)
-    for needle in ("Kou", "Tân thủ", "Tài sản", "$",
-                   "Ticket", "Nối từ / Vua", "Điểm danh",
-                   "nhận được ngay", "Nông trại", "0/3",
-                   "Bộ sưu tập động vật", "0/200", "Pity SSR+",
-                   "iygacha"):
+    # Container tối đa 2 dòng: tên/danh hiệu/$ + pet/độc thân.
+    assert len(text.splitlines()) == 2, text
+    for needle in ("Kou", "Tân thủ", "$", "Chưa có pet",
+                   "Độc thân"):
         assert needle in text, needle
+    assert file.filename == "profile.png"
+    payload = str(view.to_components())
+    assert "attachment://profile.png" in payload
     labels = [i.label for i in view.items
               if getattr(i, "label", None)]
-    assert labels == ["Số dư", "Bộ sưu tập", "Quay gacha",
-                      "Daily", "Nông trại"]
-    container = view.children[0]
-    assert container.accent_color == PINK
+    assert labels == ["Số dư", "Pet", "Bộ sưu tập", "Shop",
+                      "Daily", "Chi tiết"]
+    assert view.children[0].accent_color == PINK
+    # Chi tiết đầy đủ vẫn còn cho nút Chi tiết ephemeral.
+    detail = cog.profile_text(_member(), guild=None)
+    for needle in ("Tài sản", "Ticket", "Nối từ / Vua",
+                   "Điểm danh", "nhận được ngay", "Nông trại",
+                   "0/3", "Bộ sưu tập động vật", "0/200",
+                   "Pity SSR+", "iygacha"):
+        assert needle in detail, needle
+    # Thẻ ảnh PNG thật, avatar lỗi fallback chữ cái không crash.
+    card = profile_card_image("꧁☆Kou☆꧂", store.user(7),
+                              avatar_bytes=b"hong")
+    assert card[:4] == bytes([137, 80, 78, 71])
+    assert clean_profile_name("꧁☆𝓕𝓪𝓲☆꧂") == "Fai"
+    assert clean_profile_name("♡♡") == "Người chơi"
+    assert profile_stats(store.user(7))["collection"] == (0, 200)
 
 
 def test_full_profile_and_other_user():
@@ -71,6 +87,11 @@ def test_full_profile_and_other_user():
         "farm": {"land": 5, "plots": [
             {"crop": "lua", "planted": time.time() - 99999,
              "ready": time.time() - 10}]},
+        "pet": {"slug": "rongden", "name": "Mochi", "xp": 500},
+        "marry": {"partner": 7, "ring": "nhan_vang",
+                  "since": time.time() - 86400 * 3},
+        "fish": {"collection": {"a": 1, "b": 1}},
+        "hunt": {"collection": {"c": 1}},
     })
     state = gacha_state(user)
     state["collection"] = {"rongden": 1, "meo": 2}
@@ -80,15 +101,30 @@ def test_full_profile_and_other_user():
     state["pity_sss"] = 40
     store.save_user(user)
     guild = SimpleNamespace(id=555)
-    view = cog.profile_view(_member(9, "Inky"), guild)
+    # Xem người khác: ẩn Số dư/Shop/Daily của mình.
+    view, file = cog.profile_view(_member(9, "Inky"), guild,
+                                  viewer_id=7, partner_name="Kou")
     text = _text(view)
-    for needle in ("Inky", "Chúa tể SSS", "1,500,000", "12",
-                   "777", "60", "900", "7", "88,000",
+    assert len(text.splitlines()) == 2, text
+    for needle in ("Inky", "Chúa tể SSS", "1,500,000 $",
+                   "Mochi", "Đã cưới <@7>"):
+        assert needle in text, needle
+    labels = [i.label for i in view.items
+              if getattr(i, "label", None)]
+    assert labels == ["Pet", "Bộ sưu tập", "Chi tiết"]
+    assert view.children[0].accent_color == RARITY_COLORS["SSS"]
+    stats = profile_stats(user, guild_id=555)
+    assert stats["gold"] == 1_500_000
+    assert stats["collection"] == (2, 200)
+    assert stats["fish"] == 2 and stats["hunt"] == 1
+    assert stats["vn_wins"] == 60 and stats["streak"] == 5
+    # Chi tiết vẫn đủ số cũ.
+    detail = cog.profile_text(_member(9, "Inky"), guild)
+    for needle in ("12", "777", "60", "900", "7", "88,000",
                    "5 ngày", "1/5", "Sẵn sàng thu **1**",
                    "2/200", "Pity SSR+ còn **21**", "SSS còn **51**",
                    "Rồng đen huyền thoại", "[SSS]"):
-        assert needle in text, needle
-    assert view.children[0].accent_color == RARITY_COLORS["SSS"]
+        assert needle in detail, needle
 
 
 def test_titles_and_accent_by_rarity():

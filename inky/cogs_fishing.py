@@ -248,8 +248,12 @@ class Fishing(commands.Cog):
                 + ("" if unlocked else f" • {why}"))
             options.append(discord.SelectOption(
                 label=info["label"] + ("" if unlocked else " (chưa mở)"),
-                value=key, description=f"{count} loài • cấp "
-                f"{info['level']} • {info['caught']} lần câu"))
+                value=key,
+                emoji=_btn_emoji(self.em(
+                    "yan10_tick" if unlocked else "yan10_cross",
+                    guild)),
+                description=f"{count} loài • cấp {info['level']} • "
+                            f"{info['caught']} lần câu"))
         if note:
             lines.append(note)
         uid = member.id
@@ -337,14 +341,23 @@ class Fishing(commands.Cog):
                 f"~{sp['sell']:,} $ {self.gold(guild)}{rec_text}")
         lines.append(f"Trang {page + 1}/{pages}")
         uid = member.id
-        options = [discord.SelectOption(label="Tất cả bậc", value="all")]
-        options += [discord.SelectOption(label=label, value=key)
+        options = [discord.SelectOption(
+            label="Tất cả bậc", value="all",
+            emoji=_btn_emoji(self.em("yan28_ui_star", guild)),
+            description="320 loài mọi bậc")]
+        options += [discord.SelectOption(
+            label=label, value=key,
+            emoji=_btn_emoji(self.em("yan28_ui_sparkles", guild)),
+            description=f"Chỉ cá bậc {label}")
                     for key, _l, *_ in [(r[0], r[1]) for r in fd.RARITIES]
                     for label in [_l]]
         feature_opts = [
             discord.SelectOption(
                 label=fd.SPECIES[k]["label"][:100], value=k,
-                description=fd.RARITY_LABEL[fd.SPECIES[k]["rarity"]])
+                emoji=_btn_emoji(self.fish_em(k, guild)),
+                description=f"{fd.RARITY_LABEL[fd.SPECIES[k]['rarity']]}"
+                            f" • ~{fd.SPECIES[k]['sell']:,} $ • "
+                            "trưng bày iyme")
             for k in chunk if k in data["collection"]][:25]
         rows = [[FishSelect(uid, "rarity", "Lọc theo bậc", options)]]
         if feature_opts:
@@ -372,7 +385,7 @@ class Fishing(commands.Cog):
         data = gl.fish_of(user)
         lines = [f"# {self.em('yan28_ui_bag', guild)} Shop Cần & Mồi",
                  f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}",
-                 "**Cần** (bấm để dùng):"]
+                 "**Cần câu** — bấm mua/dùng, giá ở nút:"]
         for key, rod in fd.RODS.items():
             state = ("đang dùng" if data["rod"] == key else
                      "đã có" if key in data["rods"] else
@@ -380,7 +393,7 @@ class Fishing(commands.Cog):
             lines.append(f"{self.em('yan28_ui_rod', guild)} "
                          f"**{rod['label']}** — {state} • hiếm "
                          f"x{rod['rare']} • chờ {rod['cd']}s")
-        lines.append("**Mồi** (bấm mua x10, dùng luôn):")
+        lines.append("**Mồi câu** — bấm mua x10, dùng luôn:")
         for key, bait in fd.BAITS.items():
             qty = int(data["baits"].get(key, 0))
             lines.append(f"{self.em('yan28_ui_bait', guild)} "
@@ -389,30 +402,36 @@ class Fishing(commands.Cog):
         if note:
             lines.append(note)
         uid = member.id
-        rod_row = [self._btn(uid, "buyrod", rod["label"].replace(
-            "Cần ", ""), guild, "yan28_ui_rod", arg=key,
-            style=discord.ButtonStyle.success
-            if data["rod"] == key else None)
-            for key, rod in list(fd.RODS.items())[:3]]
-        rod_row2 = [self._btn(uid, "buyrod", rod["label"].replace(
-            "Cần ", ""), guild, "yan28_ui_rod", arg=key,
-            style=discord.ButtonStyle.success
-            if data["rod"] == key else None)
-            for key, rod in list(fd.RODS.items())[3:]]
-        bait_row = [self._btn(uid, "buybait",
-                              bait["label"].replace("Mồi ", "") + " x10",
-                              guild, "yan28_ui_bait", arg=key)
-                    for key, bait in list(fd.BAITS.items())[:3]]
-        bait_row2 = [self._btn(uid, "buybait",
-                               bait["label"].replace("Mồi ", "") + " x10",
-                               guild, "yan28_ui_bait", arg=key)
-                     for key, bait in list(fd.BAITS.items())[3:]]
-        bait_row2.append(self._btn(uid, "freebait", "Mồi miễn phí",
+
+        def price_tag(price):
+            return (f"{price} $" if price < 1000
+                    else f"{price / 1000:g}k $")
+
+        rod_btns = []
+        for key, rod in fd.RODS.items():
+            tag = ("đang dùng" if data["rod"] == key else
+                   "đã có" if key in data["rods"]
+                   else price_tag(rod["price"]))
+            rod_btns.append(self._btn(
+                uid, "buyrod",
+                f"{rod['label'].replace('Cần ', '')} • {tag}",
+                guild, "yan28_ui_rod", arg=key,
+                style=discord.ButtonStyle.success
+                if data["rod"] == key else None))
+        bait_btns = [self._btn(
+            uid, "buybait",
+            f"{bait['label'].replace('Mồi ', '')} x10 • "
+            f"{price_tag(bait['price'] * 10)}",
+            guild, "yan28_ui_bait", arg=key)
+            for key, bait in fd.BAITS.items()]
+        bait_btns.append(self._btn(uid, "freebait", "Mồi miễn phí",
                                    guild, "yan28_ui_bait"))
-        rows = [rod_row, rod_row2, bait_row, bait_row2,
-                [self._btn(uid, "home", "Về board câu", guild,
-                           "yan28_ui_rod",
-                           style=discord.ButtonStyle.primary)]]
+        rows = [rod_btns[i:i + 2] for i in range(0, len(rod_btns), 2)]
+        rows += [bait_btns[i:i + 2]
+                 for i in range(0, len(bait_btns), 2)]
+        rows.append([self._btn(uid, "home", "Về board câu", guild,
+                               "yan28_ui_rod",
+                               style=discord.ButtonStyle.primary)])
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=GOLD, rows=rows)
 

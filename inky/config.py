@@ -2,6 +2,10 @@
 import os
 
 PREFIX = os.environ.get("BOT_PREFIX", "iy")
+# Prefix song song: iy và ly đều gọi được mọi lệnh (cách/dính,
+# không phân biệt hoa thường); ly chỉ nhận khi khớp lệnh thật.
+ALT_PREFIX = "ly"
+PREFIXES = (PREFIX, ALT_PREFIX)
 GUILD_ID = int(os.environ.get("GUILD_ID", "1584611519042162832"))  # Động Yan của Inky
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Ho_Chi_Minh")
 YOUTUBE_CHANNEL_ID = os.environ.get("YOUTUBE_CHANNEL_ID", "UC40WX8ysc_Szi-439c8poDw")

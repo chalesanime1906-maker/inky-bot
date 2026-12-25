@@ -296,6 +296,9 @@ class Hunt(commands.Cog):
             options.append(discord.SelectOption(
                 label=info["label"] + ("" if unlocked else " (chưa mở)"),
                 value=key,
+                emoji=_btn_emoji(self.em(
+                    "yan10_tick" if unlocked else "yan10_cross",
+                    guild)),
                 description=f"30 loài • cấp {info['level']} • "
                             f"{info['caught']} lần bắt"))
         if note:
@@ -337,12 +340,20 @@ class Hunt(commands.Cog):
                 f"~{sp['sell']:,} $ {self.gold(guild)}"
                 + (f" • kỷ lục {rec['kg']:.1f}kg" if rec else ""))
         lines.append(f"Trang {page + 1}/{pages}")
-        options = [discord.SelectOption(label="Tất cả bậc", value="all")]
-        options += [discord.SelectOption(label=r[1], value=r[0])
-                    for r in hd.RARITIES]
+        options = [discord.SelectOption(
+            label="Tất cả bậc", value="all",
+            emoji=_btn_emoji(self.em("yan29_ui_album", guild)),
+            description="180 loài mọi bậc")]
+        options += [discord.SelectOption(
+            label=r[1], value=r[0],
+            emoji=_btn_emoji(self.em("yan29_ui_sparkles", guild)),
+            description=f"Chỉ thú bậc {r[1]}") for r in hd.RARITIES]
         feature = [discord.SelectOption(
             label=hd.SPECIES[k]["label"][:100], value=k,
-            description=hd.RARITY_LABEL[hd.SPECIES[k]["rarity"]])
+            emoji=_btn_emoji(self.animal_em(k, guild)),
+            description=f"{hd.RARITY_LABEL[hd.SPECIES[k]['rarity']]}"
+                        f" • ~{hd.SPECIES[k]['sell']:,} $ • "
+                        "trưng bày iyme")
             for k in chunk if k in data["collection"]][:25]
         rows = [[HuntSelect(member.id, "rarity", "Lọc theo bậc",
                             options)]]
@@ -373,7 +384,7 @@ class Hunt(commands.Cog):
         data = hd.state_of(user)
         lines = [f"# {self.em('yan29_ui_trap', guild)} Shop Bẫy & Mồi",
                  f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}",
-                 "**Bẫy** (bấm để dùng):"]
+                 "**Bẫy săn** — bấm mua/dùng, giá ở nút:"]
         for key, trap in hd.TRAPS.items():
             state = ("đang dùng" if data["trap"] == key else
                      "đã có" if key in data["traps"] else
@@ -381,7 +392,7 @@ class Hunt(commands.Cog):
             lines.append(f"{self.em('yan29_ui_trap', guild)} "
                          f"**{trap['label']}** — {state} • bắt "
                          f"+{trap['catch']}% • hiếm x{trap['rare']}")
-        lines.append("**Mồi** (bấm mua x10, dùng luôn):")
+        lines.append("**Mồi săn** — bấm mua x10, dùng luôn:")
         for key, bait in hd.BAITS.items():
             lines.append(f"{self.em('yan29_ui_bait', guild)} "
                          f"**{bait['label']}** "
@@ -390,31 +401,37 @@ class Hunt(commands.Cog):
         if note:
             lines.append(note)
         uid = member.id
-        rows = [
-            [self._btn(uid, "buytrap", t["label"].replace("Bẫy ", ""),
-                       guild, "yan29_ui_trap", arg=k,
-                       style=discord.ButtonStyle.success
-                       if data["trap"] == k else None)
-             for k, t in list(hd.TRAPS.items())[:3]],
-            [self._btn(uid, "buytrap", t["label"].replace("Bẫy ", ""),
-                       guild, "yan29_ui_trap", arg=k,
-                       style=discord.ButtonStyle.success
-                       if data["trap"] == k else None)
-             for k, t in list(hd.TRAPS.items())[3:]]
-            + [self._btn(uid, "freebait", "Mồi miễn phí", guild,
-                         "yan29_ui_bait")],
-            [self._btn(uid, "buybait",
-                       b["label"] + " x10", guild, "yan29_ui_bait",
-                       arg=k)
-             for k, b in list(hd.BAITS.items())[:2]],
-            [self._btn(uid, "buybait",
-                       b["label"] + " x10", guild, "yan29_ui_bait",
-                       arg=k)
-             for k, b in list(hd.BAITS.items())[2:]],
-            [self._btn(uid, "home", "Về board săn", guild,
-                       "yan29_ui_forest",
-                       style=discord.ButtonStyle.primary)],
-        ]
+
+        def price_tag(price):
+            return (f"{price} $" if price < 1000
+                    else f"{price / 1000:g}k $")
+
+        trap_btns = []
+        for key, trap in hd.TRAPS.items():
+            tag = ("đang dùng" if data["trap"] == key else
+                   "đã có" if key in data["traps"]
+                   else price_tag(trap["price"]))
+            trap_btns.append(self._btn(
+                uid, "buytrap",
+                f"{trap['label'].replace('Bẫy ', '')} • {tag}",
+                guild, "yan29_ui_trap", arg=key,
+                style=discord.ButtonStyle.success
+                if data["trap"] == key else None))
+        bait_btns = [self._btn(
+            uid, "buybait",
+            f"{bait['label']} x10 • {price_tag(bait['price'] * 10)}",
+            guild, "yan29_ui_bait", arg=key)
+            for key, bait in hd.BAITS.items()]
+        # Mồi miễn phí thuộc mục Mồi, không lẫn hàng bẫy.
+        bait_btns.append(self._btn(uid, "freebait", "Mồi miễn phí",
+                                   guild, "yan29_ui_bait"))
+        rows = [trap_btns[i:i + 2]
+                for i in range(0, len(trap_btns), 2)]
+        rows += [bait_btns[i:i + 2]
+                 for i in range(0, len(bait_btns), 2)]
+        rows.append([self._btn(uid, "home", "Về board săn", guild,
+                               "yan29_ui_forest",
+                               style=discord.ButtonStyle.primary)])
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=GOLD, rows=rows)
 

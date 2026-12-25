@@ -257,3 +257,9 @@ vòng bạch kim tím đá cyan + ghép sparkles `yan31_sparkles` hai góc.
 64px + 20px trên nền tối: hình nhẫn/hoa/socola/gấu rõ, 3 bậc phân
 biệt màu. Thay icon sai chủ thể sparkles/crown/gem ở dòng nhẫn và
 party/tea/rabbit ở quà.
+
+## Tù và gọi boss yan33_* (2026-12-25)
+Microsoft Fluent Emoji 3D (MIT, github.com/microsoft/fluentui-emoji):
+Postal horn, resize 128 — icon `yan33_bosshorn` tù và/kèn vàng đúng
+hình, thay `yan31_fire` lửa sai chủ thể ở shop/tab Boss/nút mua.
+Image-check: kèn vòng vàng tua hồng rõ ở 64px/20px.
