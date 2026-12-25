@@ -17,7 +17,8 @@ from pathlib import Path
 import discord
 from discord.ext import commands
 
-from . import cards, config, gacha_data, neko_logic as nk, noi_tu, util
+from . import (cards, config, fishing_data, gacha_data,
+               neko_logic as nk, noi_tu, util)
 from .common import (BoardView, ack_interaction, board_kwargs,
                      casino_rows, casino_summary_embed,
                      casino_summary_view, embed, find_channel,
@@ -73,7 +74,30 @@ EMOJI_FALLBACK.update({f"yan25_{slug}": "❓"
 ANIMATED_EMOJI.update(f"yan25_{slug}"
                       for slug, _n, _r, ext in gacha_data.ANIMALS
                       if ext == "gif")
+# Câu cá yan28_*: 320 loài + icon UI, fallback rỗng (board tự dùng
+# emoji họ cùng hình dáng khi loài chưa gắn xong).
+EMOJI_FALLBACK.update({sp["emoji"]: ""
+                       for sp in fishing_data.SPECIES.values()})
+EMOJI_FALLBACK.update({f"yan28_ui_{n}": "" for n in (
+    "rod", "bait", "bag", "bucket", "basket", "compass", "sun",
+    "cloud", "rainbow", "anchor", "wave", "sparkles", "star",
+    "crown", "gem", "coral", "hook", "coin")})
+try:
+    from . import hunt_data as _hunt_data
+    EMOJI_FALLBACK.update({sp["emoji"]: ""
+                           for sp in _hunt_data.SPECIES.values()})
+    EMOJI_FALLBACK.update({f"yan29_ui_{n}": "" for n in (
+        "trap", "bait", "forest", "tracks", "album", "quest",
+        "crown", "bag", "compass", "sparkles", "leaf", "moon")})
+except Exception:
+    pass
+try:
+    from . import earn_data as _earn_data
+    EMOJI_FALLBACK.update({f"yan30_{n}": "" for n in _earn_data.ICONS})
+except Exception:
+    pass
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
+_BULK_PREFIXES = ("yan28_", "yan29_", "yan30_")
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel
 
@@ -91,18 +115,63 @@ class Emoji:
                 self.app[e.name] = str(e)
         except Exception as exc:
             print(f"[inky] Không đọc được application emoji: {exc}")
-        if _EMOJI_DIR.is_dir():
-            for path in sorted(_EMOJI_DIR.glob("yan*_*.*")):
-                if path.suffix not in (".png", ".gif"):
-                    continue
-                if path.stem in EMOJI_FALLBACK and path.stem not in self.app:
-                    try:
-                        e = await self.bot.create_application_emoji(
-                            name=path.stem, image=path.read_bytes())
-                        self.app[e.name] = str(e)
-                        print(f"[inky] Đã gắn application emoji {e.name}.")
-                    except Exception as exc:
-                        print(f"[inky] Gắn emoji {path.stem} lỗi: {exc}")
+        if not _EMOJI_DIR.is_dir():
+            return
+        paths = [p for p in sorted(_EMOJI_DIR.glob("yan*_*.*"))
+                 if p.suffix in (".png", ".gif")
+                 and p.stem in EMOJI_FALLBACK and p.stem not in self.app]
+        # Emoji thường gắn ngay; bộ lớn yan28/29/30 (câu cá/săn thú/
+        # việc làm, vài trăm cái) gắn NỀN theo lô ưu tiên khu đầu +
+        # loài thường để không chặn bot online. Đã có thì bỏ qua nên
+        # restart không gắn trùng.
+        for path in [p for p in paths
+                     if not p.stem.startswith(_BULK_PREFIXES)]:
+            await self._attach(path)
+        bulk = [p for p in paths if p.stem.startswith(_BULK_PREFIXES)]
+        if bulk and not getattr(self, "_bulk_task", None):
+            self._bulk_task = asyncio.create_task(
+                self._attach_bulk(bulk))
+
+    async def _attach(self, path):
+        try:
+            e = await self.bot.create_application_emoji(
+                name=path.stem, image=path.read_bytes())
+            self.app[e.name] = str(e)
+            return True
+        except Exception as exc:
+            print(f"[inky] Gắn emoji {path.stem} lỗi: {exc}")
+            return False
+
+    async def _attach_bulk(self, paths):
+        def priority(path):
+            name = path.stem
+            if name.startswith("yan28_") and "_ui_" not in name:
+                sp = fishing_data.SPECIES.get(name[6:])
+                if sp:
+                    return (0, fishing_data.ZONE_ORDER.index(sp["zone"]),
+                            fishing_data.RARITY_INDEX[sp["rarity"]],
+                            sp["variant"], name)
+            return (1, 0, 0, 0, name)
+        todo = sorted(paths, key=priority)
+        print(f"[inky] Gắn nền {len(todo)} emoji yan28/29/30 "
+              f"(đang có {len(self.app)} application emoji)...")
+        done = 0
+        for path in todo:
+            if path.stem in self.app:
+                continue
+            if len(self.app) >= 1950:
+                print("[inky] Application emoji gần giới hạn "
+                      f"({len(self.app)}), dừng gắn nền; board "
+                      "dùng emoji họ thay thế cho phần còn lại.")
+                break
+            if await self._attach(path):
+                done += 1
+                if done % 50 == 0:
+                    print(f"[inky] Emoji nền: {done}/{len(todo)} "
+                          f"(tổng {len(self.app)}).")
+            await asyncio.sleep(0.15)
+        print(f"[inky] Gắn nền emoji xong: +{done}, "
+              f"tổng {len(self.app)} application emoji.")
 
     def get(self, name: str, guild=None) -> str:
         env_id = os.environ.get(f"EMOJI_{name.upper()}_ID", "").strip()
@@ -116,7 +185,7 @@ class Emoji:
                                   name=name)
             if e:
                 return str(e)
-        return EMOJI_FALLBACK[name]
+        return EMOJI_FALLBACK.get(name, "")
 
 
 RANK_BLUE = discord.Color.from_rgb(0, 168, 255)  # xanh dương sáng kiểu Neko

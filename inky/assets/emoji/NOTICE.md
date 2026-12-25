@@ -193,3 +193,22 @@ Giữ nguyên artwork gốc, chỉ resize file lớn xuống tối đa 128px cho
 
 ## yan27_* — Blackjack nút Rút (tải 2026-12-25, đã xem ảnh trên nền xanh Discord #248046 cỡ nút)
 - `yan27_hit.png`: Fluent Emoji 3D "Joker" của Microsoft (MIT, github.com/microsoft/fluentui-emoji commit 1ffb34c, assets/Joker/3D/joker_3d.png), crop sát + resize 128 — nút Rút Blackjack. Lá trắng viền rõ + hề nhiều màu tương phản cao trên nút xanh lá; thay `yan18_cards` bài hồng mờ trên xanh (tiêu đề bàn vẫn `yan18_cards`).
+
+## Câu cá yan28_* (320 loài + 18 icon UI)
+
+Emoji gốc ready-made đúng họ hình dáng, mỗi loài một file riêng
+`yan28_<slug>.png` tạo bằng recolor hue/ánh kim/cầu vồng + sparkle
+từ emoji gốc của họ đó (không tự vẽ hình mới, không unicode):
+- Microsoft Fluent Emoji 3D (MIT, github.com/microsoft/fluentui-emoji):
+  Fish, Tropical fish, Blowfish, Shark, Octopus, Squid, Shrimp, Crab,
+  Lobster, Snail, Turtle, Dolphin, Whale, Jellyfish, Spiral shell,
+  Fishing pole, Worm, Frog, Canned food, Bottle with popping cork,
+  Snake, Hiking boot, Dragon, Gem stone, Crown, Star, Sparkles,
+  Water wave, Anchor, Bucket, Basket, Backpack, Compass, Sun, Cloud,
+  Rainbow, Coral, Hook, Coin.
+- emoji.gg ready-made: koi 47967, orca 108087, stingray 900496,
+  swordfish 7374, seahorse 256556, starfish 594957, axolotl 458240,
+  mermaid 161454, bluefish 66326, blobfish 4225, anglerfish 3301,
+  glow squid 962545. Rương kho báu dùng lại yan19_chest.
+Ứng viên sai chủ thể/tiny/chữ (goldfish nền đen, catfish chữ,
+clownfish Minecraft...) đã loại khi image-check contact sheet.

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import discord
 from discord.ext import commands
 
-from . import games_logic as gl, neko_logic as nk, util
+from . import fishing_data as fd, games_logic as gl, neko_logic as nk, util
 from .cogs_gacha import (ANIMAL, RARITY_COLORS, RARITY_ORDER,
                          collection_progress, gacha_state)
 from .common import BoardView, _btn_emoji, ack_interaction
@@ -145,6 +145,44 @@ class Profile(commands.Cog):
         else:
             pet = "chưa có — gõ `iygacha` quay thú rồi vào `iyzoo` " \
                   "chọn trưng bày nhé"
+        fish = user.get("fish") or {}
+        featured_fish = fish.get("featured")
+        if featured_fish in fd.SPECIES:
+            fsp = fd.SPECIES[featured_fish]
+            fish_line = (f"\n**{self.em('yan28_ui_rod', guild)} "
+                         f"Câu cá**\nAlbum "
+                         f"**{len(fish.get('collection') or {})}/320** "
+                         f"loài • Cá trưng bày: "
+                         f"{self.em(fsp['emoji'], guild)} "
+                         f"**{fsp['label']}** "
+                         f"[{fd.RARITY_LABEL[fsp['rarity']]}]")
+        elif fish.get("collection"):
+            fish_line = (f"\n**{self.em('yan28_ui_rod', guild)} "
+                         f"Câu cá**\nAlbum "
+                         f"**{len(fish.get('collection') or {})}/320** "
+                         f"loài • chọn cá trưng bày trong `iyfish` "
+                         f"Album nhé")
+        else:
+            fish_line = ""
+        hunt = user.get("hunt") or {}
+        if hunt.get("collection"):
+            try:
+                from . import hunt_data as hd
+                feat_hunt = hunt.get("featured")
+                hunt_line = (f"\n**{self.em('yan29_ui_forest', guild)} "
+                             f"Săn thú**\nAlbum "
+                             f"**{len(hunt.get('collection') or {})}"
+                             f"/{len(hd.SPECIES)}** loài")
+                if feat_hunt in hd.SPECIES:
+                    hsp = hd.SPECIES[feat_hunt]
+                    hunt_line += (f" • Thú trưng bày: "
+                                  f"{self.em(hsp['emoji'], guild)} "
+                                  f"**{hsp['label']}** "
+                                  f"[{hd.RARITY_LABEL[hsp['rarity']]}]")
+            except Exception:
+                hunt_line = ""
+        else:
+            hunt_line = ""
         name = getattr(member, "display_name", str(member.id))
         return (
             f"# {self.em('yan21_crown', guild)} {name}\n"
@@ -174,7 +212,7 @@ class Profile(commands.Cog):
               f"**{31 - int(state.get('pity_ssr', 0))}** lượt • "
               f"SSS còn **{91 - int(state.get('pity_sss', 0))}** "
               f"lượt\n"
-              f"Thú trưng bày: {pet}")
+              f"Thú trưng bày: {pet}{fish_line}{hunt_line}")
 
     def profile_view(self, member, guild=None):
         user = self.store.user(member.id)

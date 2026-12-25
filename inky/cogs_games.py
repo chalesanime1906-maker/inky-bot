@@ -2590,142 +2590,6 @@ class Games(commands.Cog):
             f"1 ticket, giờ có **{farm['land']} ô**.")
 
 
-    # -- Craft cần / Fish ---------------------------------------------------------
-    @commands.hybrid_command(name="craft", description="Chế tạo/mua cần câu")
-    async def craft(self, ctx, can: str = ""):
-        user = self._user(ctx.author.id)
-        data = gl.fish_of(user)
-        if can not in gl.RODS:
-            lines = [f"`{k}` {r['label']}: {r['price']:,} Gold • cá hiếm "
-                     f"x{r['rare']} • chờ {r['cd']}s"
-                     + (f" {self.em('yan10_tick', ctx.guild)} đang dùng" if data["rod"] == k else
-                        " (đã có)" if k in data["rods"] else "")
-                     for k, r in gl.RODS.items()]
-            return await ctx.send(embed=embed(
-                f"{self.em('yan5_rod', ctx.guild)} Craft cần câu",
-                "\n".join(lines) + "\n`iy craft go` để chế tạo/đổi cần."))
-        rod = gl.RODS[can]
-        if can not in data["rods"]:
-            if nk.gold_of(user) < rod["price"]:
-                return await ctx.send(f"Cần {rod['price']:,} Gold, cậu có "
-                                      f"{nk.gold_of(user):,}.")
-            nk.add_gold(user, -rod["price"])
-            data["rods"].append(can)
-        data["rod"] = can
-        self._save(user)
-        await ctx.send(f"{self.em('yan5_rod', ctx.guild)} Đang dùng "
-                       f"**{rod['label']}**.")
-
-    @commands.hybrid_group(name="fish", description="Câu cá kiếm Gold",
-                           invoke_without_command=True)
-    async def fish(self, ctx):
-        user = self._user(ctx.author.id)
-        kind, error = gl.catch_fish(user, time.time())
-        if error:
-            return await ctx.send(error)
-        self._save(user)
-        data = gl.fish_of(user)
-        fish = gl.FISH[kind]
-        icon = self.em("yan5_shark" if kind == "ca_map" else "yan5_fish",
-                       ctx.guild)
-        sold = data.get("autosell") or \
-            sum(int(q) for q in data["bag"].values()) >= gl.BAG_MAX
-        tail = (f"bán luôn **+{fish['sell']:,}** {self.gold(ctx.guild)}"
-                if sold else
-                f"vào túi ({sum(int(q) for q in data['bag'].values())}"
-                f"/{gl.BAG_MAX})")
-        await ctx.send(f"{self.em('yan5_rod', ctx.guild)} "
-                       f"{ctx.author.mention} câu được {icon} "
-                       f"**{fish['label']}** (sức mạnh {fish['power']}), "
-                       f"{tail}.")
-
-    @fish.command(name="bag", aliases=["inv"], description="Xem kho cá")
-    async def fish_bag(self, ctx):
-        user = self._user(ctx.author.id)
-        data = gl.fish_of(user)
-        locked = set(data.get("locked", []))
-        lines = [f"{self.em('yan5_fish', ctx.guild)} "
-                 f"**{gl.FISH[k]['label']}** x{q} — bán "
-                 f"{gl.FISH[k]['sell']:,}/con • sức mạnh "
-                 f"{gl.FISH[k]['power']}"
-                 + (" 🔒 đã khóa" if k in locked else "")
-                 for k, q in data["bag"].items() if q]
-        e = discord.Embed(
-            title="📦 Kho Cá — Fish Inventory",
-            description=("Auto-sell: "
-                         + (f"{self.em('yan10_tick', ctx.guild)} **Bật**"
-                            if data.get("autosell") else
-                            f"{self.em('yan10_cross', ctx.guild)} **Tắt**")
-                         + " (`iy fish autosell on/off`)"),
-            color=BLUE)
-        e.add_field(name="🐟 Cá trong kho",
-                    value="\n".join(lines) or "*(Kho trống — gõ "
-                          "`iy fish` câu cá nhé. Muốn giữ cá cho đội "
-                          "thì tắt autosell trước)*",
-                    inline=False)
-        e.add_field(name="🎣 Cần câu",
-                    value=f"**{gl.RODS[data['rod']]['label']}**",
-                    inline=True)
-        await ctx.send(embed=e)
-
-    @fish.command(name="lock", description="Khóa cá khỏi bị bán")
-    async def fish_lock(self, ctx, ca: str):
-        user = self._user(ctx.author.id)
-        data = gl.fish_of(user)
-        locked = set(data.get("locked", []))
-        if ca == "all":
-            locked |= {k for k, q in data["bag"].items() if q}
-        elif ca in gl.FISH:
-            locked.add(ca)
-        else:
-            return await ctx.send("Cá: " + " ".join(
-                f"`{k}`" for k in gl.FISH) + " hoặc `all`")
-        data["locked"] = sorted(locked)
-        self._save(user)
-        await ctx.send(f"🔒 Đã khóa: {', '.join(sorted(locked)) or '—'}")
-
-    @fish.command(name="unlock", description="Mở khóa cá")
-    async def fish_unlock(self, ctx, ca: str):
-        user = self._user(ctx.author.id)
-        data = gl.fish_of(user)
-        locked = set(data.get("locked", []))
-        if ca == "all":
-            locked = set()
-        elif ca in gl.FISH:
-            locked.discard(ca)
-        else:
-            return await ctx.send("Cá: " + " ".join(
-                f"`{k}`" for k in gl.FISH) + " hoặc `all`")
-        data["locked"] = sorted(locked)
-        self._save(user)
-        await ctx.send(f"🔓 Còn khóa: {', '.join(sorted(locked)) or '—'}")
-
-    @fish.command(name="sell", description="Bán hết cá trong túi")
-    async def fish_sell(self, ctx):
-        user = self._user(ctx.author.id)
-        total = gl.sell_fish(user)
-        if not total:
-            return await ctx.send("Túi cá trống.")
-        self._save(user)
-        await ctx.send(f"{self.em('yan12_bag', ctx.guild)} Bán cá được "
-                       f"**+{total:,}** {self.gold(ctx.guild)}. "
-                       f"Số dư **{nk.gold_of(user):,}** Gold.")
-
-    @fish.command(name="autosell", description="Bật/tắt tự bán cá")
-    async def fish_autosell(self, ctx, trang_thai: str = ""):
-        user = self._user(ctx.author.id)
-        data = gl.fish_of(user)
-        state = trang_thai.strip().lower()
-        if state in ("on", "bat", "bật"):
-            data["autosell"] = True
-        elif state in ("off", "tat", "tắt"):
-            data["autosell"] = False
-        else:
-            data["autosell"] = not data.get("autosell")
-        self._save(user)
-        await ctx.send(f"Autosell: **{'bật' if data['autosell'] else 'tắt'}**"
-                       " — câu được cá là bán luôn lấy Gold.")
-
     # -- Army đội cá ----------------------------------------------------------------
     @commands.hybrid_group(name="army", description="Đội cá chiến đấu",
                            invoke_without_command=True)
@@ -4675,18 +4539,18 @@ FARM_HELP_PAGES = [
      "1 bao giảm 20% thời gian còn lại, tối đa -2 giờ. Tưới cây "
      "miễn phí mỗi cây 1 lần, giảm 10% còn lại. Cây đã tưới/bón "
      "có dấu riêng trên bảng vườn."),
-    ("🎣 Câu Cá", BLUE,
-     "`iycraft <1-4>` chế cần: thường 5 / tốt 15 / cao cấp 40 / "
-     "huyền thoại 100 lượt. `iyfish` câu cá (cần cần + mồi) • "
-     "`iy fish inv` kho cá • `iy fish lock <cá/all>` khóa cá • "
-     "`iy fish unlock <cá/all>` mở khóa • `iy fish sell` bán né cá "
-     "khóa • `iy fish autosell on/off` tự bán khi câu (mặc định bật)."),
-    ("🐟 Bảng Cá", BLUE,
-     "Giày rách 10g • Cá thường 300g • Cá nhiệt đới 1,500g • "
-     "Cá nóc vàng 8,000g • Cá voi xanh 50,000g • "
-     "Rương kho báu 100,000g (5% với giun siêu hiếm). "
-     "Cá mạnh cho vào đội đánh boss/PvP, nhớ tắt autosell và khóa "
-     "cá muốn giữ."),
+    ("🎣 Câu Cá 320 Loài", BLUE,
+     "`iyfish` mở board câu cá: Câu ngay/Đổi khu/Túi cá/Album/"
+     "Shop cần-mồi/Nhiệm vụ. Người mới tặng cần tre + 20 mồi, "
+     "5 lần đầu chắc chắn có cá, nhận mồi miễn phí 10 cái/giờ. "
+     "`iycraft` shop cần/mồi • `iyfish album <tên>` tìm cá."),
+    ("🐟 Khu & Bậc Cá", BLUE,
+     "5 khu mở theo cấp câu cá: Ao Làng, Sông Quê, Bờ Biển, "
+     "Biển Sâu, Đảo Thần Thoại. 320 loài 5 bậc Thường/Hiếm/"
+     "Siêu hiếm/Huyền thoại/Thần thoại, mỗi loài emoji riêng. "
+     "SHINY giá x5, pity 25 lần chắc Siêu hiếm+, giờ vàng "
+     "18-20h cá hiếm dễ cắn. Cá quý khóa trong Túi cá để "
+     "không bán nhầm, cho vào đội đánh boss/PvP."),
     ("⚔️ Đội Quân Cá", BLUE,
      "`iyarmy` xem đội đang kích hoạt (3 đội hình, 5 slot) • "
      "đổi đội phí 20,000 Gold • `iy army add <cá>` thêm cá từ kho • "

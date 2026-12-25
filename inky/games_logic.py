@@ -397,60 +397,398 @@ def buy_land_ticket(user: dict) -> str | None:
 
 
 # -- Fish / army ---------------------------------------------------------------
-# cá: tên, giá bán, sức mạnh đội, trọng số câu được theo cần
-FISH = {
-    "ca_ro": {"label": "Cá rô", "sell": 30, "power": 1, "w": 40},
-    "ca_chep": {"label": "Cá chép", "sell": 90, "power": 3, "w": 28},
-    "ca_tram": {"label": "Cá trắm", "sell": 220, "power": 7, "w": 16},
-    "ca_loc": {"label": "Cá lóc", "sell": 550, "power": 15, "w": 9},
-    "ca_map": {"label": "Cá mập", "sell": 1800, "power": 40, "w": 4},
-    "ca_vang": {"label": "Cá vàng thần", "sell": 6000, "power": 120, "w": 1},
-}
-RODS = {  # cần câu: giá craft/mua, hệ số cá hiếm, cooldown giây
-    "tre": {"label": "Cần tre", "price": 0, "rare": 1, "cd": 30},
-    "go": {"label": "Cần gỗ lim", "price": 2000, "rare": 2, "cd": 25},
-    "carbon": {"label": "Cần carbon", "price": 10000, "rare": 4, "cd": 15},
-    "vang": {"label": "Cần vàng", "price": 50000, "rare": 8, "cd": 8},
-}
-BAG_MAX = 20
+# -- Câu cá 320 loài ---------------------------------------------------------
+# Catalog ở fishing_data: 64 họ x 5 biến thể, 5 khu, 5 bậc. Túi cũ
+# {loài: số lượng} tự migrate sang bag_items (từng con có size/shiny/
+# giá riêng) mà vẫn giữ bag đếm số lượng cho đội cá/army cũ.
+from . import fishing_data as fd
+
+FISH = fd.SPECIES
+RODS = fd.RODS
+BAITS = fd.BAITS
+BAG_MAX = fd.BAG_MAX
+
+
+def fish_level(xp: int) -> tuple[int, int, int]:
+    """(cấp, xp trong cấp, xp cần lên cấp). Cấp n cần 60*n xp."""
+    level, rest = 1, max(0, int(xp))
+    while rest >= 60 * level:
+        rest -= 60 * level
+        level += 1
+    return level, rest, 60 * level
+
+
+def _sync_bag(data: dict):
+    bag = {}
+    for item in data.get("bag_items", []):
+        bag[item["kind"]] = bag.get(item["kind"], 0) + 1
+    data["bag"] = bag
 
 
 def fish_of(user: dict) -> dict:
-    return user.setdefault("fish", {"rod": "tre", "rods": ["tre"], "bag": {},
-                                    "autosell": True, "last": 0, "locked": [],
-                                    "army": [], "caught": 0})
+    is_new = "fish" not in user
+    data = user.setdefault("fish", {})
+    data.setdefault("rod", "tre")
+    data.setdefault("rods", ["tre"])
+    data.setdefault("bag", {})
+    data.setdefault("autosell", True)
+    # Người mới: tự bán Thường+Hiếm, giữ cá quý. Record cũ thiếu
+    # autosell_tier thì giữ hành vi cũ bán tất cả.
+    data.setdefault("autosell_tier", "hiem" if is_new else "all")
+    data.setdefault("last", 0)
+    data.setdefault("locked", [])
+    data.setdefault("army", [])
+    data.setdefault("caught", 0)
+    data.setdefault("zone", "ao_lang")
+    data.setdefault("bait", fd.FREE_BAIT)
+    data.setdefault("baits", {fd.FREE_BAIT: fd.STARTER_BAIT})
+    data.setdefault("free_bait_at", 0)
+    data.setdefault("xp", 0)
+    data.setdefault("collection", {})
+    data.setdefault("records", {})       # loài -> {cm, value, shiny}
+    data.setdefault("best", None)         # {kind, cm, value, shiny}
+    data.setdefault("featured", None)
+    data.setdefault("pity_rare", 0)
+    data.setdefault("pity_legend", 0)
+    data.setdefault("combo", 0)
+    data.setdefault("combo_at", 0)
+    data.setdefault("quest", {})
+    data.setdefault("tutorial", 0)
+    if data["rod"] not in RODS:
+        data["rod"] = "tre"
+    if data["zone"] not in fd.ZONES:
+        data["zone"] = "ao_lang"
+    if data["bait"] not in BAITS:
+        data["bait"] = fd.FREE_BAIT
+    if "bag_items" not in data:
+        items = []
+        for kind, qty in list(data.get("bag", {}).items()):
+            if kind in FISH:
+                for _ in range(max(0, int(qty))):
+                    items.append({"kind": kind, "cm": FISH[kind]["cm"][0],
+                                  "shiny": False,
+                                  "value": FISH[kind]["sell"]})
+        data["bag_items"] = items
+        _sync_bag(data)
+    else:
+        # Code/test cũ có thể ghi thẳng bag {loài: qty}: bù item thiếu
+        # để bag_items luôn khớp số lượng bag.
+        counts = {}
+        for item in data["bag_items"]:
+            counts[item["kind"]] = counts.get(item["kind"], 0) + 1
+        for kind, qty in list(data.get("bag", {}).items()):
+            if kind in FISH:
+                for _ in range(max(0, int(qty) - counts.get(kind, 0))):
+                    data["bag_items"].append(
+                        {"kind": kind, "cm": FISH[kind]["cm"][0],
+                         "shiny": False, "value": FISH[kind]["sell"]})
+        _sync_bag(data)
+    return data
 
 
-def catch_fish(user: dict, now: float, rng=None) -> tuple[str | None, str | None]:
-    """(loại cá, lỗi). Tự bán nếu autosell bật hoặc túi đầy."""
+def zone_unlocked(data: dict, zone: str) -> tuple[bool, str]:
+    info = fd.ZONES[zone]
+    level, _rest, _need = fish_level(int(data.get("xp", 0)))
+    caught = int(data.get("caught", 0))
+    if level >= info["level"] and caught >= info["caught"]:
+        return True, ""
+    return False, (f"Cần cấp câu cá {info['level']} (đang {level}) và "
+                   f"{info['caught']} lần câu (đang {caught}).")
+
+
+def fishing_weather(now: float) -> dict:
+    """Thời tiết đổi mỗi 3 giờ (deterministic) + giờ vàng 18-20h VN."""
+    from datetime import datetime, timezone, timedelta
+    vn = datetime.fromtimestamp(now, timezone(timedelta(hours=7)))
+    block = int(now // (3 * 3600))
+    kinds = [
+        ("nang", "Nắng đẹp", 1.0, 1.0),
+        ("mua", "Mưa rào", 1.5, 1.2),
+        ("suong", "Sương sớm", 1.3, 1.5),
+        ("gio", "Gió biển", 1.2, 1.0),
+        ("trang", "Trăng sáng", 1.6, 2.0),
+        ("binh_thuong", "Trời yên", 1.0, 1.0),
+    ]
+    key, label, rare, shiny = kinds[block % len(kinds)]
+    golden = 18 <= vn.hour < 20
+    if golden:
+        label += " • Giờ vàng"
+        rare *= 1.8
+        shiny *= 1.5
+    return {"key": key, "label": label, "rare": rare,
+            "shiny": shiny, "golden": golden}
+
+
+def _daily_quests(day: str) -> list[dict]:
+    """3 nhiệm vụ ngày dễ cho người mới, không bắt săn thần thoại."""
+    seed = sum(day.encode())
+    pool = [
+        {"id": "catch10", "label": "Câu 10 lần", "target": 10,
+         "metric": "catch", "reward": 300},
+        {"id": "catch20", "label": "Câu 20 lần", "target": 20,
+         "metric": "catch", "reward": 650},
+        {"id": "rare3", "label": "Bắt 3 cá Hiếm trở lên", "target": 3,
+         "metric": "rare", "reward": 500},
+        {"id": "species5", "label": "Bắt 5 loài khác nhau", "target": 5,
+         "metric": "species", "reward": 550},
+        {"id": "sell500", "label": "Bán cá được 500 Gold", "target": 500,
+         "metric": "sell", "reward": 350},
+        {"id": "combo5", "label": "Đạt chuỗi câu x5", "target": 5,
+         "metric": "combo", "reward": 450},
+    ]
+    picked = [pool[seed % len(pool)], pool[(seed + 2) % len(pool)],
+              pool[(seed + 4) % len(pool)]]
+    # Tránh trùng metric khó hiểu: giữ nguyên 3 cái, id duy nhất theo ngày.
+    return [dict(q, progress=0, claimed=False, species=[])
+            for q in picked]
+
+
+def fish_quests(data: dict, now: float) -> list[dict]:
+    from datetime import datetime, timezone, timedelta
+    day = datetime.fromtimestamp(
+        now, timezone(timedelta(hours=7))).date().isoformat()
+    quest = data.setdefault("quest", {})
+    if quest.get("day") != day:
+        quest.clear()
+        quest.update({"day": day, "items": _daily_quests(day)})
+    return quest["items"]
+
+
+def _quest_progress(data: dict, now: float, metric: str, amount=1,
+                    kind=None):
+    for q in fish_quests(data, now):
+        if q["claimed"] or q["metric"] != metric:
+            continue
+        if metric == "species":
+            if kind and kind not in q["species"]:
+                q["species"].append(kind)
+            q["progress"] = len(q["species"])
+        elif metric == "combo":
+            q["progress"] = max(q["progress"], amount)
+        else:
+            q["progress"] = min(q["target"], q["progress"] + amount)
+
+
+def claim_fish_quest(user: dict, index: int, now: float):
+    data = fish_of(user)
+    items = fish_quests(data, now)
+    if not (0 <= index < len(items)):
+        return None, "Không có nhiệm vụ này."
+    q = items[index]
+    if q["claimed"]:
+        return None, "Nhiệm vụ này nhận thưởng rồi."
+    if q["progress"] < q["target"]:
+        return None, (f"Chưa xong: {q['progress']}/{q['target']} — "
+                      f"{q['label']}.")
+    q["claimed"] = True
+    add_gold(user, q["reward"])
+    return q, None
+
+
+def claim_free_bait(user: dict, now: float):
+    data = fish_of(user)
+    wait = fd.FREE_BAIT_CD - (now - float(data.get("free_bait_at", 0)))
+    if wait > 0 and data.get("free_bait_at"):
+        return None, f"Mồi miễn phí hồi sau {int(wait // 60) + 1} phút nữa."
+    data["free_bait_at"] = now
+    data["baits"][fd.FREE_BAIT] = \
+        int(data["baits"].get(fd.FREE_BAIT, 0)) + fd.FREE_BAIT_QTY
+    return fd.FREE_BAIT_QTY, None
+
+
+def buy_bait(user: dict, bait: str, qty: int):
+    data = fish_of(user)
+    if bait not in BAITS or qty <= 0:
+        return "Mồi không hợp lệ."
+    cost = BAITS[bait]["price"] * qty
+    if gold_of(user) < cost:
+        return f"Không đủ Gold: cần {cost:,}, cậu có {gold_of(user):,}."
+    add_gold(user, -cost)
+    data["baits"][bait] = int(data["baits"].get(bait, 0)) + qty
+    return None
+
+
+def buy_rod(user: dict, rod: str):
+    data = fish_of(user)
+    if rod not in RODS:
+        return "Không có cần này."
+    if rod not in data["rods"]:
+        price = RODS[rod]["price"]
+        if gold_of(user) < price:
+            return f"Không đủ Gold: cần {price:,}, cậu có {gold_of(user):,}."
+        add_gold(user, -price)
+        data["rods"].append(rod)
+    data["rod"] = rod
+    return None
+
+
+def _pick_rarity(data, zone, boost, rng, beginner=False):
+    weights = list(fd.ZONES[zone]["weights"])
+    import math
+    factor = 1 + 0.35 * math.log2(max(1.0, boost))
+    weights = [weights[0] / factor] + [w * factor for w in weights[1:]]
+    if beginner:
+        # 5 lần đầu: không rác thần thoại khó hiểu, chủ yếu Thường/Hiếm,
+        # lần 5 tặng một cá Hiếm cho vui.
+        weights = [82, 17, 1, 0, 0]
+    if int(data.get("pity_legend", 0)) >= fd.PITY_LEGEND:
+        weights = [0, 0, 0, 82, 18]
+    elif int(data.get("pity_rare", 0)) >= fd.PITY_RARE:
+        weights = [0, 0, 78, 19, 3]
+    # Bậc không có loài ở khu này thì dồn xuống bậc gần nhất có loài.
+    for i in range(5):
+        if weights[i] and not fd.zone_species(zone, fd.RARITIES[i][0]):
+            for j in range(i - 1, -1, -1):
+                if fd.zone_species(zone, fd.RARITIES[j][0]):
+                    weights[j] += weights[i]
+                    break
+            weights[i] = 0
+    return rng.choices(range(5), weights=weights)[0]
+
+
+def catch_fish_v2(user: dict, now: float, rng=None,
+                  golden_event: bool = False):
+    """Câu một lần. Trả (kết quả dict | None, lỗi | None).
+
+    Tiền/mồi/kết quả chốt ngay trong hàm này (caller lưu store trước
+    animation) nên restart/bấm đôi không trả đôi. Người mới 5 lần đầu
+    chắc chắn có cá, không mất gì ngoài 1 mồi thường rẻ/miễn phí.
+    """
     rng = rng or random
     data = fish_of(user)
+    zone = data["zone"]
+    unlocked, why = zone_unlocked(data, zone)
+    if not unlocked:
+        data["zone"] = "ao_lang"
+        zone = "ao_lang"
     rod = RODS[data["rod"]]
     wait = rod["cd"] - (now - float(data.get("last", 0)))
-    if wait > 0:
-        return None, f"Cần đang nghỉ, chờ {int(wait) + 1} giây nữa."
+    if wait > 0 and data.get("last"):
+        return None, f"Cần đang nghỉ, chờ {int(wait) + 1} giây nữa nhé."
+    bait_key = data["bait"]
+    if int(data["baits"].get(bait_key, 0)) <= 0:
+        if int(data["baits"].get(fd.FREE_BAIT, 0)) > 0:
+            bait_key = data["bait"] = fd.FREE_BAIT
+        else:
+            return None, ("Hết mồi rồi. Bấm **Nhận mồi miễn phí** "
+                          "hoặc vào Shop mua mồi nhé.")
+    bait = BAITS[bait_key]
+    weather = fishing_weather(now)
+    beginner = int(data.get("caught", 0)) < 5
+    data["baits"][bait_key] -= 1
     data["last"] = now
-    weights = [FISH[k]["w"] * (rod["rare"] if FISH[k]["power"] >= 15 else 1)
-               for k in FISH]
-    kind = rng.choices(list(FISH), weights=weights)[0]
-    data["caught"] = int(data.get("caught", 0)) + 1
-    bag_qty = sum(int(q) for q in data["bag"].values())
-    if data.get("autosell") or bag_qty >= BAG_MAX:
-        add_gold(user, FISH[kind]["sell"])
+    boost = rod["rare"] * bait["rare"] * weather["rare"]
+    rarity_i = _pick_rarity(data, zone, boost, rng, beginner)
+    if beginner and int(data.get("caught", 0)) == 4:
+        rarity_i = 1
+    pool = fd.zone_species(zone, fd.RARITIES[rarity_i][0])
+    kind = rng.choices(pool, weights=[FISH[k]["w"] for k in pool])[0]
+    sp = FISH[kind]
+    cm_lo, cm_hi = sp["cm"]
+    cm = round(rng.triangular(cm_lo, cm_hi, (cm_lo + cm_hi) / 2), 1)
+    size_factor = 0.75 + 0.85 * ((cm - cm_lo) / max(1, cm_hi - cm_lo))
+    shiny = rng.random() < fd.SHINY_RATE * bait["shiny"] * weather["shiny"]
+    value = max(1, int(round(sp["sell"] * size_factor
+                             * (5 if shiny else 1))))
+    # Combo: câu tiếp trong 2 phút thì chuỗi tăng, mỗi mốc 5 tặng
+    # bonus nhỏ có trần, không farm vô hạn.
+    if now - float(data.get("combo_at", 0)) <= 120:
+        data["combo"] = int(data.get("combo", 0)) + 1
     else:
-        data["bag"][kind] = int(data["bag"].get(kind, 0)) + 1
-    return kind, None
+        data["combo"] = 1
+    data["combo_at"] = now
+    combo_bonus = 0
+    if data["combo"] % 5 == 0:
+        combo_bonus = min(250, 25 * data["combo"])
+        add_gold(user, combo_bonus)
+    data["caught"] = int(data.get("caught", 0)) + 1
+    if beginner:
+        data["tutorial"] = int(data.get("tutorial", 0)) + 1
+    xp_gain = fd.RARITIES[rarity_i][2] + (20 if shiny else 0)
+    old_level = fish_level(int(data.get("xp", 0)))[0]
+    data["xp"] = int(data.get("xp", 0)) + xp_gain
+    new_level = fish_level(data["xp"])[0]
+    data["collection"][kind] = int(data["collection"].get(kind, 0)) + 1
+    is_new_species = data["collection"][kind] == 1
+    record = data["records"].get(kind)
+    is_record = record is None or cm > float(record.get("cm", 0))
+    if is_record:
+        data["records"][kind] = {"cm": cm, "value": value,
+                                 "shiny": bool(shiny)}
+    best = data.get("best")
+    if best is None or value > int(best.get("value", 0)):
+        data["best"] = {"kind": kind, "cm": cm, "value": value,
+                        "shiny": bool(shiny)}
+    if rarity_i >= 2:
+        data["pity_rare"] = 0
+    else:
+        data["pity_rare"] = int(data.get("pity_rare", 0)) + 1
+    if rarity_i >= 3:
+        data["pity_legend"] = 0
+    else:
+        data["pity_legend"] = int(data.get("pity_legend", 0)) + 1
+    # Tự bán theo bậc đã chọn; túi đầy thì bán luôn để không kẹt.
+    tier = data.get("autosell_tier", "all")
+    autosell = bool(data.get("autosell")) and (
+        tier == "all" or rarity_i <= fd.RARITY_INDEX.get(tier, 0))
+    bag_full = len(data["bag_items"]) >= BAG_MAX
+    sold = autosell or bag_full
+    golden_bonus = 0
+    if golden_event:
+        golden_bonus = fd.GOLDEN_BONUS
+        add_gold(user, golden_bonus)
+    if sold:
+        add_gold(user, value)
+        _quest_progress(data, now, "sell", value)
+    else:
+        data["bag_items"].append({"kind": kind, "cm": cm,
+                                  "shiny": bool(shiny), "value": value})
+        _sync_bag(data)
+    _quest_progress(data, now, "catch", 1)
+    if rarity_i >= 1:
+        _quest_progress(data, now, "rare", 1)
+    _quest_progress(data, now, "species", 1, kind)
+    _quest_progress(data, now, "combo", int(data["combo"]))
+    return {
+        "kind": kind, "cm": cm, "shiny": bool(shiny), "value": value,
+        "sold": sold, "bag_full": bag_full, "xp": xp_gain,
+        "level": new_level, "level_up": new_level > old_level,
+        "combo": int(data["combo"]), "combo_bonus": combo_bonus,
+        "golden_bonus": golden_bonus, "weather": weather,
+        "beginner": beginner, "is_new": is_new_species,
+        "is_record": is_record, "zone": zone, "bait": bait_key,
+        "collection": len(data["collection"]),
+    }, None
 
 
-def sell_fish(user: dict) -> int:
-    """Bán cá trong túi, né cá đã khóa (lock) như mẫu thật."""
+def catch_fish(user: dict, now: float, rng=None):
+    """Tương thích lệnh/test cũ: (loại cá, lỗi)."""
+    result, error = catch_fish_v2(user, now, rng)
+    return (result["kind"] if result else None), error
+
+
+def sell_fish(user: dict, kind: str | None = None,
+              max_rarity: str | None = None, now: float = 0) -> int:
+    """Bán cá trong túi, né cá khóa. Lọc theo loài hoặc bậc tối đa."""
     data = fish_of(user)
     locked = set(data.get("locked", []))
-    total = sum(FISH[k]["sell"] * int(q) for k, q in data["bag"].items()
-                if k in FISH and k not in locked)
-    data["bag"] = {k: q for k, q in data["bag"].items() if k in locked}
+    keep, total = [], 0
+    for item in data["bag_items"]:
+        k = item["kind"]
+        sellable = k not in locked and (kind is None or k == kind) and (
+            max_rarity is None
+            or fd.RARITY_INDEX[FISH[k]["rarity"]]
+            <= fd.RARITY_INDEX[max_rarity])
+        if sellable:
+            total += int(item.get("value", FISH[k]["sell"]))
+        else:
+            keep.append(item)
+    data["bag_items"] = keep
+    _sync_bag(data)
     if total:
         add_gold(user, total)
+        if now:
+            _quest_progress(data, now, "sell", total)
     return total
 
 
@@ -467,9 +805,10 @@ def army_add(user: dict, kind: str) -> str | None:
         return f"Trong túi không có {FISH[kind]['label']}."
     if len(data["army"]) >= 5:
         return "Đội cá đủ 5 con rồi, gỡ bớt bằng `iy army remove <cá>`."
-    data["bag"][kind] -= 1
-    if data["bag"][kind] <= 0:
-        del data["bag"][kind]
+    # Lấy con rẻ nhất của loài vào đội, giữ con to/shiny trong túi.
+    candidates = [i for i in data["bag_items"] if i["kind"] == kind]
+    data["bag_items"].remove(min(candidates, key=lambda i: i["value"]))
+    _sync_bag(data)
     data["army"].append(kind)
     return None
 
@@ -479,7 +818,9 @@ def army_remove(user: dict, kind: str) -> str | None:
     if kind not in data["army"]:
         return "Cá này không ở trong đội."
     data["army"].remove(kind)
-    data["bag"][kind] = int(data["bag"].get(kind, 0)) + 1
+    data["bag_items"].append({"kind": kind, "cm": FISH[kind]["cm"][0],
+                              "shiny": False, "value": FISH[kind]["sell"]})
+    _sync_bag(data)
     return None
 
 

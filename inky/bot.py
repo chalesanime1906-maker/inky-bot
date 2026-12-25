@@ -10,6 +10,7 @@ from .cogs_bingo import BINGO_DYNAMIC_ITEMS, Bingo
 from .cogs_gacha import GACHA_DYNAMIC_ITEMS, Gacha
 from .cogs_profile import PROFILE_DYNAMIC_ITEMS, Profile
 from .cogs_earn import EARN_DYNAMIC_ITEMS, Earn
+from .cogs_fishing import FISHING_DYNAMIC_ITEMS, Fishing
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_moderation import Moderation
 from .cogs_extra import Extra
@@ -38,6 +39,8 @@ HELP_RED = discord.Color.red()
 HELP_HEADINGS = {
     "minigame": "# 🎮 Các Game Minigame & Casino",
     "gacha": "# 🎰 Gacha Động Vật",
+    "cauca": "# 🎣 Câu Cá 320 Loài",
+    "santhu": "# 🦌 Săn Thú 180 Loài",
     "noitu": "# 🔮 Hướng dẫn chơi nối từ",
     "vua": "# 🔮 Vua Tiếng Việt",
     "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
@@ -83,6 +86,18 @@ HELP_CATEGORIES = [
      "Pity: 30 lượt không SSR+ thì lượt 31 chắc SSR+, 90 lượt không SSS thì lượt 91 chắc SSS\n"
      "Thẻ trùng đổi mảnh N5 R15 SR40 SSR120 UR350 SSS1000 • **`iygacha doi`** 300 mảnh = 1 lượt miễn phí\n"
      "**`iyzoo`** · `/zoo` · `iygacha zoo` — Bộ sưu tập phân trang/lọc rarity, chọn thú trưng bày hiện trong `iyme`"),
+    ("cauca", "Câu cá 320 loài", "5 khu câu, album, nhiệm vụ ngày",
+     "**`iyfish`** · `/fish` — Board câu cá: Câu ngay/Đổi khu/Túi cá/Album/Shop/Nhiệm vụ\n"
+     "Người mới tặng cần tre + 20 mồi, 5 lần đầu chắc chắn có cá, mồi miễn phí 10 cái/giờ\n"
+     "320 loài 5 khu: Ao Làng → Sông Quê → Bờ Biển → Biển Sâu → Đảo Thần Thoại, mở theo cấp câu cá\n"
+     "Cá SHINY giá x5 • pity 25 lần chắc Siêu hiếm+ • giờ vàng 18-20h cá hiếm dễ cắn\n"
+     "**`iyfish album <tên>`** tìm cá • **`iyfish bag`** túi cá • **`iycraft`** shop cần/mồi"),
+    ("santhu", "Săn thú 180 loài", "6 khu rừng, album, bẫy/mồi nhử",
+     "**`iyhunt`** · `/hunt` — Board săn thú: Đi săn/Đổi khu/Album/Shop bẫy/Nhiệm vụ\n"
+     "Người mới tặng bẫy gỗ + mồi nhử, lần đầu chắc chắn bắt được thú\n"
+     "180 loài 6 khu: Rừng Xanh → Đồng Cỏ → Núi Đá → Tuyết Trắng → Sa Mạc → Rừng Thần Thoại\n"
+     "Thú SHINY giá x5 • pity 20 lượt chắc Siêu hiếm+ • bắt xong chọn Bán ngay/Giữ trưng bày\n"
+     "**`iyhunt album <tên>`** tìm thú"),
     ("noitu", "Chơi nối từ", "Nối từ tiếng Việt kiếm Gold",
      "Vào kênh nối từ rồi gõ từ 2 tiếng nối tiếp tiếng cuối của từ trước.\n"
      "**Từ đúng +300 Gold** · **từ thắng** (không ai nối lại được) **tổng +1.600 Gold**\n"
@@ -107,8 +122,8 @@ HELP_CATEGORIES = [
      "**`/me`** · `iyme` — Hồ sơ: Gold, vé, thắng nối từ/Vua, chuỗi daily\n"
      "**`/give @user <số>`** · `iygive @user <số>` — Tặng Gold (vd `2k`; người nhận trần 100.000/ngày)\n"
      "**`/goldtop`** · `iygoldtop` — Bảng xếp hạng Gold\n"
-     "**`iywork`** · `/work` — Đi làm nhận 600-2.000 Gold (hồi 1 giờ)\n"
-     "**`iyhunt`** · `/hunt` — Săn thú bán 300-8.000, huyền thoại giá cao (hồi 30 phút)\n"
+     "**`iywork`** · `/work` — Chọn 1 trong 8 việc, cấp nghề tăng lương nhẹ, sự kiện tăng ca/nghỉ ngơi (hồi 1 giờ)\n"
+     "**`iyhunt`** · `/hunt` — Săn thú 180 loài, album/bẫy/nhiệm vụ (hồi 30 phút, mục Săn thú riêng)\n"
      "**`iydig`** · `/dig` — Đào đất tìm xu/đá quý/rương 200-6.000 (hồi 45 phút)\n"
      "**`iywheel`** · `/wheel` — Vòng quay miễn phí trúng tới 10.000 (hồi 12 giờ)\n"
      "**`iycrime`** · `/crime` — Phi vụ 65% ăn 1.500-5.000, bị bắt phạt (hồi 2 giờ)\n"
@@ -243,6 +258,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(games)
         await self.add_cog(mini)
         await self.add_cog(Earn(self))
+        await self.add_cog(Fishing(self))
         await self.add_cog(Banker(self))
         await self.add_cog(Bingo(self))
         await self.add_cog(Gacha(self))
@@ -287,7 +303,8 @@ class InkyBot(commands.Bot):
                                *BANKER_DYNAMIC_ITEMS,
                                *BINGO_DYNAMIC_ITEMS,
                                *GACHA_DYNAMIC_ITEMS,
-                               *PROFILE_DYNAMIC_ITEMS)
+                               *PROFILE_DYNAMIC_ITEMS,
+                               *FISHING_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
