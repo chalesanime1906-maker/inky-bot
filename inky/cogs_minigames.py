@@ -391,9 +391,10 @@ class Minigames(commands.Cog):
         user, amount = await self._take_bet(ctx, cuoc)
         if user is None:
             return
-        rank, suit = gl.hilo_draw()
+        deck = gl.hilo_deck()
+        rank, suit = gl.hilo_draw(deck=deck)
         game_id, game = self._new_game(
-            "hilo", ctx, amount, rank=rank, suit=suit,
+            "hilo", ctx, amount, rank=rank, suit=suit, deck=deck,
             prev_rank=None, prev_suit=None, mult=1.0, streak=0)
         msg = await ctx.send(view=HiloView(self, game_id, game))
         game["message_id"] = msg.id
@@ -425,13 +426,14 @@ class Minigames(commands.Cog):
             lines.append(f"Tiền thắng: `{game.get('payout', 0):,}`")
         else:
             lines.append(f"Rút tiền: `{gl.hilo_payout(game):,}`")
+            deck = gl.hilo_remaining(game)
             nxt = []
             for choice, label in (("cao", "Cao hơn"), ("thap", "Thấp hơn")):
-                step = gl.hilo_step_mult(game["rank"], choice)
-                nxt.append(f"{label} x{step:.2f}" if step
+                step = gl.hilo_step_mult(game["rank"], choice, deck)
+                nxt.append(f"{label} x{step:.3f}" if step
                            else f"{label} —")
             lines.append("Đoán đúng: " + " • ".join(nxt)
-                         + " • Bằng hạng là thua")
+                         + f" • Còn {len(deck)} lá, bằng là thua")
         return "\n".join(lines)
 
     async def hilo_guess(self, interaction, game_id, choice):
@@ -440,7 +442,8 @@ class Minigames(commands.Cog):
             game = self.store.get("mini_games", game_id)
             if not await self._guard(interaction, game, "hi-lo"):
                 return
-            if gl.hilo_prob(game["rank"], choice) <= 0:
+            if gl.hilo_prob(game["rank"], choice,
+                            gl.hilo_remaining(game)) <= 0:
                 return await self._ephemeral(
                     interaction, "Cửa này không có lá nào thắng được.")
             # Animation lật bài: úp bài -> lấp lánh -> mở lá mới.
@@ -2286,12 +2289,14 @@ class HiloView(BoardView):
         super().__init__(timeout=None)
         done = bool(game.get("done")) or disabled
         rank = game["rank"]
-        # Lá 2 không có cửa thấp, lá A không có cửa cao; chưa đoán đúng
-        # lượt nào (chuỗi 0) thì chưa rút được. Nút khóa tô xám hẳn
-        # (secondary) vì nút màu disabled trên mobile vẫn sáng như bấm
-        # được.
-        lock_cao = done or rank >= 14
-        lock_thap = done or rank <= 2
+        # Khóa cửa không còn lá thắng trong bộ bài còn lại (lá 2
+        # không có cửa thấp, lá A không có cửa cao, cuối bộ bài
+        # cũng vậy); chuỗi 0 chưa rút được. Nút khóa tô xám hẳn
+        # (secondary) vì nút màu disabled trên mobile vẫn sáng như
+        # bấm được.
+        deck = gl.hilo_remaining(game)
+        lock_cao = done or gl.hilo_prob(rank, "cao", deck) <= 0
+        lock_thap = done or gl.hilo_prob(rank, "thap", deck) <= 0
         lock_cash = done or not game.get("streak")
         grey = discord.ButtonStyle.secondary
         rows = [[

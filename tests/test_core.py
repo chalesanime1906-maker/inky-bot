@@ -856,18 +856,35 @@ def test_minigames_logic_crash_hilo_plinko_roulette_race_xocdia():
     assert abs(gl.crash_mult(0.5) - 1.03) < 1e-9
     assert gl.crash_mult(5) < 1.4  # 5s mới ~1.34x, bấm rút kịp
     assert gl.crash_payout(1000, 2.5) == 2500
-    # Hi-Lo: xác suất + hệ số bước 0.94/prob, A không cao hơn được
-    assert gl.hilo_prob(14, "cao") == 0 and gl.hilo_prob(2, "thap") == 0
-    assert abs(gl.hilo_prob(7, "cao") - 7 / 13) < 1e-9
-    assert abs(gl.hilo_step_mult(7, "cao") - 0.94 * 13 / 7) < 1e-9
+    # Hi-Lo bộ bài thật 52 lá: lá đã ra không ra lại, xác suất
+    # theo lá còn lại (thấy một lá 2: cao 48/51, bằng 3/51).
+    deck = gl.hilo_deck(_r.Random(7))
+    assert len(deck) == 52
+    assert len({(r, s_) for r, s_ in deck}) == 52
+    drawn = [gl.hilo_draw(_r.Random(i), deck) for i in range(52)]
+    assert len(set(drawn)) == 52 and deck == []
     game = {"bet": 1000, "rank": 2, "suit": "♠", "mult": 1.0,
-            "streak": 0, "done": False}
+            "streak": 0, "done": False, "prev_rank": None}
+    remaining = gl.hilo_remaining(game)
+    assert len(remaining) == 51
+    assert [2, "♠"] not in remaining
+    assert abs(gl.hilo_prob(2, "cao", remaining) - 48 / 51) < 1e-9
+    assert abs(gl.hilo_step_mult(2, "cao", remaining)
+               - 0.94 * 51 / 48) < 1e-9
+    assert gl.hilo_prob(2, "thap", remaining) == 0
     class _R:
         def choice(self, seq):
-            return seq[-1] if seq[0] == 2 else "♥"
+            return [14, "♣"]
     assert gl.hilo_guess(game, "cao", _R()) is True
     assert game["rank"] == 14 and game["streak"] == 1
-    assert gl.hilo_payout(game) == int(1000 * 0.94 * 13 / 12)
+    assert len(game["deck"]) == 50 and [14, "♣"] not in game["deck"]
+    assert gl.hilo_payout(game) == int(1000 * 0.94 * 51 / 48)
+    # Ván cũ không deck: loại cả lá hiện tại lẫn lá trước.
+    old_game = {"rank": 2, "suit": "♥", "prev_rank": 10,
+                "prev_suit": "♠"}
+    old_deck = gl.hilo_remaining(old_game)
+    assert len(old_deck) == 50
+    assert [2, "♥"] not in old_deck and [10, "♠"] not in old_deck
     # Plinko: bảng hệ số spec, ô giữa 0.4x, rìa 5.6x
     assert gl.PLINKO_MULTS == (5.6, 2.1, 1.1, 0.6, 0.4, 0.6, 1.1, 2.1, 5.6)
     assert gl.plinko_payout(1000, 0) == 5600

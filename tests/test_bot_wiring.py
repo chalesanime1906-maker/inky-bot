@@ -2876,22 +2876,21 @@ def test_minigames_hilo_flip_animation_and_cashout():
     bot, cog, edits, sent, interaction, seed, put_game, _time = \
         _mini_harness()
     seed(42)
-    put_game("b11001", "hilo", rank=2, suit="♠", prev_rank=None,
-             prev_suit=None, mult=1.0, streak=0)
-    real_draw = cm.gl.hilo_draw
-    cm.gl.hilo_draw = lambda rng=None: (10, "♥")
-    try:
-        other = interaction(99)
-        asyncio.run(cog.hilo_guess(other, "b11001", "cao"))
-        assert other._state["ephemeral"]
-        asyncio.run(cog.hilo_guess(interaction(42), "b11001", "cao"))
-    finally:
-        cm.gl.hilo_draw = real_draw
+    # Deck còn đúng 10♥: rút bài thật không hoàn lại, chắc chắn mở
+    # lá đó; hệ số bước 0.94/1.0 theo lá còn lại.
+    put_game("b11001", "hilo", rank=2, suit="♠", deck=[[10, "♥"]],
+             prev_rank=None, prev_suit=None, mult=1.0, streak=0)
+    other = interaction(99)
+    asyncio.run(cog.hilo_guess(other, "b11001", "cao"))
+    assert other._state["ephemeral"]
+    asyncio.run(cog.hilo_guess(interaction(42), "b11001", "cao"))
     # Animation lật bài: khung úp 🂠 trước, khung mở 10♥ sau
     assert any("🂠" in e for e in edits)
     assert "10♥" in edits[-1] and "Chuỗi: `1`" in edits[-1]
     game = bot.store.get("mini_games", "b11001")
-    assert game["streak"] == 1 and game["mult"] > 1.0
+    assert game["streak"] == 1 and game["deck"] == []
+    assert abs(game["mult"] - 0.94) < 1e-9
+    assert "Còn 0 lá" in edits[-1]
     asyncio.run(cog.hilo_cashout(interaction(42), "b11001"))
     assert nk.gold_of(bot.store.user(42)) == 100_000 + \
         int(1000 * game["mult"])

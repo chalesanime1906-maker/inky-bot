@@ -96,7 +96,7 @@ HELP_CATEGORIES = [
      "**`iyanxin @user gold/ticket <số>`** — Xin $/ticket, chờ người kia đồng ý\n"
      "**`iymines <cược> [bom]`** · `/mines` — Dò mìn 3x3, mở ô tránh bom, rút tiền bất cứ lúc nào\n"
      "**`iycrash <cược>`** · `/crash` — Hệ số tăng dần, rút tiền trước khi nổ {em:yan18_boom}\n"
-     "**`iyhilo <cược>`** · `/hilo` — Đoán lá sau cao/thấp hơn, chuỗi càng dài hệ số càng cao\n"
+     "**`iyhilo <cược>`** · `/hilo` — Đoán lá sau cao/thấp hơn, bộ bài 52 lá không ra lại lá cũ, bằng hạng là thua\n"
      "**`iyplinko <cược>`** · `/plinko` — Thả bóng qua 8 hàng đinh, ô cuối tới x5.6\n"
      "**`iyroulette <cược> <đỏ/đen/xanh/số>`** · `/roulette` — Đỏ/đen x2, xanh x14, số x36\n"
      "**`iyduathu [cược/con] [1-6...]`** · `/duathu` — Trường đua chung cả kênh: `iyduathu` mở trường 30 giây, mọi người vào vé nhiều con vd `iyduathu 1000 3 5` (1.000 $/con) hoặc bấm thú trên board, vé thắng x4.5 {em:yan18_horse}{em:yan19_rabbit}{em:yan25_rua}{em:yan25_cao}{em:yan29_gau_truc}{em:yan25_ech}\n"

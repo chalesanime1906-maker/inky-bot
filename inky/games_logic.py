@@ -1589,8 +1589,10 @@ def crash_payout(bet: int, mult: float) -> int:
     return int(bet * mult)
 
 
-# Hi-Lo: bài 2..14 (J/Q/K/A), rút lá mới đều 13 hạng, bằng hạng là
-# thua. Đoán đúng hệ số nhân 0.94 / xác suất thắng của cửa đó.
+# Hi-Lo: một bộ bài thật 52 lá cho mỗi ván, lá đã ra không ra lại.
+# Xác suất/hệ số tính theo lá còn lại trong bộ (thấy một lá 2 thì
+# bằng hạng còn 3/51, không phải 1/13 như random hạng độc lập).
+# Bằng hạng là thua; đoán đúng hệ số nhân 0.94 / xác suất thắng.
 HILO_RANKS = tuple(range(2, 15))
 HILO_SUITS = ("♠", "♥", "♦", "♣")
 HILO_RANK_LABELS = {11: "J", 12: "Q", 13: "K", 14: "A"}
@@ -1600,28 +1602,70 @@ def hilo_label(rank: int, suit: str) -> str:
     return f"{HILO_RANK_LABELS.get(rank, rank)}{suit}"
 
 
-def hilo_prob(rank: int, choice: str) -> float:
-    """Xác suất lá sau cao/thấp hơn hẳn ``rank`` (bằng là thua)."""
+def hilo_deck(rng=None) -> list:
+    """Bộ 52 lá đã xáo, mỗi lá [rank, suit] (lưu JSON được)."""
+    deck = [[rank, suit] for rank in HILO_RANKS
+            for suit in HILO_SUITS]
+    (rng or random).shuffle(deck)
+    return deck
+
+
+def hilo_remaining(game: dict) -> list:
+    """Lá còn lại của ván. Ván cũ chưa có deck (trước bản 52 lá)
+    thì dựng bộ còn lại loại lá hiện tại + lá trước, từ đó không
+    trùng lá nữa."""
+    deck = game.get("deck")
+    if deck is None:
+        seen = {(int(game["rank"]), game["suit"])}
+        if game.get("prev_rank"):
+            seen.add((int(game["prev_rank"]), game["prev_suit"]))
+        deck = [[rank, suit] for rank in HILO_RANKS
+                for suit in HILO_SUITS
+                if (rank, suit) not in seen]
+        game["deck"] = deck
+    return deck
+
+
+def hilo_prob(rank: int, choice: str, deck=None) -> float:
+    """Xác suất lá sau cao/thấp hơn hẳn ``rank`` (bằng là thua).
+    Có deck thì tính theo lá còn lại; không deck là công thức
+    cũ /13 chỉ còn cho tương thích/test."""
+    if deck is None:
+        if choice == "cao":
+            return (14 - rank) / 13
+        return (rank - 2) / 13
+    if not deck:
+        return 0.0
     if choice == "cao":
-        return (14 - rank) / 13
-    return (rank - 2) / 13
+        wins = sum(1 for card in deck if int(card[0]) > rank)
+    else:
+        wins = sum(1 for card in deck if int(card[0]) < rank)
+    return wins / len(deck)
 
 
-def hilo_step_mult(rank: int, choice: str) -> float:
-    prob = hilo_prob(rank, choice)
+def hilo_step_mult(rank: int, choice: str, deck=None) -> float:
+    prob = hilo_prob(rank, choice, deck)
     return MINI_HOUSE_EDGE / prob if prob > 0 else 0.0
 
 
-def hilo_draw(rng=None) -> tuple[int, str]:
+def hilo_draw(rng=None, deck=None) -> tuple[int, str]:
+    """Rút một lá khỏi deck (không hoàn lại). Không deck thì
+    random hạng độc lập kiểu cũ, chỉ dùng tương thích."""
     rng = rng or random
+    if deck is not None:
+        card = rng.choice(deck)
+        deck.remove(card)
+        return int(card[0]), card[1]
     return rng.choice(HILO_RANKS), rng.choice(HILO_SUITS)
 
 
 def hilo_guess(game: dict, choice: str, rng=None) -> bool:
-    """Đoán một lượt, sửa game tại chỗ. Đúng: hệ số nhân dồn, lá mới
-    thành lá hiện tại. Sai/bằng: done, payout 0."""
-    rank, suit = hilo_draw(rng)
-    old = game["rank"]
+    """Đoán một lượt, sửa game tại chỗ. Hệ số tính theo bộ bài
+    còn lại TRƯỚC khi rút; đúng nhân dồn, sai/bằng mất cược."""
+    deck = hilo_remaining(game)
+    old = int(game["rank"])
+    step = hilo_step_mult(old, choice, deck)
+    rank, suit = hilo_draw(rng, deck)
     won = rank > old if choice == "cao" else rank < old
     game["prev_rank"], game["prev_suit"] = old, game["suit"]
     game["rank"], game["suit"] = rank, suit
@@ -1630,7 +1674,7 @@ def hilo_guess(game: dict, choice: str, rng=None) -> bool:
         game["result"] = "lose"
         game["payout"] = 0
         return False
-    game["mult"] = min(500.0, game["mult"] * hilo_step_mult(old, choice))
+    game["mult"] = min(500.0, game["mult"] * step)
     game["streak"] += 1
     return True
 
