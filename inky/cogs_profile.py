@@ -654,8 +654,12 @@ class Profile(commands.Cog):
             member = interaction.user
             if target and guild is not None:
                 member = guild.get_member(int(target)) or member
+            # pet_view trả (view, file thẻ pet) — phải tách ra,
+            # truyền nguyên tuple vào view= là TypeError (lỗi thật
+            # trên console Pika 2026-12-25 21:49).
+            view, file = pet_cog.pet_view(member, guild)
             return await interaction.followup.send(
-                view=pet_cog.pet_view(member, guild), ephemeral=True)
+                view=view, file=file, ephemeral=True)
         if action == "shop":
             pet_cog = self.bot.get_cog("PetLife")
             if pet_cog is None:

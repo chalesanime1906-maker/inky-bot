@@ -145,3 +145,37 @@ def test_titles_and_accent_by_rarity():
     state["featured"] = "meothantai"        # SSR
     assert profile_accent(user) == RARITY_COLORS["SSR"]
     assert isinstance(profile_accent({"gold": 0}), discord.Color)
+
+
+def test_profile_pet_button_unpacks_view_and_file():
+    """Regression console Pika 2026-12-25: pet_view trả (view, file),
+    nút Pet của iyme truyền nguyên tuple vào view= gây TypeError."""
+    import asyncio
+    store = MemoryStore()
+    sentinel_view, sentinel_file = object(), object()
+    pet_cog = SimpleNamespace(
+        pet_view=lambda member, guild: (sentinel_view, sentinel_file))
+    bot = SimpleNamespace(
+        store=store,
+        get_cog=lambda name: pet_cog if name == "PetLife" else None)
+    cog = Profile(bot)
+    sent = {}
+
+    class Resp:
+        def is_done(self):
+            return False
+
+        async def defer(self, ephemeral=False):
+            sent["deferred"] = ephemeral
+
+    class Followup:
+        async def send(self, *args, **kwargs):
+            sent.update(kwargs)
+
+    interaction = SimpleNamespace(
+        guild=None, user=_member(7), response=Resp(),
+        followup=Followup())
+    asyncio.run(cog.button(interaction, "pet"))
+    assert sent["view"] is sentinel_view
+    assert sent["file"] is sentinel_file
+    assert sent["ephemeral"] is True
