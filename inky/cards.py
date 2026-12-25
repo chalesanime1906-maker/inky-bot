@@ -579,6 +579,125 @@ def _bj_pill(d, x, cy, text, fill, ink=(255, 255, 255), s=2):
     return x + w
 
 
+# Icon banner kết quả: asset emoji sẵn có, lấy frame đẹp nhất của GIF
+# (pháo giấy frame đầu còn là quả trứng, phải lấy frame giữa mới bung).
+_BJ_BANNER_ICONS = {
+    "yan21_trophy": 0.0, "yan21_confetti": 0.5, "yan21_crown": 0.0,
+    "yan10_cross": 0.0, "yan18_boom": 0.35,
+}
+
+
+@functools.lru_cache(maxsize=16)
+def _bj_icon(name, size):
+    for ext in ("gif", "png"):
+        path = Path(__file__).parent / "assets" / "emoji" / f"{name}.{ext}"
+        if path.exists():
+            break
+    else:
+        return None
+    try:
+        im = Image.open(path)
+        frames = getattr(im, "n_frames", 1)
+        if frames > 1:
+            im.seek(min(frames - 1,
+                        int(frames * _BJ_BANNER_ICONS.get(name, 0))))
+        im = im.convert("RGBA")
+    except Exception:
+        return None
+    im.thumbnail((size, size), Image.LANCZOS)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.alpha_composite(im, ((size - im.width) // 2,
+                                (size - im.height) // 2))
+    return canvas
+
+
+def _bj_scale_icon(d, cx, cy, r, ink, s):
+    """Cân thăng bằng vẽ tay cho banner hòa: trụ, đòn ngang, hai đĩa."""
+    w = max(2, int(3 * s))
+    d.line([(cx * s, (cy - r) * s), (cx * s, (cy + r * 0.72) * s)],
+           fill=ink, width=w)
+    d.line([((cx - r) * s, (cy - r * 0.72) * s),
+            ((cx + r) * s, (cy - r * 0.72) * s)], fill=ink, width=w)
+    d.ellipse([(cx - 4) * s, (cy - r - 4) * s, (cx + 4) * s,
+               (cy - r + 4) * s], fill=ink)
+    for side in (-1, 1):
+        px = cx + side * r
+        d.line([(px * s, (cy - r * 0.72) * s),
+                ((px - r * 0.42) * s, (cy + r * 0.28) * s)],
+               fill=ink, width=max(2, int(2 * s)))
+        d.line([(px * s, (cy - r * 0.72) * s),
+                ((px + r * 0.42) * s, (cy + r * 0.28) * s)],
+               fill=ink, width=max(2, int(2 * s)))
+        d.pieslice([(px - r * 0.52) * s, (cy - r * 0.28) * s,
+                    (px + r * 0.52) * s, (cy + r * 0.82) * s],
+                   start=15, end=165, fill=ink)
+    d.line([((cx - r * 0.55) * s, (cy + r * 0.9) * s),
+            ((cx + r * 0.55) * s, (cy + r * 0.9) * s)],
+           fill=ink, width=w)
+
+
+def _bj_banner(img, cy, text, top, bottom, ink, icons, s=2):
+    """Pill kết quả vừa nội dung căn giữa: icon tròn hai bên + chữ lớn.
+
+    Chiều cao pill tính từ bbox chữ thật (gồm dấu tiếng Việt) cộng
+    padding đều hai phía nên dấu Ắ/ẮC không sát hay bị cắt mép.
+    """
+    font = _font(40 * s, True)
+    probe = ImageDraw.Draw(img)
+    box = probe.textbbox((0, 0), text, font=font)
+    text_w, text_h = (box[2] - box[0]) / s, (box[3] - box[1]) / s
+    icon_d, gap, pad_x = 48, 14, 20
+    pill_w = pad_x * 2 + icon_d * 2 + gap * 2 + text_w
+    pill_h = max(66, text_h + 20)
+    x0, y0 = (_BJ_W - pill_w) / 2, cy - pill_h / 2
+    x1, y1 = x0 + pill_w, y0 + pill_h
+    # Glow màu + bóng đổ dưới pill.
+    glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.rounded_rectangle([(x0 - 3) * s, (y0 - 1) * s, (x1 + 3) * s,
+                          (y1 + 5) * s], radius=(pill_h / 2 + 3) * s,
+                         fill=bottom + (150,))
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(7 * s)))
+    # Thân pill gradient dọc, bo tròn hết cỡ, viền sáng + vệt bóng trên.
+    body = Image.new("RGBA", (int(pill_w * s), int(pill_h * s)),
+                     (0, 0, 0, 0))
+    bd = ImageDraw.Draw(body)
+    for yy in range(body.height):
+        t = yy / max(1, body.height - 1)
+        bd.line([(0, yy), (body.width, yy)], fill=tuple(
+            int(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
+    mask = Image.new("L", body.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, body.width - 1, body.height - 1],
+        radius=body.height / 2, fill=255)
+    body.putalpha(mask)
+    img.alpha_composite(body, (int(x0 * s), int(y0 * s)))
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rounded_rectangle([x0 * s, y0 * s, x1 * s, y1 * s],
+                        radius=pill_h / 2 * s,
+                        outline=(255, 255, 255, 215), width=2 * s)
+    # Icon hai bên trong vòng tròn sáng để nổi trên mọi màu pill.
+    for i, name in enumerate(icons):
+        cx = x0 + pad_x + icon_d / 2 + i * (icon_d + gap * 2 + text_w)
+        d.ellipse([(cx - icon_d / 2) * s, (cy - icon_d / 2) * s,
+                   (cx + icon_d / 2) * s, (cy + icon_d / 2) * s],
+                  fill=(255, 248, 252, 242),
+                  outline=(255, 255, 255, 255), width=2 * s)
+        if name == "scale":
+            _bj_scale_icon(d, cx, cy, 15, (90, 70, 130, 255), s)
+        else:
+            icon = _bj_icon(name, int(40 * s))
+            if icon is not None:
+                img.alpha_composite(
+                    icon, (int((cx - 20) * s), int((cy - 20) * s)))
+    d = ImageDraw.Draw(img, "RGBA")
+    # Chữ căn theo bbox thật, bóng nhẹ cho nổi.
+    tx = _BJ_W / 2 * s - (box[2] - box[0]) / 2 - box[0]
+    ty = cy * s - (box[3] - box[1]) / 2 - box[1]
+    d.text((tx, ty + 2 * s), text, font=font, fill=(0, 0, 0, 70))
+    d.text((tx, ty), text, font=font, fill=ink)
+
+
 @functools.lru_cache(maxsize=96)
 def _render_bj_cached(dealer_key, player_key, name, reveal, outcome,
                       highlight, avatar) -> bytes:
@@ -665,19 +784,23 @@ def _render_bj_cached(dealer_key, player_key, name, reveal, outcome,
     _bj_row(img, player, 360, highlight_last=highlight == "player", s=s)
     # Banner dưới: đang chơi = luật trả gọn; xong = kết quả to rõ.
     d = ImageDraw.Draw(img, "RGBA")
+    # (chữ, gradient trên, gradient dưới, màu chữ, icon trái/phải)
     banners = {
-        "blackjack": ("BLACKJACK!", _BJ_GOLD, (70, 45, 0)),
-        "win": ("THẮNG!", (34, 160, 90), (255, 255, 255)),
-        "push": ("HÒA", (100, 116, 139), (255, 255, 255)),
+        "blackjack": ("BLACKJACK!", (253, 224, 71), (217, 164, 20),
+                      (70, 45, 0), ("yan21_crown", "yan21_trophy")),
+        "win": ("THẮNG!", (52, 211, 130), (16, 140, 78),
+                (255, 255, 255), ("yan21_trophy", "yan21_confetti")),
+        "push": ("HÒA", (148, 163, 196), (92, 108, 140),
+                 (255, 255, 255), ("scale", "scale")),
         "lose": ("QUẮC! THUA" if p_total > 21 else "THUA",
-                 (190, 30, 55), (255, 255, 255)),
+                 (244, 84, 110), (178, 24, 52), (255, 255, 255),
+                 ("yan18_boom", "yan10_cross") if p_total > 21
+                 else ("yan10_cross", "yan10_cross")),
     }
     if outcome in banners:
-        text, fill, ink = banners[outcome]
-        d.rounded_rectangle([150 * s, 540 * s, (_BJ_W - 150) * s,
-                             604 * s], radius=32 * s, fill=fill)
-        _center_text(d, _BJ_W / 2 * s, 572 * s, text,
-                     _font(40 * s, True), ink)
+        text, top, bottom, ink, icons = banners[outcome]
+        _bj_banner(img, 571, text, top, bottom, ink, icons, s=s)
+        d = ImageDraw.Draw(img, "RGBA")
     else:
         _center_text(d, _BJ_W / 2 * s, 572 * s,
                      "Thắng x2  •  Blackjack x2.5  •  Hòa hoàn cược",
