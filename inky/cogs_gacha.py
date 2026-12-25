@@ -912,14 +912,22 @@ class Gacha(commands.Cog):
                 lines.append(
                     f"{self.animal_emoji(slug, guild)} **{name}** "
                     f"[{rarity}] x{count}")
-            elif rarity == "SSS" and not query:
-                # SSS bí ẩn ở danh sách, nhưng tìm theo tên vẫn ra tên.
-                lines.append(
-                    f"{self.em('yan20_ripe', guild)} **???** "
-                    f"[SSS] chưa có")
+            elif rarity == "SSS":
+                # SSS chưa có giữ bí ẩn ??? (tìm theo tên vẫn ra
+                # tên ở dòng dưới), không lộ emoji riêng.
+                if query:
+                    lines.append(
+                        f"{self.em('yan20_ripe', guild)} **???** "
+                        f"{name} [SSS] chưa có")
+                else:
+                    lines.append(
+                        f"{self.em('yan20_ripe', guild)} **???** "
+                        f"[SSS] chưa có")
             else:
+                # Chưa sở hữu vẫn hiện emoji riêng của loài cho
+                # dễ nhận diện/săn, không icon sao chung.
                 lines.append(
-                    f"{self.em('yan20_ripe', guild)} {name} "
+                    f"{self.animal_emoji(slug, guild)} {name} "
                     f"[{rarity}] chưa có")
         rows = [[
             ZooButton(author.id, filt, max(0, page - 1), "Trước",

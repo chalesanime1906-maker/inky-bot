@@ -194,10 +194,28 @@ def test_zoo_pagination_filter_progress_featured():
     text = view.children[0].children[0].content
     assert "Trang **1/1**" in text
     assert "???** [SSS] chưa có" in text
-    # Tìm theo tên ra cả con chưa sở hữu, hiện tên thật.
+    # Tìm theo tên ra cả con chưa sở hữu, hiện tên thật + emoji
+    # RIÊNG của loài (yan30_kangaroo), không icon sao yan20_ripe.
+    from inky.cogs_neko import Emoji
+    _emoji = Emoji(cog.bot)
+    cog.bot.get_cog = lambda name: SimpleNamespace(emoji=_emoji)
+    cog.emoji.app["yan30_kangaroo"] = "<:yan30_kangaroo:123>"
+    cog.emoji.app["yan20_ripe"] = "<:yan20_ripe:456>"
     view = cog.zoo_view(_author(), "all", 0, query="kangaroo")
     text = view.children[0].children[0].content
     assert "Kangaroo" in text and "chưa có" in text
+    kang_line = [l for l in text.splitlines()
+                 if "Kangaroo [R]" in l][0]
+    assert "<:yan30_kangaroo:123>" in kang_line
+    assert "yan20_ripe" not in kang_line
+    # SSS chưa có vẫn bí ẩn ??? kể cả tìm theo tên, không lộ emoji.
+    sss_slug = [s for s in BY_RARITY["SSS"]
+                if s not in state["collection"]][0]
+    cog.emoji.app[gacha_data.emoji_name(sss_slug)] = "<:sss:789>"
+    view = cog.zoo_view(_author(), "all", 0,
+                        query=ANIMAL[sss_slug][0])
+    text = view.children[0].children[0].content
+    assert "???**" in text and "<:sss:789>" not in text
     # Trang cuối lọc all không vượt: 200 con / 8 = 25 trang.
     view = cog.zoo_view(_author(), "all", 99)
     text = view.children[0].children[0].content
