@@ -1,4 +1,4 @@
-"""Restart không ăn giờ cược + help QR cache bền/fetch học URL."""
+"""Restart không ăn giờ cược + help QR attachment/precompute."""
 import asyncio
 import time
 from types import SimpleNamespace
@@ -110,128 +110,22 @@ class _Resp:
         self.events.append("defer")
 
 
-def test_help_qr_cache_fetch_after_edit_and_persistent_store():
-    # Edit resource + original_response đều không candidate:
-    # learn nền fetch_message tin thật, URL nằm trong component
-    # MediaGallery (attachments rỗng), ghi bền store; lần hai
-    # cdn-cache, restart (xóa cache bộ nhớ) vẫn dùng store.
+
+def test_help_qr_attachment_ignores_store_cache():
+    # Cache URL Discord cũ trong store không được dùng nữa:
+    # HelpView mới luôn attachment PNG nén + file upload.
     store = MemoryStore()
-    botmod._DONATE_CDN.update(url=None, expires=0.0)
-    url = ("https://cdn.discordapp.com/attachments/1/2/"
-           f"donate_card.png?ex={int(time.time()) + 3600:x}&hm=x")
-    media = SimpleNamespace(url=url, proxy_url=None)
-    fetched = SimpleNamespace(
-        attachments=[],
-        components=[SimpleNamespace(children=[SimpleNamespace(
-            items=[SimpleNamespace(media=media)])])])
-    events = []
-
-    class Resp:
-        def is_done(self):
-            return any(isinstance(e, tuple) for e in events)
-
-        async def edit_message(self, **kwargs):
-            events.append(("edit", kwargs.get("attachments")))
-            return SimpleNamespace(resource=SimpleNamespace(
-                attachments=[], components=[]))
-
-    async def original_response():
-        return SimpleNamespace(attachments=[], components=[])
-
-    async def fetch_message(mid):
-        events.append(("fetch", mid))
-        return fetched
-
-    def make_inter():
-        return SimpleNamespace(
-            data={"values": ["home"]}, response=Resp(),
-            message=SimpleNamespace(
-                id=777, attachments=[], components=[],
-                flags=SimpleNamespace(
-                    is_components_v2=lambda: True)),
-            channel=SimpleNamespace(fetch_message=fetch_message),
-            original_response=original_response,
-            followup=SimpleNamespace(
-                send=lambda *a, **k: asyncio.sleep(0)))
-
-    async def run_once(view):
-        await view.items[0].callback(make_inter())
-        if botmod._DONATE_LEARN_TASKS:
-            await asyncio.gather(*botmod._DONATE_LEARN_TASKS)
-
-    try:
-        view = HelpView(store=store)
-        assert view.donate_files  # chưa cache: upload lần đầu
-        assert view.donate_cache_reason == "store-empty"
-        asyncio.run(run_once(view))
-        assert ("fetch", 777) in events
-        assert botmod._DONATE_CDN["url"] == url
-        assert store.get("meta", "donate_cdn")["url"] == url
-        assert botmod._DONATE_DIAG["learn"].startswith(
-            "learned:component:")
-        # Quay home lần hai: cdn-cache, edit không kèm file và
-        # không fetch thêm.
-        events.clear()
-        asyncio.run(run_once(view))
-        assert events == [("edit", None)], events
-        # Restart: mất cache bộ nhớ, HelpView mới đọc cache bền,
-        # callback home vẫn cdn-cache một edit.
-        botmod._DONATE_CDN.update(url=None, expires=0.0)
-        view2 = HelpView(store=store)
-        assert view2.donate_files == []
-        assert view2.donate_cache_reason.startswith("store-fresh")
-        assert url in str(view2.to_components())
-        events.clear()
-        asyncio.run(run_once(view2))
-        assert events == [("edit", None)], events
-    finally:
-        botmod._DONATE_CDN.update(url=None, expires=0.0)
-
-
-def test_donate_cache_diag_miss_reasons():
-    # Log diag phải phân biệt store trống / hết hạn / filename
-    # lạ / URL chưa resolve, không còn miss im lặng.
-    store = MemoryStore()
-    botmod._DONATE_CDN.update(url=None, expires=0.0)
-    try:
-        _image, files, reason = botmod.donate_image_with_reason(store)
-        assert files and reason == "store-empty"
-        store.put("meta", "donate_cdn",
-                  {"url": "https://cdn.discordapp.com/a/"
-                          "donate_card.png?ex=1",
-                   "expires": time.time() - 30})
-        _image, files, reason = botmod.donate_image_with_reason(store)
-        assert files and reason.startswith("store-expired:left=-")
-        # Attachment tên lạ: không học, diag filename-mismatch.
-        assert not botmod._remember_donate_url(SimpleNamespace(
-            attachments=[SimpleNamespace(
-                filename="anh-la.png",
-                url="https://cdn.discordapp.com/a/anh-la.png?ex="
-                    f"{int(time.time()) + 3600:x}")],
-            components=[]))
-        assert botmod._DONATE_DIAG["learn"].startswith(
-            "filename-mismatch:anh-la.png")
-        # Component attachment:// chưa resolve: diag unresolved.
-        assert not botmod._remember_donate_url(SimpleNamespace(
-            attachments=[],
-            components=[SimpleNamespace(items=[SimpleNamespace(
-                media=SimpleNamespace(
-                    url="attachment://donate_card.png",
-                    proxy_url=None))])]))
-        assert botmod._DONATE_DIAG["learn"].startswith(
-            "unresolved:component:donate_card.png")
-        # Component Discord đổi tên file vẫn học (media duy nhất
-        # trong board help là thẻ QR), diag ghi tên thật.
-        url = ("https://media.discordapp.net/attachments/1/2/"
-               f"image.png?ex={int(time.time()) + 3600:x}")
-        assert botmod._remember_donate_url(SimpleNamespace(
-            attachments=[],
-            components=[SimpleNamespace(items=[SimpleNamespace(
-                media=SimpleNamespace(url=url, proxy_url=None))])]))
-        assert botmod._DONATE_DIAG["learn"].startswith(
-            "learned:component:image.png")
-    finally:
-        botmod._DONATE_CDN.update(url=None, expires=0.0)
+    store.put("meta", "donate_cdn",
+              {"url": "https://media.discordapp.net/x/image.png",
+               "expires": time.time() + 3600})
+    view = HelpView(store=store)
+    assert view.donate_source == "upload-attachment"
+    assert [f.filename for f in view.donate_files] == [
+        "donate_card_640.png"]
+    payload = str(view.to_components())
+    assert "attachment://donate_card_640.png" in payload
+    assert "media.discordapp.net" not in payload
+    assert "raw.githubusercontent.com" not in payload
 
 
 def test_help_category_embed_precomputed_cache():

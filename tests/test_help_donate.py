@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 from PIL import Image
 
-from inky.bot import DONATE_CARD, HelpView, donate_embed, help_home_embed
+from inky.bot import (DONATE_CARD, DONATE_CARD_UPLOAD, HelpView,
+                      donate_embed, help_home_embed)
 
 
 def _texts(view):
@@ -44,9 +45,6 @@ class _Resp:
 def _run(select, inter):
     async def main():
         await select.callback(inter)
-        import inky.bot as botmod
-        if botmod._DONATE_LEARN_TASKS:
-            await asyncio.gather(*botmod._DONATE_LEARN_TASKS)
     asyncio.run(main())
 
 
@@ -57,7 +55,7 @@ def _interaction(events, value):
         message=SimpleNamespace(
             id=777,
             attachments=[SimpleNamespace(
-                filename="donate_card.png", url="")],
+                filename="donate_card_640.png", url="")],
             components=[]),
         followup=SimpleNamespace(
             send=lambda *a, **k: asyncio.sleep(0)))
@@ -78,7 +76,8 @@ def test_help_home_qr_under_donate_before_select():
     assert "Chưa mở donate" not in text
     gallery = [c for c in view.to_components()[0]["components"]
                if c["type"] == 12][0]
-    assert "donate_card.png" in str(gallery)
+    assert gallery["items"][0]["media"]["url"] == \
+        "attachment://donate_card_640.png"
     select = view.items[0]
     assert select.options[0].value == "home"
     assert "Donate" in select.options[0].label
@@ -94,12 +93,13 @@ def test_help_select_one_edit_request_and_attachment_switch():
     assert len(events) == 1
     assert events[0][0] == "edit" and events[0][1] == []
     assert "Hướng dẫn kiếm Đô" in events[0][2]
-    # Quay lại trang chính: gắn lại đúng file thẻ QR.
+    # Quay lại trang chính: upload lại attachment thẻ QR nén
+    # trong cùng một request edit, không external/cache URL.
     events = []
     _run(select, _interaction(events, "home"))
     assert len(events) == 1
     files = events[0][1]
-    assert len(files) == 1 and files[0].filename == "donate_card.png"
+    assert len(files) == 1 and files[0].filename == "donate_card_640.png"
     assert "Hướng dẫn sử dụng BOT" in events[0][2]
     assert 12 in _kinds(view)
 
@@ -120,6 +120,14 @@ def test_donate_board_and_card_asset_qr_pixels():
     assert DONATE_CARD.exists()
     card = Image.open(DONATE_CARD)
     assert card.size == (900, 1180)
+    # Bản upload nén: 640x839 palette PNG, nhẹ hơn 1/3 thẻ gốc.
+    # Decode QR payload giống hệt ở 640px và thu 320px đã verify
+    # bằng zxing khi tạo asset (không thêm dependency test).
+    upload = Image.open(DONATE_CARD_UPLOAD)
+    assert upload.size == (640, 839)
+    assert DONATE_CARD_UPLOAD.stat().st_size < 70_000
+    assert DONATE_CARD_UPLOAD.stat().st_size < \
+        DONATE_CARD.stat().st_size // 3
     # Vùng QR trong thẻ là crop nguyên pixel từ ảnh Kou cấp
     # (module bbox 107,147-682,722), không resize/vẽ lại.
     src = Path.home() / "workspace/user/files/10967_21_xcpj.png"
@@ -193,29 +201,26 @@ def test_help_categories_no_unicode_emoji():
         assert f"<:{name}:1>" in mini
 
 
-def test_help_home_qr_cdn_cache_no_reupload():
-    # Quay Trang chính dùng URL CDN còn hạn, không upload lại file;
-    # URL hết hạn thì quay về attachment + file.
-    import time as _time
+
+def test_help_home_qr_always_attachment_no_external_cache():
+    # Store có URL Discord CDN cũ cũng bị bỏ qua: help/donate luôn
+    # attachment PNG nén, không external/cache/learn/fetch URL.
     import inky.bot as botmod
-    url = ("https://cdn.discordapp.com/attachments/1/2/"
-           f"donate_card.png?ex={int(_time.time()) + 3600:x}&is=1&hm=x")
-    old = dict(botmod._DONATE_CDN)
-    try:
-        botmod._DONATE_CDN.update(url=None, expires=0.0)
-        botmod._remember_donate_url(SimpleNamespace(attachments=[
-            SimpleNamespace(filename="donate_card.png", url=url)]))
-        view = HelpView()
-        assert view.donate_files == []
-        assert url in str(view.to_components())
-        events = []
-        _run(view.items[0], _interaction(events, "home"))
-        # CDN cache + tin hiện tại còn attachment cũ: gỡ file cũ,
-        # không upload file mới.
-        assert events[0][1] == []
-        botmod._DONATE_CDN["expires"] = _time.time() - 1
-        image, files = botmod.donate_image()
-        assert image == "donate_card.png"
-        assert len(files) == 1 and files[0].filename == image
-    finally:
-        botmod._DONATE_CDN.update(old)
+    from inky.store import MemoryStore
+    store = MemoryStore()
+    store.put("meta", "donate_cdn",
+              {"url": "https://cdn.discordapp.com/x/donate_card.png",
+               "expires": 9_999_999_999})
+    image, files, source = botmod.donate_image_with_reason(store)
+    assert image == "donate_card_640.png"
+    assert source == "upload-attachment"
+    assert len(files) == 1
+    assert files[0].filename == "donate_card_640.png"
+    view = HelpView(store=store)
+    assert view.donate_source == "upload-attachment"
+    assert "cdn.discordapp.com" not in str(view.to_components())
+    assert "raw.githubusercontent.com" not in str(view.to_components())
+    events = []
+    _run(view.items[0], _interaction(events, "home"))
+    assert len(events) == 1
+    assert events[0][1][0].filename == "donate_card_640.png"

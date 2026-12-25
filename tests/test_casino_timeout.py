@@ -402,58 +402,50 @@ def test_legacy_dynamic_buttons_ended_board_notice():
     assert ("modal", "old1", "tai") in log, log
 
 
-def test_help_qr_cache_learned_from_edit_result():
-    """Quay Trang chính upload QR xong học URL CDN từ resource/
-    component của response edit, lần sau cdn-cache không upload.
-    Callback đúng một request edit_message, không defer+edit."""
-    import inky.bot as botmod
+
+def test_help_qr_attachment_every_home_one_edit():
+    """Home -> minigame -> home: mỗi lần về home upload attachment
+    PNG nén trong đúng một edit_message, không học/cache/fetch
+    URL Discord (đường external từng làm ảnh hỏng)."""
     from inky.bot import HelpView
-    botmod._DONATE_CDN.update(url=None, expires=0.0)
     view = HelpView()
     select = view.items[0]
     events = []
-    url = ("https://cdn.discordapp.com/attachments/1/2/"
-           f"donate_card.png?ex={int(time.time()) + 3600:x}&hm=x")
 
     class Resp:
         def is_done(self):
             return any(isinstance(e, tuple) for e in events)
 
         async def edit_message(self, **kwargs):
-            events.append(("edit", kwargs.get("attachments")))
-            # Attachments rỗng như real-test Components V2: URL
-            # chỉ nằm trong MediaGallery component media.
-            media = SimpleNamespace(url=url, proxy_url=None)
-            gallery = SimpleNamespace(
-                items=[SimpleNamespace(media=media)])
+            events.append((kwargs.get("attachments"),
+                           str(kwargs["view"].to_components())))
             return SimpleNamespace(resource=SimpleNamespace(
-                attachments=[],
-                components=[SimpleNamespace(children=[gallery])]))
+                attachments=[], components=[]))
 
-    def make_inter():
+    def make_inter(value):
         return SimpleNamespace(
-            data={"values": ["home"]}, response=Resp(),
+            data={"values": [value]}, response=Resp(),
             message=SimpleNamespace(
-                id=777, attachments=[], components=[],
+                id=777,
+                attachments=[SimpleNamespace(
+                    filename="donate_card_640.png")],
+                components=[],
                 flags=SimpleNamespace(
                     is_components_v2=lambda: True)),
             followup=SimpleNamespace(
                 send=lambda *a, **k: asyncio.sleep(0)))
 
-    async def run_once():
-        await select.callback(make_inter())
-        if botmod._DONATE_LEARN_TASKS:
-            await asyncio.gather(*botmod._DONATE_LEARN_TASKS)
-
-    asyncio.run(run_once())
-    first = [e for e in events if isinstance(e, tuple)][0]
-    assert first[1] and first[1][0].filename == "donate_card.png"
-    assert botmod._DONATE_CDN["url"] == url
-    assert botmod._DONATE_DIAG["learn"].startswith(
-        "learned:component:donate_card.png")
-    events.clear()
-    asyncio.run(run_once())
-    second = [e for e in events if isinstance(e, tuple)][0]
-    # Cache CDN + tin không attachment cũ: không kèm attachments.
-    assert second[1] is None, events
-    botmod._DONATE_CDN.update(url=None, expires=0.0)
+    for value in ("home", "minigame", "home"):
+        events.clear()
+        asyncio.run(select.callback(make_inter(value)))
+        assert len(events) == 1, events
+        attachments, payload = events[0]
+        if value == "home":
+            assert len(attachments) == 1
+            assert attachments[0].filename == "donate_card_640.png"
+            assert "attachment://donate_card_640.png" in payload
+            assert "cdn.discordapp.com" not in payload
+            assert "raw.githubusercontent.com" not in payload
+        else:
+            assert attachments == []
+            assert "donate_card_640.png" not in payload
