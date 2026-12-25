@@ -73,9 +73,9 @@ def parse_cf_args(args, balance: int):
     if amount is None:
         return None, None, "Cú pháp: `iy cf 1000 ngua` hoặc `iy cf up 1000`."
     if amount <= 0:
-        return None, None, "Nhập số Gold nguyên lớn hơn 0 nhé."
+        return None, None, "Nhập số $ nguyên lớn hơn 0 nhé."
     if amount > balance:
-        return None, None, f"Không đủ Gold: cậu có {balance:,} Gold."
+        return None, None, f"Không đủ $: cậu có {balance:,} $."
     return amount, choice, None
 
 
@@ -170,7 +170,7 @@ MAX_LAND = 10
 FARM_REFRESH_COST = 10_000
 FARM_SHOP_SIZE = 4
 # Tưới miễn phí 1 lần/cây: -10% thời gian còn lại. Phân bón mua
-# 500 Gold/bao ở shop, bón 1 lần/cây: -20% còn lại, tối đa -2 giờ
+# 500 $/bao ở shop, bón 1 lần/cây: -20% còn lại, tối đa -2 giờ
 # (chặn dùng phân rẻ rút ngắn cây 48h quá đà, không phá kinh tế).
 WATER_CUT = 0.10
 FERTILIZER_PRICE = 500
@@ -241,7 +241,7 @@ def _tend(user: dict, index: int, now: float, kind: str):
                    f"{label} đã bón phân rồi, mỗi cây bón 1 lần thôi.")
     if kind == "fertilized" and int(farm.get("fertilizer", 0)) <= 0:
         return 0, ("Hết phân bón, mua ở cửa hàng hạt giống "
-                   f"({FERTILIZER_PRICE:,} Gold/bao).")
+                   f"({FERTILIZER_PRICE:,} $/bao).")
     remaining = plot["ready"] - now
     cut = remaining * (WATER_CUT if kind == "watered" else FERTILIZER_CUT)
     if kind == "fertilized":
@@ -263,12 +263,12 @@ def fertilize_plot(user: dict, index: int, now: float):
 
 
 def buy_fertilizer(user: dict, qty: int) -> str | None:
-    """Mua phân bón bằng Gold trong shop. None = thành công."""
+    """Mua phân bón bằng $ trong shop. None = thành công."""
     if qty <= 0:
         return "Số lượng phải lớn hơn 0."
     cost = FERTILIZER_PRICE * qty
     if gold_of(user) < cost:
-        return f"Không đủ Gold: cần {cost:,}, cậu có {gold_of(user):,}."
+        return f"Không đủ $: cần {cost:,}, cậu có {gold_of(user):,}."
     add_gold(user, -cost)
     farm = farm_of(user)
     farm["fertilizer"] = int(farm.get("fertilizer", 0)) + qty
@@ -298,7 +298,7 @@ def harvest(user: dict, now: float) -> dict:
 
 
 def sell_value(user: dict) -> int:
-    """Tổng Gold bán hết kho nông sản hiện tại (chưa bán)."""
+    """Tổng $ bán hết kho nông sản hiện tại (chưa bán)."""
     farm = farm_of(user)
     return sum(CROPS[c]["sell"] * int(q)
                for c, q in farm["crops"].items() if c in CROPS)
@@ -330,7 +330,7 @@ def _shop_stock(key: str, rng) -> int:
 
 
 def farm_shop(user: dict, now: float, rng=None, refresh: bool = False) -> list:
-    """Shop 4 món đổi mỗi giờ theo từng người; refresh tốn Gold ở cog.
+    """Shop 4 món đổi mỗi giờ theo từng người; refresh tốn $ ở cog.
 
     Lưu trong farm dict cũ (thêm khóa mới, không phá dữ liệu cũ):
     ``shop_hour``/``shop_items`` = [{key, stock, price}]. Hết giờ tự
@@ -355,7 +355,7 @@ def farm_shop(user: dict, now: float, rng=None, refresh: bool = False) -> list:
 def farm_shop_buy(user: dict, slot, qty: int, now: float) -> str | None:
     """Mua theo số thứ tự 1-4 trong shop giờ này hoặc theo key hạt.
 
-    Trả None nếu thành công (đã trừ Gold + tồn kho), ngược lại là lỗi.
+    Trả None nếu thành công (đã trừ $ + tồn kho), ngược lại là lỗi.
     """
     items = farm_shop(user, now)
     item = None
@@ -372,7 +372,7 @@ def farm_shop_buy(user: dict, slot, qty: int, now: float) -> str | None:
                 f"{CROPS[item['key']]['label']}.")
     cost = int(item["price"]) * qty
     if gold_of(user) < cost:
-        return f"Không đủ Gold: cần {cost:,}, cậu có {gold_of(user):,}."
+        return f"Không đủ $: cần {cost:,}, cậu có {gold_of(user):,}."
     add_gold(user, -cost)
     item["stock"] = int(item["stock"]) - qty
     farm = farm_of(user)
@@ -531,7 +531,7 @@ def _daily_quests(day: str) -> list[dict]:
          "metric": "rare", "reward": 500},
         {"id": "species5", "label": "Bắt 5 loài khác nhau", "target": 5,
          "metric": "species", "reward": 550},
-        {"id": "sell500", "label": "Bán cá được 500 Gold", "target": 500,
+        {"id": "sell500", "label": "Bán cá được 500 $", "target": 500,
          "metric": "sell", "reward": 350},
         {"id": "combo5", "label": "Đạt chuỗi câu x5", "target": 5,
          "metric": "combo", "reward": 450},
@@ -602,7 +602,7 @@ def buy_bait(user: dict, bait: str, qty: int):
         return "Mồi không hợp lệ."
     cost = BAITS[bait]["price"] * qty
     if gold_of(user) < cost:
-        return f"Không đủ Gold: cần {cost:,}, cậu có {gold_of(user):,}."
+        return f"Không đủ $: cần {cost:,}, cậu có {gold_of(user):,}."
     add_gold(user, -cost)
     data["baits"][bait] = int(data["baits"].get(bait, 0)) + qty
     return None
@@ -615,7 +615,7 @@ def buy_rod(user: dict, rod: str):
     if rod not in data["rods"]:
         price = RODS[rod]["price"]
         if gold_of(user) < price:
-            return f"Không đủ Gold: cần {price:,}, cậu có {gold_of(user):,}."
+            return f"Không đủ $: cần {price:,}, cậu có {gold_of(user):,}."
         add_gold(user, -price)
         data["rods"].append(rod)
     data["rod"] = rod
@@ -1416,10 +1416,10 @@ def ek_draw(state: dict, uid, rng=None) -> tuple[str | None, str | None]:
 
 
 def ek_surrender(state: dict, uid) -> str | None:
-    """Bỏ cuộc: rời ván, bài vào chồng bỏ. Phạt Gold/cấm chơi do cog lo.
+    """Bỏ cuộc: rời ván, bài vào chồng bỏ. Phạt $/cấm chơi do cog lo.
 
     Trả lỗi hoặc None; còn 1 người thì người đó thắng (kể cả 1v1 —
-    anti-abuse: không thưởng Gold, chỉ ghi thống kê).
+    anti-abuse: không thưởng $, chỉ ghi thống kê).
     """
     if state.get("winner") is not None:
         return "Ván kết thúc rồi."

@@ -175,7 +175,7 @@ class Community(commands.Cog):
             user = self.store.user(ctx.author.id)
             if nk.gold_of(user) < fee:
                 return await ctx.send(
-                    f"Confess kèm media cần {fee:,} Gold.",
+                    f"Confess kèm media cần {fee:,} $.",
                     delete_after=5)
             nk.add_gold(user, -fee)
             self.store.save_user(user)

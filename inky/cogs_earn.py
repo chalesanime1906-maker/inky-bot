@@ -1,4 +1,4 @@
-"""6 cách kiếm Gold: work, crime, rob, hunt, dig, wheel.
+"""6 cách kiếm $: work, crime, rob, hunt, dig, wheel.
 
 Bảng Components V2 container nút trong khung, animation sửa bảng
 từng nhịp, emoji animated `yan19_*` ready-made emoji.gg. Cooldown
@@ -6,7 +6,7 @@ lưu timestamp trong user record (``earn_cd_<lệnh>``) nên bền qua
 restart; kết quả + tiền + cooldown chốt TRƯỚC animation để restart
 giữa chừng không mất tiền/không nhận đôi, animation chỉ lộ kết quả.
 Cân bằng quanh nối từ +300/từ: thưởng vừa, cooldown dài dần theo
-mức thưởng, wheel EV ~670 Gold/12 giờ.
+mức thưởng, wheel EV ~670 $/12 giờ.
 """
 import asyncio
 import io
@@ -259,7 +259,7 @@ class EarnBalButton(discord.ui.DynamicItem[discord.ui.Button],
         bag = cog.em("yan31_bag", interaction.guild)
         await interaction.followup.send(
             f"{bag} {interaction.user.mention} đang có "
-            f"**{nk.gold_of(user):,}** {gold}.", ephemeral=True)
+            f"**{nk.gold_of(user):,} $** {gold}.", ephemeral=True)
 
 
 class EarnActionButton(discord.ui.DynamicItem[discord.ui.Button],
@@ -332,9 +332,9 @@ class Earn(commands.Cog):
         if delta is not None:
             label = "Nhận" if delta > 0 else "Phạt" if delta < 0 \
                 else "Nhận"
-            parts.append(f"{label}: **{abs(delta):,}** {gold}")
+            parts.append(f"{label}: **{abs(delta):,} $** {gold}")
         if balance is not None:
-            parts.append(f"Số dư mới: **{balance:,}** {gold}")
+            parts.append(f"Số dư mới: **{balance:,} $** {gold}")
         if kind:
             parts.append(
                 f"Hồi chiêu: **{fmt_left(COOLDOWNS[kind])}**")
@@ -400,7 +400,7 @@ class Earn(commands.Cog):
         state = self._work_state(user)
         left = cooldown_left(user, "work")
         lines = [
-            f"# {self.em('yan31_briefcase', guild)} Đi Làm Kiếm Gold",
+            f"# {self.em('yan31_briefcase', guild)} Đi Làm Kiếm $",
             f"{member.mention} chọn 1 việc nhé — lương rõ ràng, "
             f"không bao giờ bị phạt tiền.",
             f"Chuỗi ngày làm: **{state.get('streak', 0)} ngày** "
@@ -572,7 +572,7 @@ class Earn(commands.Cog):
 
     @commands.hybrid_command(
         name="work",
-        description="Chọn 1 trong 8 việc kiếm Gold (hồi 1 giờ)")
+        description="Chọn 1 trong 8 việc kiếm $ (hồi 1 giờ)")
     async def work(self, ctx):
         user = self._user(ctx.author.id)
         state = self._work_state(user)
@@ -620,9 +620,9 @@ class Earn(commands.Cog):
     # -- rob ----------------------------------------------------------------
     @commands.hybrid_command(
         name="rob",
-        description="Cướp 5-15% Gold của người khác (hồi 4 giờ)")
+        description="Cướp 5-15% $ của người khác (hồi 4 giờ)")
     @discord.app_commands.describe(
-        nguoi="Người bị cướp (số dư từ 1.000 Gold)")
+        nguoi="Người bị cướp (số dư từ 1.000 $)")
     async def rob(self, ctx, nguoi: discord.Member):
         if nguoi.id == ctx.author.id:
             return await ctx.send(
@@ -638,7 +638,7 @@ class Earn(commands.Cog):
             user.pop("earn_cd_rob", None)
             return await ctx.send(
                 f"🥷 {nguoi.mention} nghèo quá "
-                f"(dưới {ROB_MIN_VICTIM:,} Gold), tha cho người ta đi.")
+                f"(dưới {ROB_MIN_VICTIM:,} $), tha cho người ta đi.")
         result = roll_rob(self.rng, nk.gold_of(victim),
                           nk.gold_of(user))
         amount = result["amount"]
@@ -698,7 +698,7 @@ class Earn(commands.Cog):
         if result["ok"]:
             final = (f"{head}\n{self.em(result['icon'], ctx.guild)} "
                      f"Đào trúng **{result['find']}**! "
-                     f"Đổi ra Gold liền tay.\n"
+                     f"Đổi ra $ liền tay.\n"
                      + self._chips(ctx.guild, delta=amount,
                                    balance=balance, kind="dig"))
             accent = YELLOW if result["find"] == "rương kho báu" \
@@ -738,7 +738,7 @@ class Earn(commands.Cog):
             reopen = int(time.time() + left)
             text = (f"{head}\n{member.mention} quay rồi, vòng quay "
                     f"mở lại <t:{reopen}:R> (<t:{reopen}:t>).\n"
-                    f"Số dư **{nk.gold_of(user):,}** "
+                    f"Số dư **{nk.gold_of(user):,} $** "
                     f"{self.gold(guild)}")
             view, file = self._wheel_board(
                 member, guild, text, GREY, wheel_image(0),
@@ -785,7 +785,7 @@ class Earn(commands.Cog):
 
     @commands.hybrid_command(
         name="wheel",
-        description="Vòng quay may mắn miễn phí, trúng tới 10.000 Gold (hồi 12 giờ)")
+        description="Vòng quay may mắn miễn phí, trúng tới 10.000 $ (hồi 12 giờ)")
     async def wheel(self, ctx):
         user = self._user(ctx.author.id)
         left = cooldown_left(user, "wheel")

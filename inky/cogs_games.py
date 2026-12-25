@@ -56,12 +56,12 @@ LOBBY_RULES = {
 def parse_amount(raw, balance, maximum=250_000):
     text = str(raw or "").replace(",", "").replace(".", "").strip()
     if not text.isdigit() or int(text) <= 0:
-        return None, "Nhập số Gold nguyên lớn hơn 0 nhé."
+        return None, "Nhập số $ nguyên lớn hơn 0 nhé."
     amount = int(text)
     if amount > maximum:
-        return None, f"Cược tối đa {maximum:,} Gold thôi."
+        return None, f"Cược tối đa {maximum:,} $ thôi."
     if amount > balance:
-        return None, f"Không đủ Gold: cậu có {balance:,} Gold."
+        return None, f"Không đủ $: cậu có {balance:,} $."
     return amount, None
 
 
@@ -337,7 +337,7 @@ class Games(commands.Cog):
         else:
             await self._ww_night(channel, resume=True)
 
-    # -- Bầu cua: phòng 30s, 6 nút, modal Gold --------------------------------
+    # -- Bầu cua: phòng 30s, 6 nút, modal $ --------------------------------
     def _active_casino_room(self, channel_id):
         """Phòng bầu cua/tài xỉu chưa chốt xong trong kênh, nếu có
         (kể cả locked đang chốt; settled+summary_sent thì dọn)."""
@@ -452,7 +452,7 @@ class Games(commands.Cog):
             for c in gl.BAUCUA)
         e = discord.Embed(
             title=f"# {cua}Bầu Cua Inky - Nhà cái Việt Nam",
-            description="Chọn con bên dưới rồi nhập số Gold muốn "
+            description="Chọn con bên dưới rồi nhập số $ muốn "
                         "cược!\n"
                         f"Tối đa **{gl.BAUCUA_MAX_BET:,}** "
                         f"{self.gold(guild)} / con.",
@@ -735,7 +735,7 @@ class Games(commands.Cog):
         nk.add_gold(user, -amount)
         return user, amount
 
-    @commands.hybrid_command(name="slot", description="Quay slot cược Gold")
+    @commands.hybrid_command(name="slot", description="Quay slot cược $")
     async def slot(self, ctx, cuoc: int):
         user, amount = await self._take_bet(ctx, cuoc)
         if user is None:
@@ -773,7 +773,7 @@ class Games(commands.Cog):
 
     @commands.hybrid_command(name="cf", description="Lật xu Ngửa/Úp kiểu OwO")
     @discord.app_commands.describe(
-        cuoc="Số Gold cược hoặc all",
+        cuoc="Số $ cược hoặc all",
         chon="ngua/heads hoặc up/tails (mặc định ngửa)")
     async def cf(self, ctx, cuoc: str = "", chon: str = ""):
         # Nhận cả hai chiều cho prefix: iy cf 1000 ngua / iy cf up 1000;
@@ -811,7 +811,7 @@ class Games(commands.Cog):
             await ctx.send(final)
 
     @commands.hybrid_command(name="txx", description="Đoán mặt 1 xúc xắc 1-6")
-    @discord.app_commands.describe(so="Mặt đoán 1-6", cuoc="Số Gold cược")
+    @discord.app_commands.describe(so="Mặt đoán 1-6", cuoc="Số $ cược")
     async def txx(self, ctx, so: int, cuoc: int):
         # Mẫu thật: iytxx <mặt> <cược>; gõ ngược <cược> <mặt> cũng nhận
         # khi số đầu > 6 và số sau là mặt hợp lệ.
@@ -848,7 +848,7 @@ class Games(commands.Cog):
 
     # -- Lì xì ---------------------------------------------------------------------
     @commands.hybrid_command(name="lixi", description="Tung bao lì xì 1 phút")
-    @discord.app_commands.describe(amount="Tổng Gold trong bao, tối đa 250,000")
+    @discord.app_commands.describe(amount="Tổng $ trong bao, tối đa 250,000")
     async def lixi(self, ctx, amount: int):
         user = self._user(ctx.author.id)
         value, error = parse_amount(amount, nk.gold_of(user),
@@ -885,7 +885,7 @@ class Games(commands.Cog):
                     f"Thời gian còn lại: <t:{int(deadline)}:R>")
             if claimed_count:
                 text += (f"\nĐã có **{claimed_count}** người nhận"
-                         + (f" • Bao còn **{int(remaining):,}** Gold"
+                         + (f" • Bao còn **{int(remaining):,}** $"
                             if remaining is not None else ""))
         return discord.Embed(description=text, color=RED)
 
@@ -940,7 +940,7 @@ class Games(commands.Cog):
                         share = gl.lixi_share(record["remaining"],
                                               len(claimed))
                         if share <= 0:
-                            text = "Bao lì xì hết Gold rồi!"
+                            text = "Bao lì xì hết $ rồi!"
                             board_record = record
                         else:
                             record["remaining"] = \
@@ -956,7 +956,7 @@ class Games(commands.Cog):
                                 f"Bạn nhận được **{share:,}** "
                                 f"{self.gold(interaction.guild)} "
                                 f"từ bao lì xì! "
-                                f"Số dư **{nk.gold_of(user):,}** Gold.")
+                                f"Số dư **{nk.gold_of(user):,} $** $.")
             except Exception as exc:
                 print(f"[inky] Lì xì claim lỗi: {exc!r}")
         try:
@@ -1027,16 +1027,16 @@ class Games(commands.Cog):
 
     @commands.hybrid_command(
         name="monopoly", aliases=["mnpl"],
-        description="Monopoly quay 6 số nhận Gold")
+        description="Monopoly quay 6 số nhận $")
     async def monopoly(self, ctx, cuoc: int):
         if cuoc < gl.MONOPOLY_MIN:
             return await ctx.send(
-                "Số cược không hợp lệ. Số cược tối thiểu là 100 gold.")
+                "Số cược không hợp lệ. Số cược tối thiểu là 100 $.")
         user, amount = await self._take_bet(
             ctx, cuoc) if cuoc <= gl.MONOPOLY_MAX else (None, None)
         if cuoc > gl.MONOPOLY_MAX:
             return await ctx.send(
-                f"Cược tối đa {gl.MONOPOLY_MAX:,} Gold thôi.")
+                f"Cược tối đa {gl.MONOPOLY_MAX:,} $ thôi.")
         if user is None:
             return
         self._save(user)
@@ -1082,12 +1082,12 @@ class Games(commands.Cog):
 
     # -- Ăn xin ----------------------------------------------------------------------
     @commands.hybrid_command(
-        name="anxin", description="Xin Gold/ticket của người khác")
+        name="anxin", description="Xin $/ticket của người khác")
     @discord.app_commands.describe(
         member="Người bị xin", loai="gold hoặc ticket",
         amount="Số muốn xin")
     @discord.app_commands.choices(loai=[
-        discord.app_commands.Choice(name="Gold", value="gold"),
+        discord.app_commands.Choice(name="$", value="gold"),
         discord.app_commands.Choice(name="Ticket", value="ticket")])
     async def anxin(self, ctx, member: discord.Member = None,
                     loai: str = "gold", amount: int = 0):
@@ -1096,7 +1096,7 @@ class Games(commands.Cog):
         if member.id == ctx.author.id:
             return await ctx.send("Bro ăn xin chính bản thân mình à?")
         if member.bot:
-            return await ctx.send("Bot không có Gold cho xin đâu.")
+            return await ctx.send("Bot không có $ cho xin đâu.")
         kind = loai.strip().lower()
         if kind not in ("gold", "ticket") or amount <= 0:
             return await ctx.send(
@@ -1148,7 +1148,7 @@ class Games(commands.Cog):
                 error = None
                 if nk.gold_of(giver) < amount:
                     error = (f"<@{target}> chỉ có "
-                             f"{nk.gold_of(giver):,} Gold, không đủ cho.")
+                             f"{nk.gold_of(giver):,} $, không đủ cho.")
                 else:
                     nk.add_gold(giver, -amount)
                     nk.add_gold(receiver, amount)
@@ -1205,17 +1205,17 @@ class Games(commands.Cog):
     # -- Xù xì (kéo búa bao) -------------------------------------------------------
     @commands.hybrid_command(
         name="xu-xi", aliases=["xuxi", "xx"],
-        description="Xù xì kéo búa bao cược Gold với bot")
+        description="Xù xì kéo búa bao cược $ với bot")
     async def xuxi(self, ctx, cuoc: int = 0):
         if cuoc:
             if not gl.XUXI_MIN <= cuoc <= gl.XUXI_MAX:
                 return await ctx.send(
                     f"Cược xù xì từ {gl.XUXI_MIN:,} đến "
-                    f"{gl.XUXI_MAX:,} Gold: `iy xuxi 1000`")
+                    f"{gl.XUXI_MAX:,} $: `iy xuxi 1000`")
             user = self._user(ctx.author.id)
             if nk.gold_of(user) < cuoc:
                 return await ctx.send(
-                    f"Không đủ Gold: cậu có {nk.gold_of(user):,}.")
+                    f"Không đủ $: cậu có {nk.gold_of(user):,}.")
             nk.add_gold(user, -cuoc)
             self._save(user)
             e = discord.Embed(
@@ -1242,7 +1242,7 @@ class Games(commands.Cog):
             e.add_field(name="👉 Cách chơi",
                         value="Người thách chọn trước (giấu), người khác "
                               "bấm chọn sau để phân thắng thua. "
-                              "Không cược Gold.",
+                              "Không cược $.",
                         inline=False)
             view = XuxiView(self, ctx.author.id, 0, board=e)
             seconds = 120
@@ -1267,7 +1267,7 @@ class Games(commands.Cog):
             nk.add_gold(user, record["bet"])
             self._save(user)
             text = (f"⏰ Hết giờ không chọn, hoàn lại "
-                    f"**{record['bet']:,}** Gold cho "
+                    f"**{record['bet']:,}** $ cho "
                     f"<@{record['owner']}>.")
         else:
             text = "⏰ Hết giờ, ván xù xì đấu người đã hủy."
@@ -1380,8 +1380,8 @@ class Games(commands.Cog):
     # Stand, ván lưu store theo message_id sống qua restart.
     @commands.hybrid_command(
         name="bj", aliases=["blackjack"],
-        description="Blackjack cược Gold: rút thêm/dằn bài đấu dealer")
-    @discord.app_commands.describe(cuoc="Số Gold cược (1 - 250,000)")
+        description="Blackjack cược $: rút thêm/dằn bài đấu dealer")
+    @discord.app_commands.describe(cuoc="Số $ cược (1 - 250,000)")
     async def bj(self, ctx, cuoc: int):
         user = self._user(ctx.author.id)
         balance = nk.gold_of(user)
@@ -1389,14 +1389,14 @@ class Games(commands.Cog):
             gold = self.gold(ctx.guild)
             cross = self._bj_em("yan10_cross", ctx.guild)
             if cuoc > balance and 1 <= cuoc <= gl.BJ_MAX_BET:
-                text = (f"# {cross} Không đủ Gold\n"
+                text = (f"# {cross} Không đủ $\n"
                         f"Cậu có **{balance:,}** {gold}, ván này cược "
                         f"**{cuoc:,}** {gold}. Cược từ **1** tới "
-                        f"**{min(balance, gl.BJ_MAX_BET):,}** Gold nhé.")
+                        f"**{min(balance, gl.BJ_MAX_BET):,}** $ nhé.")
             else:
                 text = (f"# {cross} Cược chưa hợp lệ\n"
                         f"Cược Blackjack từ **1** tới "
-                        f"**{gl.BJ_MAX_BET:,}** Gold, cậu đang có "
+                        f"**{gl.BJ_MAX_BET:,}** $, cậu đang có "
                         f"**{balance:,}** {gold}.")
             kwargs = {"view": text_board(text, accent=RED)}
             if ctx.interaction is not None:
@@ -1443,20 +1443,20 @@ class Games(commands.Cog):
         if outcome == "blackjack":
             line = (f"<@{owner}> **Blackjack!** Nhận **{payout:,}** "
                     f"{gold} (lời +{payout - bet:,}) • Số dư "
-                    f"**{balance:,}** Gold")
+                    f"**{balance:,}** $")
             accent = YELLOW
         elif outcome == "win":
             line = (f"<@{owner}> **Thắng!** Nhận **{payout:,}** {gold} "
                     f"(lời +{payout - bet:,}) • Số dư "
-                    f"**{balance:,}** Gold")
+                    f"**{balance:,}** $")
             accent = GREEN
         elif outcome == "push":
             line = (f"<@{owner}> **Hòa!** Hoàn cược **{payout:,}** "
-                    f"{gold} • Số dư **{balance:,}** Gold")
+                    f"{gold} • Số dư **{balance:,} $** $")
             accent = discord.Color.from_rgb(148, 163, 184)
         elif outcome == "lose":
             line = (f"<@{owner}> **Thua!** Mất **{bet:,}** {gold} • "
-                    f"Số dư **{balance:,}** Gold")
+                    f"Số dư **{balance:,} $** $")
             accent = RED
         else:
             line = (f"<@{owner}> cược **{bet:,}** {gold} — rút thêm "
@@ -1510,7 +1510,7 @@ class Games(commands.Cog):
 
     async def bj_again(self, interaction, owner, bet):
         """Nút Chơi lại cùng cược dưới bàn đã xong (DynamicItem nên
-        sống qua restart); chỉ chủ ván bấm, thiếu Gold báo ephemeral."""
+        sống qua restart); chỉ chủ ván bấm, thiếu $ báo ephemeral."""
         await self._ack(interaction)
         if interaction.user.id != owner:
             return await self._ephemeral(
@@ -1522,7 +1522,7 @@ class Games(commands.Cog):
             gold = self.gold(interaction.guild)
             cross = self._bj_em("yan10_cross", interaction.guild)
             return await self._ephemeral(interaction, "", view=text_board(
-                f"# {cross} Không đủ Gold\nCậu có **{balance:,}** "
+                f"# {cross} Không đủ $\nCậu có **{balance:,}** "
                 f"{gold}, chơi lại cần **{bet:,}** {gold}.",
                 accent=RED))
         nk.add_gold(user, -bet)
@@ -1788,7 +1788,7 @@ class Games(commands.Cog):
             e.add_field(
                 name="🎉 Kết quả",
                 value=f"<@{winner}> là người sống sót cuối cùng và "
-                      f"CHIẾN THẮNG! (không thưởng Gold)\n"
+                      f"CHIẾN THẮNG! (không thưởng $)\n"
                       f"⏱️ Thời gian ván: "
                       f"{duration // 60}p{duration % 60:02d}s",
                 inline=False)
@@ -1804,7 +1804,7 @@ class Games(commands.Cog):
         e.add_field(
             name="📌 Lưu ý",
             value="Xem bài/Đánh bài riêng tư • Bỏ cuộc phạt "
-                  "2,000 Gold + cấm 5 phút • `iymeono stop` dừng khẩn",
+                  "2,000 $ + cấm 5 phút • `iymeono stop` dừng khẩn",
             inline=False)
         return e
 
@@ -2133,7 +2133,7 @@ class Games(commands.Cog):
                 f"{self.em('yan20_ripe', guild)} **{ripe} cây chín "
                 "rồi**, bấm **Thu hoạch**!")
         lines.append(
-            f"{self.gold(guild)} **{nk.gold_of(user):,}** Gold • "
+            f"{self.gold(guild)} **{nk.gold_of(user):,}** $ • "
             f"{self.em('yan20_ticket', guild)} **{tickets}** ticket • "
             f"{self.em('yan20_soil', guild)} "
             f"**{len(farm['plots'])}/{farm['land']}** ô đang trồng • "
@@ -2200,7 +2200,7 @@ class Games(commands.Cog):
         return FarmView(self, author.id if author else 0, user, guild,
                         board=self.farm_embed(user, author, guild, note))
 
-    @commands.hybrid_group(name="farm", description="Trồng trọt kiếm Gold",
+    @commands.hybrid_group(name="farm", description="Trồng trọt kiếm $",
                            invoke_without_command=True)
     async def farm(self, ctx):
         user = self._user(ctx.author.id)
@@ -2214,7 +2214,7 @@ class Games(commands.Cog):
         e = discord.Embed(
             title=f"{self.em('yan20_shop', guild)} Cửa hàng hạt giống",
             description=(
-                f"{self.gold(guild)} **{nk.gold_of(user):,}** Gold • "
+                f"{self.gold(guild)} **{nk.gold_of(user):,}** $ • "
                 f"{self.em('yan20_fert', guild)} "
                 f"**{int(farm.get('fertilizer', 0))}** bao phân\n"
                 "Shop đổi mới mỗi giờ. Tưới cây miễn phí -10% thời "
@@ -2232,7 +2232,7 @@ class Games(commands.Cog):
                 inline=False)
         e.add_field(
             name=f"{self.em('yan20_fert', guild)} Phân bón — "
-                 f"{gl.FERTILIZER_PRICE:,} Gold/bao",
+                 f"{gl.FERTILIZER_PRICE:,} $/bao",
             value="Bón 1 bao/cây: -20% thời gian còn lại "
                   "(tối đa -2 giờ).",
             inline=False)
@@ -2267,7 +2267,7 @@ class Games(commands.Cog):
             if nk.gold_of(user) < gl.FARM_REFRESH_COST:
                 return await self._ephemeral(
                     interaction,
-                    f"Refresh shop cần {gl.FARM_REFRESH_COST:,} Gold, "
+                    f"Refresh shop cần {gl.FARM_REFRESH_COST:,} $, "
                     f"cậu có {nk.gold_of(user):,}.")
             nk.add_gold(user, -gl.FARM_REFRESH_COST)
             farm = gl.farm_of(user)
@@ -2287,7 +2287,7 @@ class Games(commands.Cog):
             return await self._ephemeral(
                 interaction,
                 f"{self.em('yan20_fert', guild)} Đã mua **{qty} bao "
-                f"phân bón** (-{gl.FERTILIZER_PRICE * qty:,} Gold). "
+                f"phân bón** (-{gl.FERTILIZER_PRICE * qty:,} $). "
                 "Về nông trại bấm **Bón phân**.")
         error = gl.farm_shop_buy(user, slot, qty, time.time())
         if error:
@@ -2315,7 +2315,7 @@ class Games(commands.Cog):
             return await ctx.send(
                 f"{self.em('yan20_fert', ctx.guild)} Đã mua "
                 f"**{soluong} bao phân bón** "
-                f"(-{gl.FERTILIZER_PRICE * soluong:,} Gold).")
+                f"(-{gl.FERTILIZER_PRICE * soluong:,} $).")
         error = gl.farm_shop_buy(user, hat, soluong, time.time())
         if error:
             return await ctx.send(error)
@@ -2326,7 +2326,7 @@ class Games(commands.Cog):
         await ctx.send(
             f"{self._crop_em(item['key'], ctx.guild)} Đã mua "
             f"**{soluong} hạt {gl.CROPS[item['key']]['label']}** "
-            f"(-{item['price'] * soluong:,} Gold).")
+            f"(-{item['price'] * soluong:,} $).")
 
     @farm.command(name="plant", description="Trồng hạt xuống ô đất")
     async def farm_plant(self, ctx, hat: str):
@@ -2413,7 +2413,7 @@ class Games(commands.Cog):
                 return await self._ephemeral(
                     interaction,
                     f"Hết phân bón, mua ở **Cửa hàng** "
-                    f"({gl.FERTILIZER_PRICE:,} Gold/bao).")
+                    f"({gl.FERTILIZER_PRICE:,} $/bao).")
             options = [
                 (f"Ô {i + 1}: {gl.CROPS[p['crop']]['label']} "
                  f"(còn {self._grow_text(max(0, int(p['ready'] - now)))})",
@@ -2493,7 +2493,7 @@ class Games(commands.Cog):
                 f"## {self.em('yan20_basket', guild)} Bán hết nông sản?\n"
                 f"{items}\nNhận **+{value_total:,}** "
                 f"{self.gold(guild)} • Số dư sau bán "
-                f"**{nk.gold_of(user) + value_total:,}** Gold")
+                f"**{nk.gold_of(user) + value_total:,}** $")
             return await self._ephemeral(interaction, None, view=view)
         if action == "sell_yes":
             total = gl.sell_crops(user)
@@ -2504,7 +2504,7 @@ class Games(commands.Cog):
             return await show(
                 f"{self.em('yan12_bag', guild)} Đã bán hết nông sản: "
                 f"**+{total:,}** {self.gold(guild)} • Số dư "
-                f"**{nk.gold_of(user):,}** Gold.")
+                f"**{nk.gold_of(user):,}** $.")
         if action == "sell_no":
             return await self._edit(
                 interaction, **board_kwargs(text_board(
@@ -2575,7 +2575,7 @@ class Games(commands.Cog):
         await ctx.send(
             f"{self.em('yan12_bag', ctx.guild)} Bán nông sản được "
             f"**+{total:,}** {self.gold(ctx.guild)}. Số dư "
-            f"**{nk.gold_of(user):,}** Gold.")
+            f"**{nk.gold_of(user):,}** $.")
 
     @farm.command(name="land", description="Mua thêm ô đất bằng 1 ticket")
     async def farm_land(self, ctx):
@@ -2679,7 +2679,7 @@ class Games(commands.Cog):
                   f"**{boss.get('element', 'Fire')}**",
             inline=False)
         e.add_field(
-            name="Quỹ Gold Server",
+            name="Quỹ $ Server",
             value=f"{bar} **{pool:,} / 5,000,000 ({pct}%)** "
                   f"{self.gold(ctx.guild)} chia theo sát thương",
             inline=False)
@@ -2938,7 +2938,7 @@ class Games(commands.Cog):
                 "còn lại **Dân Làng**.")
         if action == "shop":
             return await self._ephemeral(interaction, 
-                "🛒 Cửa Hàng Ma Sói: dùng Gold ở `/bal`, `/daily`, "
+                "🛒 Cửa Hàng Ma Sói: dùng $ ở `/bal`, `/daily`, "
                 "`/give` — vật phẩm trong ván chưa mở bán.",
                 )
 
@@ -3234,7 +3234,7 @@ class Games(commands.Cog):
                     user = self._user(uid)
                     nk.add_gold(user, 500)
                     self._save(user)
-            text += " Người tốt còn sống/đã ngã xuống đều +500 Gold."
+            text += " Người tốt còn sống/đã ngã xuống đều +500 $."
         await channel.send(text + f"\n{reveal}")
         return True
 
@@ -3461,7 +3461,7 @@ class Games(commands.Cog):
                     user = self._user(pid)
                     nk.add_gold(user, 500)
                     self._save(user)
-            headline += " Dân thường +500 Gold."
+            headline += " Dân thường +500 $."
         evil_text = ", ".join(f"<@{u}>" for u in game["spies"])
         secret = (f"Từ khóa dân **{game['keyword']}** • từ gián điệp "
                   f"**{game['spy_keyword']}**"
@@ -3504,7 +3504,7 @@ class Games(commands.Cog):
             await interaction.response.send_message(
                 f"{self.em('yan5_spy', interaction.guild)} Gián điệp "
                 f"<@{interaction.user.id}> đoán đúng địa điểm và thắng "
-                "+1,000 Gold!")
+                "+1,000 $!")
             await self._spy_finish(channel, False,
                                    "Gián điệp đoán đúng địa điểm!")
         else:
@@ -3520,7 +3520,7 @@ class Games(commands.Cog):
         name="mines", aliases=["mine"],
         description="Dò mìn 3x3: mở ô tránh bom, rút tiền bất cứ lúc nào")
     @discord.app_commands.describe(
-        cuoc="Số Gold cược", so_bom="Số bom trong lưới 3x3 (mặc định 3)")
+        cuoc="Số $ cược", so_bom="Số bom trong lưới 3x3 (mặc định 3)")
     async def mines(self, ctx, cuoc: int, so_bom: int = 3):
         if not 1 <= so_bom <= gl.MINE_MAX:
             return await ctx.send(
@@ -3666,8 +3666,8 @@ class BauCuaModal(discord.ui.Modal):
         super().__init__(title=f"Cược {gl.BAUCUA_LABELS[choice]}")
         self.cog, self.room_id, self.choice = cog, room_id, choice
         self.amount = discord.ui.TextInput(
-            label="Số Gold muốn cược",
-            placeholder=f"Tối đa {gl.BAUCUA_MAX_BET:,} Gold",
+            label="Số $ muốn cược",
+            placeholder=f"Tối đa {gl.BAUCUA_MAX_BET:,} $",
             max_length=9, required=True)
         self.add_item(self.amount)
 
@@ -4024,7 +4024,7 @@ class EkTargetView(discord.ui.View):
 
 
 class EkSurrenderView(BoardView):
-    """Xác nhận bỏ cuộc Mèo Nổ (phạt Gold + cấm 5 phút)."""
+    """Xác nhận bỏ cuộc Mèo Nổ (phạt $ + cấm 5 phút)."""
 
     def __init__(self, cog, channel_id, uid, text=None):
         super().__init__(timeout=None)
@@ -4252,7 +4252,7 @@ class FarmSelectView(BoardView):
 
 
 class FarmConfirmView(BoardView):
-    """Xác nhận bán hết: hiện rõ số Gold nhận trước khi bán."""
+    """Xác nhận bán hết: hiện rõ số $ nhận trước khi bán."""
 
     def __init__(self, cog, owner, guild, text):
         super().__init__(timeout=None)
@@ -4278,7 +4278,7 @@ class FarmBuyModal(discord.ui.Modal):
         # slot: 1-4 mua hạt, "fert" mua phân bón.
         if slot == "fert":
             title = "Mua phân bón"
-            label = f"Số bao (mỗi bao {gl.FERTILIZER_PRICE:,} Gold)"
+            label = f"Số bao (mỗi bao {gl.FERTILIZER_PRICE:,} $)"
             default = "1"
         else:
             title = f"Mua {gl.CROPS[item['key']]['label']}"
@@ -4489,7 +4489,7 @@ class LixiView(BoardView):
 
 
 class AnxinView(BoardView):
-    """Lời xin Gold/ticket: Đồng ý/Từ chối trong container, chỉ
+    """Lời xin $/ticket: Đồng ý/Từ chối trong container, chỉ
     người bị xin bấm được, trạng thái tra store theo message_id."""
 
     def __init__(self, cog, board=None):
@@ -4521,9 +4521,9 @@ FARM_HELP_PAGES = [
      "`iycraft <cần>` chế cần câu • `iy farm help` bảng này."),
     ("🌱 Trồng, Tưới & Thu Hoạch", ORANGE,
      "Cây chín thì bấm **Thu hoạch** (thu hết cây chín một lần), "
-     "rồi **Bán hết** có xác nhận số Gold nhận. Để chín quá 24h "
+     "rồi **Bán hết** có xác nhận số $ nhận. Để chín quá 24h "
      "cây **héo**, sản lượng giảm nửa. **Tưới cây** miễn phí mỗi "
-     "cây 1 lần: -10% thời gian còn lại. **Bón phân** 500 Gold/bao "
+     "cây 1 lần: -10% thời gian còn lại. **Bón phân** 500 $/bao "
      "mua ở cửa hàng, mỗi cây 1 bao: -20% còn lại, tối đa -2 giờ. "
      "Nhổ cây không hoàn hạt."),
     ("🌰 Bảng Hạt Giống", ORANGE,
@@ -4532,9 +4532,9 @@ FARM_HELP_PAGES = [
      "Gỗ thường 500g/30p bán 900 • Gỗ sồi 3,000g/4h bán 5,600 • "
      "Cà rốt vàng 2,000g/6h bán 4,200 • Gỗ thần 50,000g/48h bán "
      "120,000. Shop hiện 4 món ngẫu nhiên mỗi giờ, refresh "
-     "10,000 Gold, phân bón bán quanh năm 500 Gold/bao."),
+     "10,000 $, phân bón bán quanh năm 500 $/bao."),
     ("🟫 Đất & Phân Bón", ORANGE,
-     "Mua đất bằng 1 ticket/ô, tối đa 10 ô. Phân bón 500 Gold/bao "
+     "Mua đất bằng 1 ticket/ô, tối đa 10 ô. Phân bón 500 $/bao "
      "ở cửa hàng hạt giống (`iy farm buy fert <số>`), bón mỗi cây "
      "1 bao giảm 20% thời gian còn lại, tối đa -2 giờ. Tưới cây "
      "miễn phí mỗi cây 1 lần, giảm 10% còn lại. Cây đã tưới/bón "
@@ -4553,11 +4553,11 @@ FARM_HELP_PAGES = [
      "không bán nhầm, cho vào đội đánh boss/PvP."),
     ("⚔️ Đội Quân Cá", BLUE,
      "`iyarmy` xem đội đang kích hoạt (3 đội hình, 5 slot) • "
-     "đổi đội phí 20,000 Gold • `iy army add <cá>` thêm cá từ kho • "
+     "đổi đội phí 20,000 $ • `iy army add <cá>` thêm cá từ kho • "
      "`iy army remove <cá>` rút cá về kho • cho cá ăn buff HP/ATK, "
      "chữa lành cá trọng thương trước khi đánh boss."),
     ("🐉 World Boss", ORANGE,
-     "Quỹ Gold Server 1M–5M sinh mỗi kỳ, thắng trừ quỹ, quỹ cạn "
+     "Quỹ $ Server 1M–5M sinh mỗi kỳ, thắng trừ quỹ, quỹ cạn "
      "thưởng 1,000. `iyboss` xem boss/quỹ/điểm yếu • "
      "`iy boss fight` đánh boss bằng đội cá, chia thưởng theo "
      "sát thương."),

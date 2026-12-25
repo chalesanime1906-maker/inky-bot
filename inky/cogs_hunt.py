@@ -158,7 +158,7 @@ class Hunt(commands.Cog):
             f"{zone['desc']}\n"
             f"**Bẫy:** {trap['label']} (bắt +{trap['catch']}%, thú "
             f"hiếm x{trap['rare']}) • **Mồi nhử:** {bait['label']} "
-            f"x{bait_qty} ({bait['price']} Gold/cái, thú hiếm "
+            f"x{bait_qty} ({bait['price']} $/cái, thú hiếm "
             f"x{bait['rare']})\n"
             f"**Cơ hội khu này:** {chance}\n"
             f"**Ước tính:** khoảng **{ev:.0f}** {self.gold(guild)}/lượt "
@@ -230,7 +230,7 @@ class Hunt(commands.Cog):
             f"**{pending['kg']:.1f} kg**{shiny}\n"
             f"Bán ngay được **{pending['value']:,}** "
             f"{self.gold(guild)}, hoặc giữ làm thú trưng bày hiện "
-            f"lên `iyme` (không nhận Gold).\n"
+            f"lên `iyme` (không nhận $).\n"
             f"Album **{len(data['collection'])}/180** loài • Số dư "
             f"**{nk.gold_of(user):,}** {self.gold(guild)}"
             + (f"\n{note}" if note else ""))
@@ -335,13 +335,13 @@ class Hunt(commands.Cog):
         user = self._user(member.id)
         data = hd.state_of(user)
         lines = [f"# {self.em('yan29_ui_trap', guild)} Shop Bẫy & Mồi Nhử",
-                 f"Số dư **{nk.gold_of(user):,}** {self.gold(guild)} • "
+                 f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)} • "
                  f"Mồi miễn phí: 5 lá thơm mỗi giờ.",
                  "**Bẫy** (mua 1 lần, bấm để dùng):"]
         for key, trap in hd.TRAPS.items():
             state = ("đang dùng" if data["trap"] == key else
                      "đã có" if key in data["traps"] else
-                     f"{trap['price']:,} Gold")
+                     f"{trap['price']:,} $")
             lines.append(f"{self.em('yan29_ui_trap', guild)} "
                          f"**{trap['label']}** — {state} • "
                          f"{trap['desc']}")
@@ -350,7 +350,7 @@ class Hunt(commands.Cog):
             lines.append(f"{self.em('yan29_ui_bait', guild)} "
                          f"**{bait['label']}** "
                          f"x{int(data['baits'].get(key, 0))} — "
-                         f"{bait['price']} Gold/cái • {bait['desc']}")
+                         f"{bait['price']} $/cái • {bait['desc']}")
         if note:
             lines.append(note)
         uid = member.id
@@ -482,7 +482,7 @@ class Hunt(commands.Cog):
                     f"{member.mention} suýt bắt được nhưng nó thoát "
                     f"rồi. Vẫn được +3 XP, pity tăng 1.\n"
                     f"Hồi chiêu **{fmt_left(COOLDOWNS['hunt'])}** • "
-                    f"Số dư **{nk.gold_of(user):,}** {self.gold(guild)}")
+                    f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}")
                 rows = [[self._btn(member.id, "home", "Về board săn",
                                    guild, "yan29_ui_forest"),
                          self._btn(member.id, "album", "Album", guild,
@@ -586,7 +586,7 @@ class Hunt(commands.Cog):
                 if nk.gold_of(user) < trap["price"]:
                     return await edit(self.shop_view(
                         member, guild,
-                        f"Không đủ Gold: cần {trap['price']:,}, cậu có "
+                        f"Không đủ $: cần {trap['price']:,}, cậu có "
                         f"{nk.gold_of(user):,}."))
                 nk.add_gold(user, -trap["price"])
                 data["traps"].append(arg)
@@ -602,7 +602,7 @@ class Hunt(commands.Cog):
             if nk.gold_of(user) < cost:
                 return await edit(self.shop_view(
                     member, guild,
-                    f"Không đủ Gold: cần {cost:,}, cậu có "
+                    f"Không đủ $: cần {cost:,}, cậu có "
                     f"{nk.gold_of(user):,}."))
             nk.add_gold(user, -cost)
             data["baits"][arg] = int(data["baits"].get(arg, 0)) + 10
@@ -665,7 +665,7 @@ class Hunt(commands.Cog):
         await interaction.edit_original_response(**board_kwargs(view))
 
     @commands.hybrid_group(
-        name="hunt", description="Săn thú 180 loài kiếm Gold",
+        name="hunt", description="Săn thú 180 loài kiếm $",
         invoke_without_command=True, aliases=["santhu"])
     async def hunt(self, ctx):
         await ctx.send(view=self.home_view(ctx.author, ctx.guild))

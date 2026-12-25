@@ -45,7 +45,7 @@ HELP_HEADINGS = {
     "noitu": "# 🔮 Hướng dẫn chơi nối từ",
     "vua": "# 🔮 Vua Tiếng Việt",
     "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
-    "gold": "# 🔮 Hướng dẫn kiếm Gold",
+    "gold": "# 🔮 Hướng dẫn kiếm Đô",
     "baucua": "# 🔮 Game Bầu Cua",
     "xuxi": "# 🔮 Game Xù xi",
     "khac": "# 🔮 Tính năng khác",
@@ -55,7 +55,7 @@ HELP_HEADINGS = {
 # (value, nhãn select, mô tả select, nội dung embed mục)
 HELP_CATEGORIES = [
     ("minigame", "Minigame & Casino", "Tài xỉu, blackjack, slot, lật xu...",
-     "**`/taixiu`** · `iytaixiu` — Tài xỉu 45 giây, cược tối đa 250.000 Gold\n"
+     "**`/taixiu`** · `iytaixiu` — Tài xỉu 45 giây, cược tối đa 250.000 $\n"
      "**`iynhacai <quỹ> [max cược]`** · `/nhacai` — Làm nhà cái tài xỉu ôm quỹ 1.000-1.000.000, cả kênh cược chống bạn, quỹ bảo chứng mọi cửa\n"
      "**`/bj cuoc:<số>`** · `iybj <cược>` — Blackjack Hit/Stand, thắng x2, blackjack x2.5\n"
      "**`/xu-xi cuoc:<số>`** · `iyxuxi <cược>` — Xù xì kéo búa bao với bot, thắng x2\n"
@@ -64,7 +64,7 @@ HELP_CATEGORIES = [
      "**`iytxx <mặt 1-6> <cược>`** · `/txx` — Đoán mặt 1 xúc xắc, trúng x6\n"
      "**`/lixi <số>`** · `iylixi <số>` — Tung bao lì xì 1 phút, đến sớm nhận nhiều\n"
      "**`iymonopoly <cược>`** · `iymnpl` — Monopoly quay 6 số (tối thiểu 100)\n"
-     "**`iyanxin @user gold/ticket <số>`** — Xin Gold/ticket, chờ người kia đồng ý\n"
+     "**`iyanxin @user gold/ticket <số>`** — Xin $/ticket, chờ người kia đồng ý\n"
      "**`iymines <cược> [bom]`** · `/mines` — Dò mìn 3x3, mở ô tránh bom, rút tiền bất cứ lúc nào\n"
      "**`iycrash <cược>`** · `/crash` — Hệ số tăng dần, rút tiền trước khi nổ 💥\n"
      "**`iyhilo <cược>`** · `/hilo` — Đoán lá sau cao/thấp hơn, chuỗi càng dài hệ số càng cao\n"
@@ -81,7 +81,7 @@ HELP_CATEGORIES = [
      "**`iyfish`** · `iycraft` — Câu cá, chế cần câu\n"
      "**`iyarmy`** · `iyboss fight` · `iypvp @user` — Đội cá, boss tuần, đấu PvP"),
     ("gacha", "Gacha động vật", "Quay thú 200 con, SSS thần thú",
-     "**`iygacha`** · `/gacha` — Board quay thú: x1 500 Gold, x10 4.500 Gold\n"
+     "**`iygacha`** · `/gacha` — Board quay thú: x1 500 $, x10 4.500 $\n"
      "**`iygacha 1`** · **`iygacha 10`** — Quay ngay 1/10 lượt\n"
      "200 con 6 bậc N65 R55 SR38 SSR22 UR12 SSS8 — tỉ lệ N55% R28% SR11% SSR4,5% UR1,2% SSS0,3%\n"
      "Animation trứng rung/nứt phát sáng theo bậc, nút Bỏ qua hiện ngay kết quả\n"
@@ -100,9 +100,9 @@ HELP_CATEGORIES = [
      "180 loài 6 khu: Rừng Xanh → Đồng Cỏ → Núi Đá → Tuyết Trắng → Sa Mạc → Rừng Thần Thoại\n"
      "Thú SHINY giá x5 • pity 20 lượt chắc Siêu hiếm+ • bắt xong chọn Bán ngay/Giữ trưng bày\n"
      "**`iyhunt album <tên>`** tìm thú"),
-    ("noitu", "Chơi nối từ", "Nối từ tiếng Việt kiếm Gold",
+    ("noitu", "Chơi nối từ", "Nối từ tiếng Việt kiếm $",
      "Vào kênh nối từ rồi gõ từ 2 tiếng nối tiếp tiếng cuối của từ trước.\n"
-     "**Từ đúng +300 Gold** · **từ thắng** (không ai nối lại được) **tổng +1.600 Gold**\n"
+     "**Từ đúng +300 $** · **từ thắng** (không ai nối lại được) **tổng +1.600 $**\n"
      "Từ đã dùng bị khóa 20 ván, không tự nối 2 lượt liên tiếp.\n"
      "**`/noitu start`** · `iynoitu start` — Mở ván nối từ tiếng Việt\n"
      "**`stop!`** — Đổi sang ván mới ngay\n"
@@ -110,47 +110,47 @@ HELP_CATEGORIES = [
      "**`/rank`** · `iyrank` — Bảng xếp hạng riêng server này: nối từ / Word Chain / Vua"),
     ("vua", "Vua Tiếng Việt", "Sắp xếp chữ cái thành từ đúng",
      "**`start!`** — Bắt đầu Vua Tiếng Việt, nhìn hình sắp xếp chữ thành từ có nghĩa\n"
-     "Đoán đúng mỗi vòng **+500 Gold**, 60 giây/vòng\n"
+     "Đoán đúng mỗi vòng **+500 $**, 60 giây/vòng\n"
      "**`stop!`** — Dừng ván Vua\n"
      "Dự phòng: **`/vua`** · `iyvua` · **`/rank`** · `iyrank` xem xếp hạng"),
     ("wordchain", "Nối từ tiếng anh", "Word Chain nối theo chữ cái cuối",
      "**`/noitu english`** · `iynoitu english` — Mở ván Word Chain\n"
      "Gõ từ tiếng Anh bắt đầu bằng chữ cái cuối của từ trước.\n"
-     "**Từ đúng +300 Gold** · **từ thắng tổng +1.600 Gold**\n"
+     "**Từ đúng +300 $** · **từ thắng tổng +1.600 $**\n"
      "**`stop!`** — Đổi sang ván mới ngay"),
-    ("gold", "Kiếm Gold", "Daily, số dư, tặng Gold, hồ sơ",
-     "**`/daily`** · `iydaily` — Điểm danh nhận Gold mỗi ngày, giữ chuỗi ngày\n"
-     "**`/bal`** · `iybal` — Xem số dư Gold và vé\n"
-     "**`/me`** · `iyme` — Hồ sơ: Gold, vé, thắng nối từ/Vua, chuỗi daily\n"
-     "**`/give @user <số>`** · `iygive @user <số>` — Tặng Gold (vd `2k`; người nhận trần 100.000/ngày)\n"
-     "**`/goldtop`** · `iygoldtop` — Bảng xếp hạng Gold\n"
+    ("gold", "Kiếm Đô", "Daily, số dư, tặng $, hồ sơ",
+     "**`/daily`** · `iydaily` — Điểm danh nhận $ mỗi ngày, giữ chuỗi ngày\n"
+     "**`/bal`** · `iybal` — Xem số dư $ và vé\n"
+     "**`/me`** · `iyme` — Hồ sơ: $, vé, thắng nối từ/Vua, chuỗi daily\n"
+     "**`/give @user <số>`** · `iygive @user <số>` — Tặng $ (vd `2k`; người nhận trần 100.000/ngày)\n"
+     "**`/goldtop`** · `iygoldtop` — Bảng xếp hạng Đô\n"
      "**`iywork`** · `/work` — Chọn 1 trong 8 việc, cấp nghề tăng lương nhẹ, sự kiện tăng ca/nghỉ ngơi (hồi 1 giờ)\n"
      "**`iyhunt`** · `/hunt` — Săn thú 180 loài, album/bẫy/nhiệm vụ (hồi 30 phút, mục Săn thú riêng)\n"
      "**`iydig`** · `/dig` — Đào đất tìm xu/đá quý/rương 200-6.000 (hồi 45 phút)\n"
      "**`iywheel`** · `/wheel` — Vòng quay miễn phí trúng tới 10.000 (hồi 12 giờ)\n"
      "**`iycrime`** · `/crime` — Phi vụ 65% ăn 1.500-5.000, bị bắt phạt (hồi 2 giờ)\n"
-     "**`iyrob @user`** · `/rob` — Cướp 5-15% Gold người khác, thua đền 1.000 (hồi 4 giờ)\n"
-     "Kiếm thêm: nối từ +300/từ đúng, Vua Tiếng Việt +500/vòng, farm/câu cá bán lấy Gold."),
+     "**`iyrob @user`** · `/rob` — Cướp 5-15% $ người khác, thua đền 1.000 (hồi 4 giờ)\n"
+     "Kiếm thêm: nối từ +300/từ đúng, Vua Tiếng Việt +500/vòng, farm/câu cá bán lấy $."),
     ("baucua", "Game Bầu Cua", "Cược Nai Bầu Gà Cá Cua Tôm",
      "**`/baucua`** · `iybaucua` — Mở phòng Bầu Cua 30 giây\n"
-     "Bấm con muốn cược rồi nhập số Gold, tối đa 250.000/người.\n"
+     "Bấm con muốn cược rồi nhập số $, tối đa 250.000/người.\n"
      "10 giây cuối đếm từng số, icon chạy rồi mở từng con 1-2-3.\n"
      "Trúng 1/2/3 con nhận lại tiền cược + 1/2/3 lần tiền cược."),
-    ("xuxi", "Game Xù xi", "Kéo búa bao cược Gold với bot",
+    ("xuxi", "Game Xù xi", "Kéo búa bao cược $ với bot",
      "**`/xu-xi cuoc:<số>`** · `iyxuxi <cược>` — Xù xì 1vs1 với bot\n"
-     "Cược 30-250.000 Gold, chọn Búa/Kéo/Bao trong 30 giây.\n"
+     "Cược 30-250.000 $, chọn Búa/Kéo/Bao trong 30 giây.\n"
      "Thắng nhận **x2**, hòa hoàn tiền, thua mất cược.\n"
      "Không nhập cược thì đấu với người khác cho vui."),
     ("khac", "Tính năng khác", "Quản lý, cộng đồng, thông báo",
      "**Quản lý** (Ban kỷ luật): `/mute` `/unmute` `/clear` `/lock` `/unlock` · `/trigger add`\n"
      "**Cộng đồng**: `/confess` ẩn danh (media/kênh khác +100k) · `/birthday` `/birthdays` · `/pickroles`\n"
      "**Từ điển**: `/report <từ>` báo cáo từ · `/them-tu <từ>` thêm từ nối từ dùng ngay\n"
-     "**Ảnh**: `/check-var @user` xem avatar tự xóa (20s 50k/1p 20k) · `/rmbg` xóa nền 200 Gold\n"
+     "**Ảnh**: `/check-var @user` xem avatar tự xóa (20s 50k/1p 20k) · `/rmbg` xóa nền 200 $\n"
      "**Ticket & giveaway**: `/ticketpanel` · `/close` · `/giveaway` · `/reroll`\n"
      "**Thông báo**: `/announce` · `/schedule` hẹn giờ · `/schedules` · `/unschedule`\n"
      "**Khác**: `/snipe` tin vừa xóa · `/tag` · `/stats` thống kê kênh · `/yt` kênh YouTube · `/ping`"),
     ("bot", "Thông tin BOT", "Giới thiệu Inky và cách dùng lệnh",
-     "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm minigame và nối từ kiếm Gold.\n"
+     "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm minigame và nối từ kiếm $.\n"
      "Mọi lệnh dùng được 3 cách: slash **`/lệnh`**, prefix **`iy lệnh`** và viết liền **`iylệnh`** (vd `iydaily`, `iybal`, `iytaixiu`).\n"
      "Lệnh prefix bot reply thẳng vào tin lệnh cho dễ theo dõi."),
 ]

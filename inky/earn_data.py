@@ -1,6 +1,6 @@
 """Dữ liệu việc làm iywork: 8 việc, icon yan31_* riêng từng việc.
 
-Cân bằng: lương gốc trung bình ~1.050 Gold/ca. Nghỉ ngơi +15% chắc
+Cân bằng: lương gốc trung bình ~1.050 $/ca. Nghỉ ngơi +15% chắc
 chắn (EV ~1.208), tăng ca 60% +50% / 40% +10% (EV hệ số 1,34 ->
 ~1.407). Cấp nghề +2%/cấp trần +30%, chuỗi ngày +25/ngày trần
 +250. So với cũ 600-2.000 (EV 1.300) thì người mới gần như cũ,

@@ -46,7 +46,7 @@ def test_new_user_profile_renders_all_fields():
     cog, store = _cog()
     view = cog.profile_view(_member(), guild=None)
     text = _text(view)
-    for needle in ("Kou", "Tân thủ", "Tài sản", "Gold",
+    for needle in ("Kou", "Tân thủ", "Tài sản", "$",
                    "Ticket", "Nối từ / Vua", "Điểm danh",
                    "nhận được ngay", "Nông trại", "0/3",
                    "Bộ sưu tập động vật", "0/200", "Pity SSR+",

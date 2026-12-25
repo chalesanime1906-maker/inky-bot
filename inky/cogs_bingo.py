@@ -167,16 +167,16 @@ class Bingo(commands.Cog):
         return None
 
     @commands.hybrid_command(
-        name="bingo", description="Mở phòng Bingo 75 số cược Gold")
+        name="bingo", description="Mở phòng Bingo 75 số cược $")
     @discord.app_commands.describe(
-        ve="Giá vé 100-50.000 Gold (mặc định 1.000)")
+        ve="Giá vé 100-50.000 $ (mặc định 1.000)")
     async def bingo(self, ctx, ve: str = None):
         price = TICKET_DEFAULT if ve is None else \
             nk.parse_add_money_amount(ve)
         if price is None or not TICKET_MIN <= price <= TICKET_MAX:
             return await ctx.send(
                 f"Giá vé Bingo từ **{TICKET_MIN:,}** tới "
-                f"**{TICKET_MAX:,}** Gold nhé, vd `iybingo 1000`.",
+                f"**{TICKET_MAX:,}** $ nhé, vd `iybingo 1000`.",
                 ephemeral=bool(ctx.interaction))
         await self.open_room(ctx.channel, ctx.guild, ctx.author.id,
                              price, ctx=ctx)
@@ -408,7 +408,7 @@ class Bingo(commands.Cog):
         user = self.store.user(interaction.user.id)
         if nk.gold_of(user) < price:
             return await interaction.response.send_message(
-                f"Không đủ Gold mua vé: vé **{price:,}**, cậu có "
+                f"Không đủ $ mua vé: vé **{price:,}**, cậu có "
                 f"**{nk.gold_of(user):,}**.", ephemeral=True)
         nk.add_gold(user, -price)
         self.store.save_user(user)

@@ -1,4 +1,4 @@
-"""Logic thuần kiểu Neko: Gold, điểm danh, tài xỉu, nối từ EN, Vua Tiếng Việt.
+"""Logic thuần kiểu Neko: $, điểm danh, tài xỉu, nối từ EN, Vua Tiếng Việt.
 
 Tách khỏi Discord để test offline. Dữ liệu người chơi lưu trong store
 (collection ``users``) nên bền trên đĩa Pika / Mongo như phần quản lý.
@@ -27,7 +27,7 @@ _en_cache: set[str] | None = None
 _en_starts: dict[str, int] | None = None
 
 
-# -- Gold / điểm danh ------------------------------------------------------
+# -- $ / điểm danh ------------------------------------------------------
 
 def gold_of(user: dict) -> int:
     return int(user.get("gold", 0))
@@ -65,7 +65,7 @@ def migrate_ranking_reset(store) -> bool:
     """Reset Wins/Total ranking cũ về 0 đúng một lần, có cờ bền.
 
     Bảng rank từ nay tách theo guild nên dữ liệu gộp cũ không dùng nữa:
-    xóa field ranking cũ + ``rank_stats`` hiện có. Giữ nguyên Gold,
+    xóa field ranking cũ + ``rank_stats`` hiện có. Giữ nguyên $,
     ticket, farm, goldtop và tổng cá nhân cho /me (``noitu_wins``,
     ``noitu_moves``, ``vua_round_wins``, ``vua_wins``). Cờ ghi sau
     cùng trong ``meta`` để restart không reset dữ liệu mới.
@@ -155,7 +155,7 @@ def ranking_rows(users, game: str, guild_id=None, limit: int = 20,
 
 
 def parse_give_amount(text) -> int | None:
-    """Số Gold cho /give: 2000, 2.000, 2,000 hoặc 2k; sai định dạng -> None."""
+    """Số $ cho /give: 2000, 2.000, 2,000 hoặc 2k; sai định dạng -> None."""
     raw = str(text or "").strip().lower().replace(",", "").replace(".", "")
     mult = 1000 if raw.endswith("k") else 1
     if mult > 1:
@@ -166,11 +166,11 @@ def parse_give_amount(text) -> int | None:
 
 
 BOT_OWNER_ID = 1377196723998556271  # ID duy nhất dùng được iyaddmoney
-ADD_MONEY_MAX = 100_000_000  # trần Gold cộng một lần bằng iyaddmoney
+ADD_MONEY_MAX = 100_000_000  # trần $ cộng một lần bằng iyaddmoney
 
 
 def parse_add_money_amount(text) -> int | None:
-    """Số Gold cho iyaddmoney: 1000, 1.000, 1,000, 1k, 1.5k, 1m.
+    """Số $ cho iyaddmoney: 1000, 1.000, 1,000, 1k, 1.5k, 1m.
 
     Số âm/0 vẫn parse ra để cog báo lỗi rõ; sai định dạng -> None.
     Dấu chấm/phẩy không hậu tố là dấu phân cách nghìn (1.000), có
@@ -190,7 +190,7 @@ def parse_add_money_amount(text) -> int | None:
             return None
         value = int(whole) * mult + int(frac) * mult // 10 ** len(frac)
         if int(frac) * mult % 10 ** len(frac):
-            return None  # lẻ dưới 1 Gold, không làm tròn tiền
+            return None  # lẻ dưới 1 $, không làm tròn tiền
         return sign * value
     raw = raw.replace(",", "").replace(".", "")
     if not raw.isdigit():
@@ -207,20 +207,20 @@ def parse_user_id(text) -> int | None:
 
 
 def admin_add_gold(user: dict, amount: int):
-    """Chủ bot cộng Gold: (số dư mới, None) hoặc (None, lỗi).
+    """Chủ bot cộng $: (số dư mới, None) hoặc (None, lỗi).
 
-    Không tính trần give/ngày, không tính tổng Gold nối từ; số
+    Không tính trần give/ngày, không tính tổng $ nối từ; số
     <= 0 hoặc quá trần/lần bị chặn, không sửa record khi lỗi.
     """
     amount = int(amount)
     if amount <= 0:
-        return None, "Số Gold thêm phải lớn hơn 0 nhé."
+        return None, "Số $ thêm phải lớn hơn 0 nhé."
     if amount > ADD_MONEY_MAX:
-        return None, f"Thêm tối đa {ADD_MONEY_MAX:,} Gold một lần thôi."
+        return None, f"Thêm tối đa {ADD_MONEY_MAX:,} $ một lần thôi."
     return add_gold(user, amount), None
 
 
-GIVE_RECEIVE_CAP = 100_000  # trần Gold một người nhận được mỗi ngày
+GIVE_RECEIVE_CAP = 100_000  # trần $ một người nhận được mỗi ngày
 
 
 def give_received_today(receiver: dict, today=None) -> int:
@@ -232,24 +232,24 @@ def give_received_today(receiver: dict, today=None) -> int:
 
 def transfer_gold(sender: dict, receiver: dict,
                   amount: int, today=None) -> str | None:
-    """Chuyển Gold người gửi -> người nhận; trả lỗi hoặc None nếu xong.
+    """Chuyển $ người gửi -> người nhận; trả lỗi hoặc None nếu xong.
 
-    Chặn số <= 0, không đủ số dư và trần nhận 100,000 Gold/ngày của
+    Chặn số <= 0, không đủ số dư và trần nhận 100,000 $/ngày của
     người nhận (mẫu thật); không sửa gì khi lỗi. Tự give / bot nhận do
     cog chặn theo ID trước khi gọi.
     """
     amount = int(amount)
     if amount <= 0:
-        return "Số Gold tặng phải lớn hơn 0 nhé."
+        return "Số $ tặng phải lớn hơn 0 nhé."
     if gold_of(sender) < amount:
-        return (f"Không đủ Gold: cậu có {gold_of(sender):,}, "
+        return (f"Không đủ $: cậu có {gold_of(sender):,}, "
                 f"không tặng được {amount:,}.")
     today = today or date.today()
     received = give_received_today(receiver, today)
     left = GIVE_RECEIVE_CAP - received
     if amount > left:
         return (f"Người nhận hôm nay chỉ có thể nhận thêm "
-                f"{max(0, left):,} Gold nữa thôi (trần "
+                f"{max(0, left):,} $ nữa thôi (trần "
                 f"{GIVE_RECEIVE_CAP:,}/ngày).")
     add_gold(sender, -amount)
     add_gold(receiver, amount)
@@ -281,17 +281,17 @@ CHOICE_LABELS = {"xiu": "Xỉu", "tai": "Tài", "chan": "Chẵn", "le": "Lẻ",
 
 
 def parse_bet(text, balance: int) -> tuple[int | None, str | None]:
-    """Modal nhập Gold: số nguyên 1..250.000 và không quá số dư."""
+    """Modal nhập $: số nguyên 1..250.000 và không quá số dư."""
     raw = str(text or "").replace(",", "").replace(".", "").strip()
     if not raw.isdigit():
-        return None, "Nhập số Gold nguyên nhé, vd `10000`."
+        return None, "Nhập số $ nguyên nhé, vd `10000`."
     amount = int(raw)
     if amount <= 0:
-        return None, "Cược phải lớn hơn 0 Gold."
+        return None, "Cược phải lớn hơn 0 $."
     if amount > TAIXIU_MAX_BET:
-        return None, f"Cược tối đa {TAIXIU_MAX_BET:,} Gold thôi."
+        return None, f"Cược tối đa {TAIXIU_MAX_BET:,} $ thôi."
     if amount > balance:
-        return None, f"Không đủ Gold: cậu có {balance:,} Gold."
+        return None, f"Không đủ $: cậu có {balance:,} $."
     return amount, None
 
 
@@ -405,7 +405,7 @@ def vn_move(game: dict, word: str, author_id: int,
     ván còn phải đợi —
     kiểu Neko: không X, bot nhắn còn bao nhiêu ván nữa. Cùng người vừa
     nối: 'self', nhắc đợi đối thủ. Cả ba giữ nguyên chain/waiting/last,
-    không cộng Gold. Chỉ chat khác 2 âm tiết mới 'ignore'.
+    không cộng $. Chỉ chat khác 2 âm tiết mới 'ignore'.
     history {từ: ván cuối dùng} được cập nhật tại chỗ khi ok/win; thiếu
     history (ván cũ) thì coi các từ đã dùng là dùng ở ván hiện tại.
     """

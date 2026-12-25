@@ -1,10 +1,10 @@
 """Săn thú 180 loài: 36 họ x 5 biến thể, 6 khu, emoji yan29_<slug>.
 
-EV: lượt săn 30 phút. Khu đầu giá trung bình ~420 Gold/lượt bắt
+EV: lượt săn 30 phút. Khu đầu giá trung bình ~420 $/lượt bắt
 thành công (tỉ lệ bắt ~88-97% theo lựa chọn/bẫy), khu cuối
 ~1.900. Cũ: 20% trắng, EV ~1.384/lượt. Mới người mới thấp hơn
 chút nhưng chắc chắn có thú lần đầu + album/nhiệm vụ; cuối game
-cao hơn có trần, mồi xịn tốn Gold.
+cao hơn có trần, mồi xịn tốn $.
 """
 import random
 from datetime import datetime, timedelta, timezone
@@ -199,7 +199,7 @@ def daily_quests(data, now):
              "target": 2, "metric": "rare", "reward": 600},
             {"id": "species3", "label": "Bắt 3 loài khác nhau",
              "target": 3, "metric": "species", "reward": 550},
-            {"id": "sell1500", "label": "Bán thú được 1.500 Gold",
+            {"id": "sell1500", "label": "Bán thú được 1.500 $",
              "target": 1500, "metric": "sell", "reward": 400},
         ]
         quest.clear()

@@ -87,7 +87,7 @@ class BankerBetModal(discord.ui.Modal):
                                "chống nhà cái")
         self.cog, self.room_id, self.choice = cog, room_id, choice
         self.amount = discord.ui.TextInput(
-            label="Số Gold muốn cược", placeholder="vd 10000 hoặc 10k",
+            label="Số $ muốn cược", placeholder="vd 10000 hoặc 10k",
             max_length=12, required=True)
         self.add_item(self.amount)
 
@@ -207,7 +207,7 @@ class Banker(commands.Cog):
         name="nhacai",
         description="Làm nhà cái tài xỉu ôm quỹ cho cả kênh cược")
     @discord.app_commands.describe(
-        quy="Quỹ nhà cái 1.000-1.000.000 Gold (vd 100k)",
+        quy="Quỹ nhà cái 1.000-1.000.000 $ (vd 100k)",
         maxcuoc="Cược tối đa mỗi người/ván (mặc định 10% quỹ)")
     async def nhacai(self, ctx, quy: str, maxcuoc: str = None):
         async def reply(text):
@@ -217,7 +217,7 @@ class Banker(commands.Cog):
         if pool is None or not POOL_MIN <= pool <= POOL_MAX:
             return await reply(
                 f"Quỹ nhà cái từ **{POOL_MIN:,}** tới "
-                f"**{POOL_MAX:,}** Gold nhé, vd `iynhacai 100k`.")
+                f"**{POOL_MAX:,}** $ nhé, vd `iynhacai 100k`.")
         if maxcuoc is None:
             max_bet = max(30, min(MAX_BET_CAP, pool // 10))
         else:
@@ -225,11 +225,11 @@ class Banker(commands.Cog):
             if max_bet is None or not 30 <= max_bet <= MAX_BET_CAP:
                 return await reply(
                     f"Max cược mỗi người từ **30** tới "
-                    f"**{MAX_BET_CAP:,}** Gold nhé.")
+                    f"**{MAX_BET_CAP:,}** $ nhé.")
         user = self.store.user(ctx.author.id)
         if nk.gold_of(user) < pool:
             return await reply(
-                f"Không đủ Gold làm quỹ: cậu có "
+                f"Không đủ $ làm quỹ: cậu có "
                 f"**{nk.gold_of(user):,}**, quỹ cần **{pool:,}**.")
         lock = self._open_locks.setdefault(ctx.channel.id,
                                            asyncio.Lock())
@@ -307,7 +307,7 @@ class Banker(commands.Cog):
             f"Tổng cược ván **{total_bet:,}** {gold} • Quỹ đang "
             f"bảo chứng **{oblig:,}/{room['pool']:,}** {gold}\n"
             f"⏳ Khóa cược <t:{left}:R> — chọn cửa bên dưới rồi "
-            f"nhập Gold.\n"
+            f"nhập $.\n"
             f"**Tài/Xỉu/Chẵn/Lẻ** thắng nhận **x2** • "
             f"**Số cụ thể** thắng nhận **x11** (bão 3/18 Tài/Xỉu "
             f"đều thua).")
@@ -424,29 +424,29 @@ class Banker(commands.Cog):
         amount = nk.parse_add_money_amount(raw)
         if amount is None or amount <= 0:
             return await interaction.response.send_message(
-                "Nhập số Gold nguyên nhé, vd `10000` hoặc `10k`.",
+                "Nhập số $ nguyên nhé, vd `10000` hoặc `10k`.",
                 ephemeral=True)
         mine = sum(int(b["amount"]) for b in room.get("bets", [])
                    if b["user_id"] == interaction.user.id)
         if mine + amount > room["max_bet"]:
             return await interaction.response.send_message(
                 f"Ván này mỗi người cược tối đa "
-                f"**{room['max_bet']:,}** Gold, cậu đã cược "
+                f"**{room['max_bet']:,}** $, cậu đã cược "
                 f"**{mine:,}** rồi.", ephemeral=True)
         cover = max_additional_bet(room.get("bets", []),
                                    room["pool"], choice)
         if amount > cover:
             return await interaction.response.send_message(
                 f"Quỹ nhà cái không bảo chứng nổi cửa này: quỹ "
-                f"**{room['pool']:,}** Gold chỉ còn bảo chứng được "
-                f"**{cover:,}** Gold cho cửa "
+                f"**{room['pool']:,}** $ chỉ còn bảo chứng được "
+                f"**{cover:,}** $ cho cửa "
                 f"**{nk.CHOICE_LABELS[choice]}**. Cược ít lại hoặc "
                 f"chọn cửa khác nhé, chưa trừ đồng nào.",
                 ephemeral=True)
         user = self.store.user(interaction.user.id)
         if nk.gold_of(user) < amount:
             return await interaction.response.send_message(
-                f"Không đủ Gold: cậu có **{nk.gold_of(user):,}**.",
+                f"Không đủ $: cậu có **{nk.gold_of(user):,}**.",
                 ephemeral=True)
         nk.add_gold(user, -amount)
         self.store.save_user(user)
@@ -467,7 +467,7 @@ class Banker(commands.Cog):
             f"**{amount:,}** {self._gold(interaction.guild)} vào "
             f"**{nk.CHOICE_LABELS[choice]}** chống nhà cái "
             f"<@{room['banker_id']}>. Số dư còn "
-            f"**{nk.gold_of(user):,}** Gold.", ephemeral=True)
+            f"**{nk.gold_of(user):,}** $.", ephemeral=True)
         await self._edit_board(room)
 
     # -- nút nhà cái ------------------------------------------------------

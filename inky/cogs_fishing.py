@@ -136,7 +136,7 @@ class Fishing(commands.Cog):
         if int(data["caught"]) < 5:
             tutorial = (f"\n**Người mới ({data['caught']}/5):** bấm "
                         f"**Câu ngay** — 5 lần đầu chắc chắn có cá, "
-                        f"lần 5 có cá Hiếm. Cá thường tự bán lấy Gold, "
+                        f"lần 5 có cá Hiếm. Cá thường tự bán lấy $, "
                         f"cá quý bot giữ trong Túi cá cho cậu.")
         missing = [k for k in fd.zone_species(data["zone"])
                    if k not in data["collection"]]
@@ -157,7 +157,7 @@ class Fishing(commands.Cog):
             f"{self.em('yan28_ui_wave', guild)} {zone['desc']}\n"
             f"**Cần:** {rod['label']} (cá hiếm x{rod['rare']}, chờ "
             f"{rod['cd']}s) • **Mồi:** {bait['label']} x{bait_qty} "
-            f"(mua {bait['price']} Gold/cái, cá hiếm x{bait['rare']})\n"
+            f"(mua {bait['price']} $/cái, cá hiếm x{bait['rare']})\n"
             f"**Cơ hội khu này:** {chance}\n"
             f"**Ước tính:** trung bình khoảng **{ev:.0f}** "
             f"{self.gold(guild)}/lần trước tiền mồi • "
@@ -166,7 +166,7 @@ class Fishing(commands.Cog):
             f"Pity: còn **{max(0, fd.PITY_RARE - data['pity_rare'])}** "
             f"lần nữa chắc chắn Siêu hiếm+ • Chuỗi câu "
             f"**x{data['combo']}** • Túi **{len(data['bag_items'])}"
-            f"/{fd.BAG_MAX}** • Số dư **{nk.gold_of(user):,}** "
+            f"/{fd.BAG_MAX}** • Số dư **{nk.gold_of(user):,} $** "
             f"{self.gold(guild)}"
             f"{tutorial}{hint}"
             + (f"\n{note}" if note else ""))
@@ -341,13 +341,13 @@ class Fishing(commands.Cog):
         user = self._user(member.id)
         data = gl.fish_of(user)
         lines = [f"# {self.em('yan28_ui_bag', guild)} Shop Cần & Mồi",
-                 f"Số dư **{nk.gold_of(user):,}** {self.gold(guild)} • "
+                 f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)} • "
                  f"Mồi miễn phí: 10 mồi thường mỗi giờ.",
                  "**Cần câu** (mua 1 lần, bấm để dùng):"]
         for key, rod in fd.RODS.items():
             state = ("đang dùng" if data["rod"] == key else
                      "đã có" if key in data["rods"] else
-                     f"{rod['price']:,} Gold")
+                     f"{rod['price']:,} $")
             lines.append(f"{self.em('yan28_ui_rod', guild)} "
                          f"**{rod['label']}** — {state} • cá hiếm "
                          f"x{rod['rare']} • chờ {rod['cd']}s • "
@@ -357,7 +357,7 @@ class Fishing(commands.Cog):
             qty = int(data["baits"].get(key, 0))
             lines.append(f"{self.em('yan28_ui_bait', guild)} "
                          f"**{bait['label']}** x{qty} — "
-                         f"{bait['price']} Gold/cái • cá hiếm "
+                         f"{bait['price']} $/cái • cá hiếm "
                          f"x{bait['rare']} • shiny x{bait['shiny']} • "
                          f"{bait['desc']}")
         if note:
@@ -458,7 +458,7 @@ class Fishing(commands.Cog):
             "giây rồi câu tiếp.\n"
             "**2.** Người mới được tặng cần tre + 20 mồi thường, "
             "5 lần đầu chắc chắn có cá.\n"
-            "**3.** Cá Thường/Hiếm tự bán lấy Gold. Cá quý vào "
+            "**3.** Cá Thường/Hiếm tự bán lấy $. Cá quý vào "
             "**Túi cá**, bấm **Bán hết** khi muốn bán; **Khóa cá quý** "
             "để không bán nhầm.\n"
             "**4.** Lên cấp câu cá để mở **Sông Quê → Bờ Biển → "
@@ -541,14 +541,14 @@ class Fishing(commands.Cog):
                               f"— kiểm tra Đổi khu mở khu mới chưa")
             if result["combo_bonus"]:
                 extras.append(f"Chuỗi x{result['combo']} thưởng "
-                              f"+{result['combo_bonus']:,} Gold")
+                              f"+{result['combo_bonus']:,} $")
             if result["golden_bonus"]:
                 extras.append(f"Bắt trúng sự kiện cá vàng cả kênh "
-                              f"+{result['golden_bonus']:,} Gold")
+                              f"+{result['golden_bonus']:,} $")
             if golden_started:
                 extras.append("Cá vàng vừa xuất hiện ở kênh này 10 "
                               "phút — ai câu tiếp đầu tiên nhận "
-                              f"+{fd.GOLDEN_BONUS:,} Gold")
+                              f"+{fd.GOLDEN_BONUS:,} $")
             if result["beginner"]:
                 extras.append("Mẹo: cá quý bot giữ trong Túi cá, "
                               "bấm Túi cá để xem/bán")
@@ -715,7 +715,7 @@ class Fishing(commands.Cog):
 
     # -- lệnh ---------------------------------------------------------------
     @commands.hybrid_group(
-        name="fish", description="Câu cá 320 loài kiếm Gold",
+        name="fish", description="Câu cá 320 loài kiếm $",
         invoke_without_command=True, aliases=["cauca"])
     async def fish(self, ctx):
         await ctx.send(view=self.home_view(ctx.author, ctx.guild))

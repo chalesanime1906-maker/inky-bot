@@ -47,3 +47,12 @@ def test_goldtop_no_raw_id_podium_pagination_own_rank():
     assert file is not None
     assert _podium_image([("A", 100, None), ("B", 90, None),
                           ("C", 80, None)])[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_no_gold_word_in_user_facing_code():
+    import pathlib
+    root = pathlib.Path(__file__).parent.parent / "inky"
+    for path in root.glob("*.py"):
+        text = path.read_text()
+        # Chỉ còn tên class nội bộ GoldTopButton
+        assert "Gold" not in text.replace("GoldTopButton", ""), path

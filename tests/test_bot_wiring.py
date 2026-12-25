@@ -335,7 +335,7 @@ def test_noitu_locked_word_message_no_cross_no_gold():
     assert marks == []  # không X, không tick
     assert bot.store.user(910011).get("gold", 0) == 0
     assert bot.store.get("games", "910201")["waiting"] == "loài"
-    # Ván 21 (đủ 20 ván sau): dùng lại được, +300 Gold, lịch sử cập nhật.
+    # Ván 21 (đủ 20 ván sau): dùng lại được, +300 $, lịch sử cập nhật.
     doc = bot.store.get("games", "910201"); doc["game_no"] = 21
     bot.store.put("games", "910201", doc)
     asyncio.run(neko.on_message(msg(910201, 910011, "loài người")))
@@ -1001,7 +1001,7 @@ def test_cf_owo_spin_message_edited_to_result():
         assert bot.store.user(930001)["gold"] == 0
         # Cược quá số dư: báo lỗi, không gửi tin quay, không trừ.
         asyncio.run(games.cf.callback(games, ctx(), "100", "heads"))
-        assert "Không đủ Gold" in sent[-1]
+        assert "Không đủ $" in sent[-1]
         assert bot.store.user(930001)["gold"] == 0
     finally:
         cg.gl.coinflip, cg.CF_SPIN_SECONDS = real_flip, real_sleep
@@ -1123,12 +1123,12 @@ def test_help_board_neko_style():
         user=SimpleNamespace(id=999), data={"values": ["gold"]},
         response=Resp(), edit_original_response=edit_original_response)
     asyncio.run(select.callback(interaction))
-    assert events == ["defer", ("edit", "# 🔮 Hướng dẫn kiếm Gold")]
+    assert events == ["defer", ("edit", "# 🔮 Hướng dẫn kiếm Đô")]
     assert [o.label for o in select.options] == [
         "Minigame & Casino", "Gacha động vật", "Câu cá 320 loài",
         "Săn thú 180 loài", "Chơi nối từ",
         "Vua Tiếng Việt",
-        "Nối từ tiếng anh", "Kiếm Gold", "Game Bầu Cua", "Game Xù xi",
+        "Nối từ tiếng anh", "Kiếm Đô", "Game Bầu Cua", "Game Xù xi",
         "Tính năng khác", "Thông tin BOT"]
     assert all(o.emoji is None and o.description for o in select.options)
     bodies = {k: help_category_embed(k).description
@@ -1143,14 +1143,14 @@ def test_help_board_neko_style():
         "noitu": "# 🔮 Hướng dẫn chơi nối từ",
         "vua": "# 🔮 Vua Tiếng Việt",
         "wordchain": "# 🔮 Hướng dẫn chơi Nối từ tiếng Anh (Word Chain)",
-        "gold": "# 🔮 Hướng dẫn kiếm Gold",
+        "gold": "# 🔮 Hướng dẫn kiếm Đô",
         "baucua": "# 🔮 Game Bầu Cua",
         "xuxi": "# 🔮 Game Xù xi",
         "khac": "# 🔮 Tính năng khác",
         "bot": "# 🔮 Thông tin BOT"}
     assert all("Hướng dẫn sử dụng BOT" not in b for b in bodies.values())
-    assert "+300 Gold" in bodies["noitu"] and "1.600" in bodies["noitu"]
-    assert "+500 Gold" in bodies["vua"]
+    assert "+300 $" in bodies["noitu"] and "1.600" in bodies["noitu"]
+    assert "+500 $" in bodies["vua"]
     for cmd in ("iydaily", "iybal", "iygive", "iyme"):
         assert cmd in bodies["gold"]
     for cmd in ("iytaixiu", "iybj", "iycf", "iyslot", "iymines",
@@ -1167,7 +1167,7 @@ def test_help_board_neko_style():
     visible = (home.description + "\n" + joined + "\n" + "\n".join(
         f"{o.label} {o.description}" for o in select.options)).lower()
     assert "neko" not in visible
-    assert "minigame và nối từ kiếm gold" in bodies["bot"].lower()
+    assert "minigame và nối từ kiếm $" in bodies["bot"].lower()
 
 
 def test_joined_iy_prefix_parse():
@@ -1393,7 +1393,7 @@ def test_beauty_lobby_boards_kitsune_style():
     assert [f.name for f in board.fields] == [
         "🃏 Bộ bài", "🎯 Lượt rút", "👥 Người chơi", "📌 Lưu ý"]
     assert "▶️ <@1>" in board.fields[2].value
-    assert "Bỏ cuộc phạt 2,000 Gold" in board.fields[-1].value
+    assert "Bỏ cuộc phạt 2,000 $" in board.fields[-1].value
     assert not board.footer.text
     games._ek.pop(777001, None)
 
@@ -2295,7 +2295,7 @@ def test_lixi_claim_ephemeral_all_branches():
         ix = interaction(44)
         await games.lixi_claim(ix)
         results.append(ix)
-        expect = ["tự nhận", "rồi", "hết Gold", "kết thúc",
+        expect = ["tự nhận", "rồi", "hết $", "kết thúc",
                   "Bạn nhận được"]
         for ix, needle in zip(results, expect):
             assert ix.response.defer_kw is None  # không defer, trả thẳng
@@ -2389,7 +2389,7 @@ def test_lixi_claim_dispatch_persistent_board_edit_and_fast_click():
         assert len(ix.edits) == 1, ix.edits
         board = _board_text(ix.edits[0]["view"])
         assert "Đã có **1** người nhận" in board, board
-        assert f"Bao còn **{1000 - share:,}** Gold" in board, board
+        assert f"Bao còn **{1000 - share:,}** $" in board, board
         assert not ix.edits[0]["view"].items[0].disabled
         # Nhận lần hai bị chặn, không cộng thêm.
         ix2 = interaction(99, 9100)
@@ -3307,7 +3307,7 @@ def test_blackjack_board_flow():
         await again.callback(inter)
         assert store.user(777)["gold"] == 3000
         follow = next(e for e in inter.events if e[0] == "followup")
-        assert "Không đủ Gold" in _board_text(follow[2]["view"])
+        assert "Không đủ $" in _board_text(follow[2]["view"])
         for task in games._tasks.values():
             task.cancel()
     try:
@@ -3348,6 +3348,6 @@ def test_blackjack_board_flow():
             send=ctx_send)
         await games.bj.callback(games, ctx, 99999)
         text = _board_text(ctx_sent[-1]["view"])
-        assert "Không đủ Gold" in text and "6,500" in text
+        assert "Không đủ $" in text and "6,500" in text
         assert store.user(777)["gold"] == 6500
     _a.run(broke())

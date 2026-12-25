@@ -314,7 +314,7 @@ class CasinoBalButton(
                                user.get("tickets", 0)) or 0)
         await interaction.followup.send(
             f"{bag} {interaction.user.mention}, bạn hiện có "
-            f"**{int(user.get('gold', 0) or 0):,}** {gold} và "
+            f"**{int(user.get('gold', 0) or 0):,} $** {gold} và "
             f"**{tickets:,}** {ticket} trong tài khoản của mình.",
             ephemeral=True)
 

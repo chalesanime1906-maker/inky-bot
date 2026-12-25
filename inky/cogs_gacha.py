@@ -1,5 +1,5 @@
 """Gacha động vật 200 con 6 rarity N/R/SR/SSR/UR/SSS, emoji riêng
-yan25_* từng con. Quay x1 500 / x10 4.500 Gold, pity SSR+ 30 lượt,
+yan25_* từng con. Quay x1 500 / x10 4.500 $, pity SSR+ 30 lượt,
 SSS 90 lượt, thẻ trùng đổi mảnh, 300 mảnh = 1 lượt miễn phí.
 Tiền trừ + kết quả chốt/lưu TRƯỚC animation: restart giữa animation
 không mất thẻ, không trừ đôi. Bộ sưu tập iyzoo phân trang/lọc/
@@ -365,7 +365,7 @@ class Gacha(commands.Cog):
             f"**{int(state.get('shards', 0)):,}** • Số dư "
             f"**{nk.gold_of(user):,}** {self.em('yan8_gold', guild)}"
             f"{featured_text}\n"
-            f"Quay **x1 {PRICE_1:,}** / **x10 {PRICE_10:,}** Gold • "
+            f"Quay **x1 {PRICE_1:,}** / **x10 {PRICE_10:,}** $ • "
             f"{SHARD_EXCHANGE} mảnh = 1 lượt miễn phí\n"
             f"Tỉ lệ: N 55% • R 28% • SR 11% • SSR 4,5% • UR 1,2% "
             f"• SSS 0,3%\n"
@@ -468,7 +468,7 @@ class Gacha(commands.Cog):
                 timeout=None).set_board(
                     text=(f"# {self.em('yan24_cage', guild)} "
                           f"GACHA ĐỘNG VẬT\n{author.mention} không đủ "
-                          f"Gold: quay x{count} cần **{price:,}**, "
+                          f"$: quay x{count} cần **{price:,}**, "
                           f"cậu có **{nk.gold_of(user):,}** "
                           f"{self.em('yan8_gold', guild)}."),
                     accent=RARITY_COLORS["N"],
@@ -629,7 +629,7 @@ class Gacha(commands.Cog):
         text = (
             f"{head}\n{body}\n"
             f"{'Lượt miễn phí đổi mảnh' if free else 'Đã trừ tiền quay'}"
-            f" • Số dư **{nk.gold_of(user):,}** "
+            f" • Số dư **{nk.gold_of(user):,} $** "
             f"{self.em('yan8_gold', guild)} • Mảnh "
             f"**{int(state.get('shards', 0)):,}** • Bộ sưu tập "
             f"**{owned}/{total}**\n"

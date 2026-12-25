@@ -269,7 +269,7 @@ class Minigames(commands.Cog):
     # -- Crash --------------------------------------------------------------
     @commands.hybrid_command(
         name="crash", description="Crash: hệ số tăng dần, rút trước khi nổ")
-    @discord.app_commands.describe(cuoc="Số Gold cược (tối đa 250.000)")
+    @discord.app_commands.describe(cuoc="Số $ cược (tối đa 250.000)")
     async def crash(self, ctx, cuoc: int):
         user, amount = await self._take_bet(ctx, cuoc)
         if user is None:
@@ -358,7 +358,7 @@ class Minigames(commands.Cog):
     @commands.hybrid_command(
         name="hilo", aliases=["hi-lo"],
         description="Hi-Lo: đoán lá sau cao hay thấp hơn")
-    @discord.app_commands.describe(cuoc="Số Gold cược (tối đa 250.000)")
+    @discord.app_commands.describe(cuoc="Số $ cược (tối đa 250.000)")
     async def hilo(self, ctx, cuoc: int):
         user, amount = await self._take_bet(ctx, cuoc)
         if user is None:
@@ -450,7 +450,7 @@ class Minigames(commands.Cog):
     # -- Plinko ---------------------------------------------------------------
     @commands.hybrid_command(
         name="plinko", description="Plinko: thả bóng qua 8 hàng đinh")
-    @discord.app_commands.describe(cuoc="Số Gold cược (tối đa 250.000)")
+    @discord.app_commands.describe(cuoc="Số $ cược (tối đa 250.000)")
     async def plinko(self, ctx, cuoc: int):
         user, amount = await self._take_bet(ctx, cuoc)
         if user is None:
@@ -531,7 +531,7 @@ class Minigames(commands.Cog):
         name="roulette",
         description="Roulette: cược đỏ/đen/xanh hoặc số 0-36")
     @discord.app_commands.describe(
-        cuoc="Số Gold cược (tối đa 250.000)",
+        cuoc="Số $ cược (tối đa 250.000)",
         cua="đỏ / đen / xanh / số 0-36")
     async def roulette(self, ctx, cuoc: int, cua: str):
         parsed = gl.roulette_parse(cua)
@@ -624,7 +624,7 @@ class Minigames(commands.Cog):
         name="duathu", aliases=["dua-thu"],
         description="Đua thú: cược 1 trong 6 con, thắng x5.4")
     @discord.app_commands.describe(
-        cuoc="Số Gold cược (tối đa 250.000)", con="Số thứ tự thú 1-6")
+        cuoc="Số $ cược (tối đa 250.000)", con="Số thứ tự thú 1-6")
     async def duathu(self, ctx, cuoc: int, con: int):
         if not 1 <= con <= 6:
             return await ctx.send(
@@ -799,7 +799,7 @@ class Minigames(commands.Cog):
                 color=BLUE)
         e = discord.Embed(
             title="# 🪙 Xóc Đĩa Inky - 4 đồng xu đỏ/trắng",
-            description="Chọn cửa bên dưới rồi nhập số Gold muốn "
+            description="Chọn cửa bên dưới rồi nhập số $ muốn "
                         f"cược!\nTối đa **{gl.MINI_MAX_BET:,}** "
                         f"{self.gold()} / cửa.",
             color=BLUE)
@@ -1124,7 +1124,7 @@ class Minigames(commands.Cog):
                     f"Chưa giữ cược — <@{game['opponent']}> bấm "
                     f"**Chấp nhận** mới giữ cược và mở bàn, "
                     f"<t:{int(game['deadline'])}:R> nữa là hết hạn, "
-                    f"không ai mất Gold.")
+                    f"không ai mất $.")
         head = (f"# {vs} CARO 5x5 — 4 quân thắng\n"
                 f"{x_em} {self._caro_player_label(game, 'X')}  {vs}  "
                 f"{o_em} {self._caro_player_label(game, 'O')}\n"
@@ -1156,7 +1156,7 @@ class Minigames(commands.Cog):
             return (f"# {flag} THÁCH ĐẤU CARO {word.upper()}\n"
                     f"{c_em} <@{game['challenger']}> thách đấu "
                     f"{p_em} <@{game['opponent']}> — {word}, "
-                    f"không ai mất Gold.")
+                    f"không ai mất $.")
         pending = ""
         if game.get("pending_opponent"):
             pending = (f"\n⏳ Đang chờ <@{game['pending_opponent']}> "
@@ -1310,7 +1310,7 @@ class Minigames(commands.Cog):
         if bet:
             for uid, user in users.items():
                 if nk.gold_of(user) < bet:
-                    return (f"<@{uid}> không đủ Gold: có "
+                    return (f"<@{uid}> không đủ $: có "
                             f"{nk.gold_of(user):,}, cần {bet:,}.")
             for user in users.values():
                 nk.add_gold(user, -bet)
@@ -1330,7 +1330,7 @@ class Minigames(commands.Cog):
         description="Caro 5x5 PvP/đấu bot: 4 quân liên tiếp thắng")
     @discord.app_commands.describe(
         doithu="@người chơi hoặc bot",
-        cuoc="Gold cược mỗi người (0 hoặc 30-250.000)")
+        cuoc="$ cược mỗi người (0 hoặc 30-250.000)")
     async def caro(self, ctx, doithu: str = None, cuoc: str = None):
         bet, error = _caro_parse_bet(cuoc)
         if error:
@@ -1365,8 +1365,8 @@ class Minigames(commands.Cog):
                         "Đấu bot thì gõ `iycaro bot` nhé.")
         if bet and nk.gold_of(self._user(ctx.author.id)) < bet:
             return await ctx.send(
-                f"Không đủ Gold: cậu có "
-                f"{nk.gold_of(self._user(ctx.author.id)):,} Gold.")
+                f"Không đủ $: cậu có "
+                f"{nk.gold_of(self._user(ctx.author.id)):,} $.")
         game_id, game = self._caro_new_record(
             ctx.channel.id, ctx.guild.id if ctx.guild else None,
             ctx.author.id, opponent, bet, ctx.author.id)
@@ -1625,7 +1625,7 @@ class CrashView(BoardView):
         if not done and mult is None:
             mult = gl.crash_mult(time.time() - game["started_at"])
         label = "💰 Rút tiền" if done else (
-            f"💰 Rút {gl.crash_payout(game['bet'], mult):,} Gold")
+            f"💰 Rút {gl.crash_payout(game['bet'], mult):,} $")
         self.set_board(text=cog.crash_board_text(game, mult=mult),
                        accent=cog.crash_accent(game, mult=mult),
                        rows=[[CrashCashButton(game_id, disabled=done,
@@ -1698,8 +1698,8 @@ class XocDiaModal(discord.ui.Modal):
         super().__init__(title=f"Cược {gl.XOCDIA_LABELS[choice]}")
         self.cog, self.room_id, self.choice = cog, room_id, choice
         self.amount = discord.ui.TextInput(
-            label="Số Gold muốn cược",
-            placeholder=f"Tối đa {gl.MINI_MAX_BET:,} Gold",
+            label="Số $ muốn cược",
+            placeholder=f"Tối đa {gl.MINI_MAX_BET:,} $",
             max_length=9, required=True)
         self.add_item(self.amount)
 
@@ -1756,11 +1756,11 @@ def _caro_parse_bet(raw):
     if text.endswith("k"):
         mult, text = 1000, text[:-1]
     if not text.isdigit():
-        return None, "Cược nhập số Gold nhé, vd `iycaro @user 1000`."
+        return None, "Cược nhập số $ nhé, vd `iycaro @user 1000`."
     bet = int(text) * mult
     if bet < gl.CARO_MIN_BET or bet > gl.MINI_MAX_BET:
         return None, (f"Cược Caro 0 hoặc {gl.CARO_MIN_BET:,}-"
-                      f"{gl.MINI_MAX_BET:,} Gold thôi.")
+                      f"{gl.MINI_MAX_BET:,} $ thôi.")
     return bet, None
 
 

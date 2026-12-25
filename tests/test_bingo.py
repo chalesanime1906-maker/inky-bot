@@ -113,7 +113,7 @@ def test_join_deducts_and_insufficient_and_duplicate():
     _set_gold(store, 7, 500)
     sent = []
     asyncio.run(cog.action(_interaction(7, sent), "join", "room1"))
-    assert "Không đủ Gold" in sent[-1][0]
+    assert "Không đủ $" in sent[-1][0]
     assert _gold(store, 7) == 500
     _set_gold(store, 7, 5000)
     asyncio.run(cog.action(_interaction(7, sent), "join", "room1"))

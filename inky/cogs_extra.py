@@ -113,7 +113,7 @@ class Extra(commands.Cog):
 
     def _gold(self, guild=None):
         neko = self.bot.get_cog("Neko")
-        return neko.emoji.get("yan8_gold", guild) if neko else "Gold"
+        return neko.emoji.get("yan8_gold", guild) if neko else "$"
 
     def _charge(self, uid, fee):
         user = self._user(uid)
@@ -132,11 +132,11 @@ class Extra(commands.Cog):
     @app_commands.command(
         name="confess",
         description="Gửi tin nhắn ẩn danh (miễn phí chat thường; "
-                    "+100k Gold nếu thêm media/ID kênh)")
+                    "+100k $ nếu thêm media/ID kênh)")
     @app_commands.describe(
         noidung="Nội dung tin nhắn cần gửi",
-        media="Gửi kèm ảnh/video (+100k Gold)",
-        kenh_id="ID kênh muốn gửi confess (+100k Gold)")
+        media="Gửi kèm ảnh/video (+100k $)",
+        kenh_id="ID kênh muốn gửi confess (+100k $)")
     async def confess_slash(self, interaction: discord.Interaction,
                             noidung: str,
                             media: discord.Attachment | None = None,
@@ -162,9 +162,9 @@ class Extra(commands.Cog):
         ) or (kenh_id and default is None) else 0
         if fee and self._charge(interaction.user.id, fee) is None:
             return await interaction.followup.send(
-                f"Cần {fee:,} Gold cho confess kèm media/kênh khác, "
+                f"Cần {fee:,} $ cho confess kèm media/kênh khác, "
                 f"cậu có {nk.gold_of(self._user(interaction.user.id)):,} "
-                "Gold.", ephemeral=True)
+                "$.", ephemeral=True)
         counter = self.store.get("config", "confession_counter") \
             or {"n": 0}
         counter["n"] += 1
@@ -188,7 +188,7 @@ class Extra(commands.Cog):
                 f"{noidung[:500]}"))
         await interaction.followup.send(
             f"Đã đăng confession #{counter['n']} ẩn danh"
-            + (f" (phí {fee:,} Gold)." if fee else "."),
+            + (f" (phí {fee:,} $)." if fee else "."),
             ephemeral=True)
 
     # -- /report + /them-tu -------------------------------------------------------
@@ -237,10 +237,10 @@ class Extra(commands.Cog):
         description="Check avatar thành viên (có phí, tự xóa)")
     @app_commands.describe(
         thanhvien="Chọn thành viên để xem avatar",
-        thoigian="20 giây (50,000 Gold) hoặc 1 phút (20,000 Gold)")
+        thoigian="20 giây (50,000 $) hoặc 1 phút (20,000 $)")
     @app_commands.choices(thoigian=[
-        app_commands.Choice(name="20 giây (50,000 Gold)", value="20"),
-        app_commands.Choice(name="1 phút (20,000 Gold)", value="60")])
+        app_commands.Choice(name="20 giây (50,000 $)", value="20"),
+        app_commands.Choice(name="1 phút (20,000 $)", value="60")])
     async def check_var(self, ctx, thanhvien: discord.Member,
                         thoigian: str = "60"):
         raw = str(thoigian).strip().lower().replace("s", "")
@@ -248,8 +248,8 @@ class Extra(commands.Cog):
         fee = CHECK_VAR_FEES[seconds]
         if self._charge(ctx.author.id, fee) is None:
             return await ctx.send(
-                f"Check avatar {seconds} giây cần {fee:,} Gold, cậu có "
-                f"{nk.gold_of(self._user(ctx.author.id)):,} Gold.",
+                f"Check avatar {seconds} giây cần {fee:,} $, cậu có "
+                f"{nk.gold_of(self._user(ctx.author.id)):,} $.",
                 ephemeral=True)
         e = discord.Embed(
             title=f"Avatar của {thanhvien.display_name}",
@@ -262,7 +262,7 @@ class Extra(commands.Cog):
 
     # -- /rmbg -----------------------------------------------------------------------
     @commands.hybrid_command(
-        name="rmbg", description="Xóa nền ảnh với 200 Gold")
+        name="rmbg", description="Xóa nền ảnh với 200 $")
     @app_commands.describe(
         url="Link ảnh cần xóa nền (PNG/JPG/WEBP)",
         file="File ảnh cần xóa nền (PNG/JPG/WEBP)")
@@ -274,11 +274,11 @@ class Extra(commands.Cog):
         if not url and attachment is None:
             return await ctx.send(
                 "Gửi kèm file ảnh hoặc link: `/rmbg url:<link>` "
-                f"(phí {RMBG_FEE} Gold).", ephemeral=True)
+                f"(phí {RMBG_FEE} $).", ephemeral=True)
         if self._charge(ctx.author.id, RMBG_FEE) is None:
             return await ctx.send(
-                f"Xóa nền cần {RMBG_FEE} Gold, cậu có "
-                f"{nk.gold_of(self._user(ctx.author.id)):,} Gold.",
+                f"Xóa nền cần {RMBG_FEE} $, cậu có "
+                f"{nk.gold_of(self._user(ctx.author.id)):,} $.",
                 ephemeral=True)
         if ctx.interaction:
             await ctx.defer()
@@ -291,8 +291,8 @@ class Extra(commands.Cog):
         except Exception as exc:
             self._refund(ctx.author.id, RMBG_FEE)
             return await ctx.send(
-                f"Xóa nền lỗi ({exc}), đã hoàn {RMBG_FEE} Gold.",
+                f"Xóa nền lỗi ({exc}), đã hoàn {RMBG_FEE} $.",
                 ephemeral=True)
         await ctx.send(
-            f"Đã xóa nền (-{RMBG_FEE} Gold) {self._gold(ctx.guild)}",
+            f"Đã xóa nền (-{RMBG_FEE} $) {self._gold(ctx.guild)}",
             file=discord.File(io.BytesIO(png), "rmbg.png"))

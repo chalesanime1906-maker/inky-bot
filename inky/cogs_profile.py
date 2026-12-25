@@ -20,10 +20,10 @@ PINK = discord.Color.from_rgb(244, 114, 182)
 def profile_title(user: dict, guild_id=None) -> str:
     """Danh hiệu tự động, xét từ cao xuống thấp:
     có SSS -> Chúa tể SSS; sưu tập >=80 -> Nhà sưu tầm huyền
-    thoại; Gold >=1tr -> Đại gia; sưu tập >=50 -> Nhà sưu tầm;
-    Gold >=250k -> Phú hộ; thắng nối từ server này >=50 -> Cao
+    thoại; $ >=1tr -> Đại gia; sưu tập >=50 -> Nhà sưu tầm;
+    $ >=250k -> Phú hộ; thắng nối từ server này >=50 -> Cao
     thủ nối từ; sưu tập >=25 -> Người nuôi thú; streak daily
-    >=30 -> Siêng năng; có thú/Gold >=10k -> Người chơi; còn
+    >=30 -> Siêng năng; có thú/$ >=10k -> Người chơi; còn
     lại Tân thủ."""
     state = gacha_state(user)
     collection = state.get("collection", {})
@@ -189,14 +189,14 @@ class Profile(commands.Cog):
             f"{self.em('yan21_trophy', guild)} Danh hiệu: "
             f"**{profile_title(user, guild_id)}** • <@{member.id}>\n"
             f"**{self.em('yan12_bag', guild)} Tài sản**\n"
-            f"{gold} Gold **{nk.gold_of(user):,}** • "
+            f"{gold} $ **{nk.gold_of(user):,}** • "
             f"{self.em('yan12_ticket', guild)} Ticket "
             f"**{tickets:,}** • Mảnh gacha "
             f"**{int(state.get('shards', 0)):,}**\n"
             f"**{self.em('yan10_tick', guild)} Nối từ / Vua**"
             f"{' (server này)' if guild_id else ''}\n"
             f"Thắng nối từ **{vn_wins}**/{vn_moves} từ • Vua thắng "
-            f"**{vua_wins}** hiệp • Tổng Gold kiếm từ nối từ "
+            f"**{vua_wins}** hiệp • Tổng $ kiếm từ nối từ "
             f"**{int(user.get('noitu_gold_earned', 0)):,}** {gold}\n"
             f"**{self.em('yan5_calendar', guild)} Điểm danh**\n"
             f"Chuỗi **{int(user.get('daily_streak', 0))} ngày** • "
@@ -272,7 +272,7 @@ class Profile(commands.Cog):
             return await interaction.response.send_message(
                 f"{self.em('yan12_bag', guild)} "
                 f"{interaction.user.mention}, bạn hiện có "
-                f"**{nk.gold_of(user):,}** "
+                f"**{nk.gold_of(user):,} $** "
                 f"{self.em('yan8_gold', guild)} và **{tickets:,}** "
                 f"{self.em('yan12_ticket', guild)} trong tài khoản "
                 f"của mình.", ephemeral=True)

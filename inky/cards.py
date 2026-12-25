@@ -222,9 +222,9 @@ def _render_bingo_cached(card_key, drawn_key, win_key, player_name,
         x += wd
     suffix = []
     if ticket:
-        suffix.append(f"Vé {ticket:,} Gold")
+        suffix.append(f"Vé {ticket:,} $")
     if pot:
-        suffix.append(f"Quỹ {pot:,} Gold")
+        suffix.append(f"Quỹ {pot:,} $")
     if player_name:
         name, name_font = _fit_line(d, player_name, w - pad * 2 - 16,
                                     32, 22, bold=True)

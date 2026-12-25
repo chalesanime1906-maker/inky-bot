@@ -215,7 +215,7 @@ def zone_species(zone: str, rarity: str | None = None) -> list[str]:
 
 def expected_value(zone: str, rod_rare: float = 1.0,
                    bait_rare: float = 1.0) -> float:
-    """EV Gold/lần câu (chưa trừ mồi, chưa shiny/pity/combo)."""
+    """EV $/lần câu (chưa trừ mồi, chưa shiny/pity/combo)."""
     weights = list(ZONES[zone]["weights"])
     import math
     boost = 1 + 0.35 * math.log2(max(1.0, rod_rare * bait_rare))

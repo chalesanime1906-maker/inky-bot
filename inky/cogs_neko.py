@@ -290,14 +290,14 @@ class RankView(BoardView):
 
 
 class BetModal(discord.ui.Modal):
-    """Modal nhập Gold khi bấm một nút cược tài xỉu."""
+    """Modal nhập $ khi bấm một nút cược tài xỉu."""
 
     def __init__(self, cog, room_id: str, choice: str):
         super().__init__(title=f"Cược {nk.CHOICE_LABELS[choice]}")
         self.cog, self.room_id, self.choice = cog, room_id, choice
         self.amount = discord.ui.TextInput(
-            label="Số Gold muốn cược",
-            placeholder=f"Tối đa {nk.TAIXIU_MAX_BET:,} Gold",
+            label="Số $ muốn cược",
+            placeholder=f"Tối đa {nk.TAIXIU_MAX_BET:,} $",
             max_length=9, required=True)
         self.add_item(self.amount)
 
@@ -358,7 +358,7 @@ class GoldTopButton(discord.ui.DynamicItem[discord.ui.Button],
                     template=r"inky_goldtop:(?P<uid>[0-9]+):"
                              r"(?P<action>prev|next|refresh|bal):"
                              r"(?P<page>[0-9]+)"):
-    """Nút phân trang/làm mới/số dư bảng Đại gia Gold, persistent."""
+    """Nút phân trang/làm mới/số dư bảng Đại gia Đô, persistent."""
 
     def __init__(self, uid, action, page, label, emoji=None,
                  disabled=False):
@@ -386,7 +386,7 @@ NEKO_DYNAMIC_ITEMS = (GoldTopButton,)
 
 def _podium_image(top3):
     """Ảnh podium top3 PIL: avatar tròn + huy chương yan31_medal* +
-    tên/Gold. top3 = [(tên, gold, avatar_bytes|None)]."""
+    tên/$. top3 = [(tên, gold, avatar_bytes|None)]."""
     import io as _io
     from PIL import Image, ImageDraw, ImageFont
     img = Image.new("RGB", (900, 500), (24, 28, 42))
@@ -432,7 +432,7 @@ def _podium_image(top3):
         label = name if len(name) <= 16 else name[:15] + "…"
         d.text((cx, top_y + 138), label, font=font(25),
                anchor="mm", fill=(255, 255, 255))
-        d.text((cx, top_y + 168), f"{gold:,} Gold", font=font(23),
+        d.text((cx, top_y + 168), f"{gold:,} $", font=font(23),
                anchor="mm", fill=colors[rank])
         box_top = top_y + 195
         d.rounded_rectangle([cx - 105, box_top, cx + 105, 488], 14,
@@ -512,7 +512,7 @@ class Neko(commands.Cog):
                 self._schedule_room(room["_id"])
 
     # -- Daily / bal: text thường kiểu Neko --------------------------------
-    @commands.hybrid_command(name="daily", description="Điểm danh nhận Gold")
+    @commands.hybrid_command(name="daily", description="Điểm danh nhận $")
     async def daily(self, ctx):
         now = datetime.now(util.TZ)
         user = self._user(ctx.author.id)
@@ -537,7 +537,7 @@ class Neko(commands.Cog):
             f"{cal} Điểm danh: **{streak} ngày**\n"
             f"{load} Lần nhận tiếp theo: **ngày mai**.")
 
-    @commands.hybrid_command(name="bal", description="Xem số dư Gold",
+    @commands.hybrid_command(name="bal", description="Xem số dư $",
                              aliases=["gold", "balance", "sodu"])
     async def bal(self, ctx, member: discord.Member = None):
         member = member or ctx.author
@@ -545,28 +545,28 @@ class Neko(commands.Cog):
         tickets = int(user.get("ticket_neko", user.get("tickets", 0)) or 0)
         await ctx.send(
             f"{self.emoji.get('yan12_bag', ctx.guild)} | "
-            f"{member.mention}, bạn hiện có **{nk.gold_of(user):,}** "
+            f"{member.mention}, bạn hiện có **{nk.gold_of(user):,} $** "
             f"{self._gold(ctx.guild)} và **{tickets:,}** "
             f"{self.emoji.get('yan12_ticket', ctx.guild)} "
             "trong tài khoản của mình.")
 
-    @commands.hybrid_command(name="give", description="Tặng Gold cho người khác")
-    @discord.app_commands.describe(member="Người nhận Gold",
-                                   amount="Số Gold tặng (vd 2000 hoặc 2k)")
+    @commands.hybrid_command(name="give", description="Tặng $ cho người khác")
+    @discord.app_commands.describe(member="Người nhận $",
+                                   amount="Số $ tặng (vd 2000 hoặc 2k)")
     async def give(self, ctx, member: discord.Member, amount: str):
         cross = self.emoji.get("yan10_cross", ctx.guild)
         if member.id == ctx.author.id:
             return await ctx.send(
-                f"{cross} Tự tặng mình thì Gold vẫn vậy thôi... "
+                f"{cross} Tự tặng mình thì $ vẫn vậy thôi... "
                 "chọn người khác nhé.", ephemeral=True)
         if member.bot:
             return await ctx.send(
-                f"{cross} Bot không tiêu Gold được đâu, tặng người thật nhé.",
+                f"{cross} Bot không tiêu $ được đâu, tặng người thật nhé.",
                 ephemeral=True)
         value = nk.parse_give_amount(amount)
         if value is None:
             return await ctx.send(
-                f"{cross} Nhập số Gold nguyên nhé, vd `iy give @user 2000`.",
+                f"{cross} Nhập số $ nguyên nhé, vd `iy give @user 2000`.",
                 ephemeral=True)
         sender, receiver = self._user(ctx.author.id), self._user(member.id)
         error = nk.transfer_gold(sender, receiver, value)
@@ -576,7 +576,7 @@ class Neko(commands.Cog):
         self._save(receiver)
         gold = self._gold(ctx.guild)
         await ctx.send(embed=embed(
-            f"{self.emoji.get('yan12_bag', ctx.guild)} Chuyển Gold",
+            f"{self.emoji.get('yan12_bag', ctx.guild)} Chuyển $",
             f"{ctx.author.mention} tặng {member.mention} "
             f"**{value:,}** {gold} "
             f"{self.emoji.get('yan5_heart', ctx.guild)}",
@@ -633,7 +633,7 @@ class Neko(commands.Cog):
         gold = self._gold(ctx.guild)
         bag = self.emoji.get("yan12_bag", ctx.guild)
         await self._addmoney_notify(ctx, view=text_board(
-            f"# {bag} Thêm Gold\n"
+            f"# {bag} Thêm $\n"
             f"Đã thêm **{value:,}** {gold} cho <@{target_id}>\n"
             f"Số dư mới: **{balance:,}** {gold}",
             accent=discord.Color.gold()))
@@ -655,7 +655,7 @@ class Neko(commands.Cog):
                 exclude_ids=_actual_bot_ids(ctx, self))))
 
     def _gold_rows(self):
-        """Bảng Gold TOÀN CỤC (mọi server chung một kho user):
+        """Bảng $ TOÀN CỤC (mọi server chung một kho user):
         loại bot + record rác/ID không hợp lệ/số dư <= 0."""
         bot_ids = set()
         if getattr(self.bot, "user", None):
@@ -695,7 +695,7 @@ class Neko(commands.Cog):
         page = max(0, min(page, pages - 1))
         gold_em = self._gold(guild)
         lines = [f"# {self.emoji.get('yan31_trophy', guild)} "
-                 f"Đại Gia Gold (toàn cục)"]
+                 f"Đại Gia Đô (toàn cục)"]
         top3 = []
         for uid, gold in rows[:3]:
             name, obj = await self._resolve_name(uid, guild)
@@ -714,7 +714,7 @@ class Neko(commands.Cog):
                     if i <= 3 else f"**{i}.**")
             lines.append(f"{mark} **{name}** — **{gold:,}** {gold_em}")
         if not rows:
-            lines.append("Chưa ai có Gold. Kiếm Gold bằng nối từ, "
+            lines.append("Chưa ai có $. Kiếm $ bằng nối từ, "
                          "`iywork`, `iyfish` nhé.")
         own_gold = nk.gold_of(self._user(member.id))
         own_rank = next((i for i, (uid, _g) in enumerate(rows, 1)
@@ -769,7 +769,7 @@ class Neko(commands.Cog):
 
     @commands.hybrid_command(
         name="goldtop",
-        description="Bảng xếp hạng Gold toàn cục, podium top 3")
+        description="Bảng xếp hạng Đô toàn cục, podium top 3")
     async def goldtop(self, ctx):
         if ctx.interaction:
             await ctx.defer()
@@ -804,7 +804,7 @@ class Neko(commands.Cog):
         return None, None
 
     @commands.hybrid_command(name="taixiu",
-                             description="Mở phòng tài xỉu cược Gold")
+                             description="Mở phòng tài xỉu cược $")
     async def taixiu(self, ctx):
         async def existing(text):
             # ephemeral chỉ hợp lệ với slash; prefix gửi thường.
@@ -897,7 +897,7 @@ class Neko(commands.Cog):
             title="# 🎲 Tài Xỉu Inky - Nhà cái Châu Á",
             description="Chọn **Tài (11-18)**, **Xỉu (3-10)**, "
                         "**Chẵn/Lẻ** hoặc **số cụ thể (3-18)** bên "
-                        "dưới rồi nhập số Gold muốn cược!\n"
+                        "dưới rồi nhập số $ muốn cược!\n"
                         f"Tối đa **{nk.TAIXIU_MAX_BET:,}** "
                         f"{self._gold(guild)} / cửa.",
             color=TX_BLUE)
@@ -948,7 +948,7 @@ class Neko(commands.Cog):
             f"{self.emoji.get('yan10_tick', interaction.guild)} Đã cược "
             f"**{amount:,}** {self._gold(interaction.guild)} vào "
             f"**{nk.CHOICE_LABELS[choice]}**. Số dư còn "
-            f"**{nk.gold_of(user):,}** Gold.", ephemeral=True)
+            f"**{nk.gold_of(user):,}** $.", ephemeral=True)
 
     def _schedule_room(self, room_id: str):
         if room_id not in self._rooms or self._rooms[room_id].done():
@@ -1227,7 +1227,7 @@ class Neko(commands.Cog):
         e.add_field(name="Thắng", value=str(stats.get("wins", 0)),
                     inline=True)
         e.add_field(name="Lãi/lỗ",
-                    value=f"{stats.get('net', 0):,} Gold", inline=True)
+                    value=f"{stats.get('net', 0):,} $", inline=True)
         return e
 
     @commands.hybrid_command(name="taixiustats",
@@ -1241,8 +1241,8 @@ class Neko(commands.Cog):
     async def noitu(self, ctx):
         await ctx.send("`/noitu start` nối từ tiếng Việt, `/noitu english` "
                        "nối từ tiếng Anh, gõ `stop!` đổi ván mới ngay, "
-                       "`/goiy <âm>` gợi ý. Mỗi từ đúng +300 Gold, "
-                       "từ thắng không ai nối lại được tổng +1.600 Gold.")
+                       "`/goiy <âm>` gợi ý. Mỗi từ đúng +300 $, "
+                       "từ thắng không ai nối lại được tổng +1.600 $.")
 
     @noitu.command(name="start", description="Bắt đầu ván nối từ tiếng Việt")
     async def noitu_start(self, ctx):
@@ -1459,7 +1459,7 @@ class Neko(commands.Cog):
         e = discord.Embed(
             title=f"Vua Tiếng Việt — Hiệp {game['round']}/{nk.VUA_ROUNDS}",
             description="Sắp xếp các chữ cái thành từ có nghĩa, "
-                        "gõ đáp án vào kênh! Đúng +500 Gold.",
+                        "gõ đáp án vào kênh! Đúng +500 $.",
             color=PINK)
         e.set_image(url="attachment://vua.png")
         await channel.send(file=discord.File(io.BytesIO(png), "vua.png"),
@@ -1570,7 +1570,7 @@ class Neko(commands.Cog):
             if result == "locked":
                 # Từ đã dùng trong 20 ván gần nhất: kiểu Neko, không X,
                 # nhắn rõ còn bao nhiêu ván nữa. Âm chờ giữ nguyên,
-                # không cộng Gold.
+                # không cộng $.
                 await self._reply_to_player(
                     message,
                     f"Từ **{word}** đã dùng rồi, đợi thêm "
@@ -1579,7 +1579,7 @@ class Neko(commands.Cog):
                 return
             if result == "self":
                 # Tự nối từ hợp lệ: kiểu Neko, không X, nhắc đợi đối thủ.
-                # Âm chờ giữ nguyên, không cộng Gold.
+                # Âm chờ giữ nguyên, không cộng $.
                 await self._reply_to_player(
                     message,
                     "Bạn đã trả lời lượt trước rồi, hãy đợi đối thủ!",
@@ -1587,7 +1587,7 @@ class Neko(commands.Cog):
                 return
             if result == "wrong_start":
                 # Sai âm đầu: kiểu Neko, X kèm nhắn rõ âm đang chờ.
-                # Âm chờ giữ nguyên, không cộng Gold. Nhắc trùng cùng
+                # Âm chờ giữ nguyên, không cộng $. Nhắc trùng cùng
                 # người + cùng âm trong 5 giây thì chỉ X, không nhắn lại.
                 await self._react_mark(message, ok=False)
                 waiting = noi_tu.normalize(game["waiting"])
