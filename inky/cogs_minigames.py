@@ -229,13 +229,8 @@ class Minigames(commands.Cog):
             if game.get("status") in ("challenge", "playing"):
                 self._schedule_once(f"caro:{game['_id']}",
                                     self._caro_timeout(game["_id"]))
-                turn_uid = (game["x_player"]
-                            if game.get("turn_mark") == "X"
-                            else game["o_player"])
-                if game["status"] == "playing" and not turn_uid:
-                    self._schedule_once(
-                        f"caro-bot:{game['_id']}",
-                        self._caro_bot_move(game["_id"]))
+                if game["status"] == "playing":
+                    self._caro_schedule_bot(game["_id"], game)
         for room in self.store.list_all("xocdia_rooms"):
             if room.get("settled") and room.get("summary_sent"):
                 self.store.delete("xocdia_rooms", room["_id"])
@@ -1247,6 +1242,24 @@ class Minigames(commands.Cog):
     def _caro_watch(self, game_id):
         self._schedule(f"caro:{game_id}", self._caro_timeout(game_id))
 
+    def _caro_schedule_bot(self, game_id, game=None):
+        """Lên lịch bot đánh ngay nếu đang lượt bot. Một key duy nhất
+        mỗi ván: gọi trùng thay task cũ, không có hai bot cùng đánh.
+        Chỉ gọi khi board đã gửi + lưu message_id, tránh bot đánh
+        xong rồi bị bản record cũ (chưa có message_id) ghi đè mất
+        nước đi — ván bot cầm X đi trước từng treo bàn trống."""
+        if game is None:
+            game = self.store.get("caro_games", game_id)
+        if not game or game.get("status") != "playing":
+            return False
+        turn_uid = (game["x_player"] if game.get("turn_mark") == "X"
+                    else game["o_player"])
+        if turn_uid:
+            return False
+        self._schedule(f"caro-bot:{game_id}",
+                       self._caro_bot_move(game_id))
+        return True
+
     async def _caro_source_update(self, game, unlock):
         """Yêu cầu chơi lại từ board cũ đã xong chờ: bỏ dòng 'đang
         chờ' trên board cũ; từ chối/hết hạn (unlock) thì mở khóa
@@ -1291,8 +1304,7 @@ class Minigames(commands.Cog):
                             else game["o_player"])
                 if not turn_uid:
                     # Lượt bot quá giờ: bot đi luôn, không phạt người.
-                    self._schedule(f"caro-bot:{game_id}",
-                                   self._caro_bot_move(game_id))
+                    self._caro_schedule_bot(game_id, game)
                     return
                 winner = (game["o_player"]
                           if game["turn_mark"] == "X"
@@ -1325,8 +1337,10 @@ class Minigames(commands.Cog):
         game["paid"] = True
         self._caro_save(game_id, game)
 
-    def _caro_start_playing(self, game_id, game):
-        """Giữ cược (đã kiểm tra số dư) + mở lượt X. Trả lỗi hoặc None."""
+    def _caro_start_playing(self, game_id, game, schedule_bot=True):
+        """Giữ cược (đã kiểm tra số dư) + mở lượt X. Trả lỗi hoặc None.
+        schedule_bot=False khi board chưa gửi: caller phải gọi
+        _caro_schedule_bot sau khi lưu message_id (bot đi trước)."""
         bet = int(game.get("bet", 0))
         players = [u for u in (game["x_player"], game["o_player"]) if u]
         users = {uid: self._user(uid) for uid in players}
@@ -1343,9 +1357,8 @@ class Minigames(commands.Cog):
                     deadline=time.time() + gl.CARO_TURN_SECONDS)
         self._caro_save(game_id, game)
         self._caro_watch(game_id)
-        if not game["x_player"]:
-            self._schedule(f"caro-bot:{game_id}",
-                           self._caro_bot_move(game_id))
+        if schedule_bot:
+            self._caro_schedule_bot(game_id, game)
         return None
 
     @commands.hybrid_command(
@@ -1394,15 +1407,22 @@ class Minigames(commands.Cog):
             ctx.channel.id, ctx.guild.id if ctx.guild else None,
             ctx.author.id, opponent, bet, ctx.author.id)
         if opponent == 0:
-            error = self._caro_start_playing(game_id, game)
+            error = self._caro_start_playing(
+                game_id, game, schedule_bot=False)
             if error:
                 self.store.delete("caro_games", game_id)
                 return await ctx.send(error)
         msg = await ctx.send(view=CaroView(self, game_id, game))
+        # Đọc lại record mới nhất trước khi gắn message_id, không
+        # ghi đè trạng thái ván bằng bản cũ trong tay.
+        game = self.store.get("caro_games", game_id) or game
         game["message_id"] = msg.id
         self._caro_save(game_id, game)
         if opponent:
             self._caro_watch(game_id)
+        else:
+            # Bot cầm X đi trước (nếu có): board đã lên mới cho đánh.
+            self._caro_schedule_bot(game_id, game)
 
     async def caro_accept(self, interaction, game_id):
         await self._ack(interaction)
@@ -1422,11 +1442,13 @@ class Minigames(commands.Cog):
                     interaction, CaroView(self, game_id, game))
                 await self._caro_source_update(game, unlock=True)
                 return
-            error = self._caro_start_playing(game_id, game)
+            error = self._caro_start_playing(
+                game_id, game, schedule_bot=False)
             if error:
                 return await self._ephemeral(interaction, error)
             await self._edit_interaction(
                 interaction, CaroView(self, game_id, game))
+            self._caro_schedule_bot(game_id, game)
             await self._caro_source_update(game, unlock=False)
 
     async def caro_decline(self, interaction, game_id):
@@ -1498,11 +1520,7 @@ class Minigames(commands.Cog):
             await self._edit_interaction(
                 interaction, CaroView(self, game_id, game))
             if not done:
-                nxt = (game["x_player"] if game["turn_mark"] == "X"
-                       else game["o_player"])
-                if not nxt:
-                    self._schedule(f"caro-bot:{game_id}",
-                                   self._caro_bot_move(game_id))
+                self._caro_schedule_bot(game_id, game)
 
     async def _caro_bot_move(self, game_id):
         game = self.store.get("caro_games", game_id)
@@ -1526,10 +1544,26 @@ class Minigames(commands.Cog):
             if turn_uid:
                 return
             # AI minimax ~0,75s: chạy thread riêng, không khóa gateway.
-            cell = await asyncio.to_thread(
-                gl.caro_ai_move, list(game["board"]), mark,
-                "O" if mark == "X" else "X")
-            if cell is None:
+            # AI lỗi/trả ô sai: fallback ô trống tốt nhất (trung tâm
+            # trước), không bao giờ treo lượt bot chờ timeout.
+            try:
+                cell = await asyncio.to_thread(
+                    gl.caro_ai_move, list(game["board"]), mark,
+                    "O" if mark == "X" else "X")
+            except Exception as exc:
+                print(f"[inky] Caro AI lỗi ván {game_id}: "
+                      f"{type(exc).__name__}: {exc}")
+                cell = None
+            if not isinstance(cell, int) or isinstance(cell, bool) \
+                    or not 0 <= cell < 25 or game["board"][cell]:
+                cell = next(
+                    (c for c in (12, 6, 7, 8, 11, 13, 16, 17, 18,
+                                 0, 2, 4, 10, 14, 20, 22, 24,
+                                 1, 3, 5, 9, 15, 19, 21, 23)
+                     if not game["board"][c]), None)
+            if cell is None:  # bàn đầy mà chưa chốt: hòa, gỡ thinking
+                game["thinking"] = False
+                self._caro_save(game_id, game)
                 return
             self._caro_apply_move(game_id, game, cell)
             await self._edit_board(game, CaroView(self, game_id, game))
@@ -1588,8 +1622,11 @@ class Minigames(commands.Cog):
                 challenger, opponent, game["bet"], x_player,
                 source_game_id=game_id)
             if not opponent:
-                # Đấu bot: mở ngay, chỉ giữ cược người chơi.
-                error = self._caro_start_playing(new_id, new_game)
+                # Đấu bot: mở ngay, chỉ giữ cược người chơi. Chưa
+                # schedule bot: board chưa gửi, bot đi trước đánh
+                # xong sẽ bị record cũ ghi đè (bug bàn trống treo).
+                error = self._caro_start_playing(
+                    new_id, new_game, schedule_bot=False)
                 if error:
                     self.store.delete("caro_games", new_id)
                     game.update(rematch_used=False, new_used=False,
@@ -1608,10 +1645,15 @@ class Minigames(commands.Cog):
                             pending_opponent=None)
                 self._caro_save(game_id, game)
                 raise
+            # Đọc lại record mới nhất, gắn message_id, rồi mới cho
+            # bot đánh nếu bot cầm X đi trước (chơi lại đổi lượt).
+            new_game = self.store.get("caro_games", new_id) or new_game
             new_game["message_id"] = msg.id
             self._caro_save(new_id, new_game)
             if opponent:
                 self._caro_watch(new_id)
+            else:
+                self._caro_schedule_bot(new_id, new_game)
             # Khóa hai nút trên board cũ + hiện dòng đang chờ.
             await self._edit_interaction(
                 interaction, CaroView(self, game_id, game))

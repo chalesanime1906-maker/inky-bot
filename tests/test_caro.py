@@ -404,6 +404,14 @@ def test_caro_vs_bot_moves_and_payout():
         assert new["status"] == "playing" and new["vs_bot"]
         assert new["x_player"] == 0 and new["o_player"] == 111111
         assert _gold(bot, 111111) == 3000
+        # Bot cầm X đi trước phải tự đánh trung tâm ngay, không treo
+        # bàn trống chờ timeout (bug ảnh Kou: Nước 0, lượt bot).
+        await asyncio.sleep(1.2)
+        new = bot.store.get("caro_games", new["_id"])
+        assert new["board"][12] == "X" and new["moves"] == 1
+        assert new["turn_mark"] == "O" and not new["thinking"]
+        assert new["deadline"] > time.time() + 60
+        assert _gold(bot, 111111) == 3000
         await _cancel_tasks(mini)
 
     asyncio.run(scenario())
@@ -443,3 +451,63 @@ def test_caro_layout_emoji_and_help():
     assert "iycaro" in dict((k, body) for k, _l, _d, body
                             in HELP_CATEGORIES)["minigame"]
     asyncio.run(_cancel_tasks(mini))
+
+
+def test_caro_bot_first_recovery_and_ai_fallback():
+    bot, mini = _ready()
+    sent = []
+
+    async def scenario():
+        # Người cầm X đi trước: bot không đánh hộ.
+        await mini.caro.callback(mini, _ctx(bot, 111111, sent),
+                                 "bot", "0")
+        gid = bot.store.list_all("caro_games")[0]["_id"]
+        await asyncio.sleep(0.5)
+        game = bot.store.get("caro_games", gid)
+        assert game["moves"] == 0 and not any(game["board"])
+        task = mini._tasks.get(f"caro-bot:{gid}")
+        assert task is None or task.done()
+        # Tạo ván bot cầm X đi trước: tự đánh trung tâm, sang lượt O.
+        gid2, game = mini._caro_new_record(555, 999, 111111, 0, 0, 0)
+        game["message_id"] = 777003
+        assert mini._caro_start_playing(gid2, game) is None
+        await asyncio.sleep(1.2)
+        game = bot.store.get("caro_games", gid2)
+        assert game["board"][12] == "X" and game["moves"] == 1
+        assert game["turn_mark"] == "O" and not game["thinking"]
+        assert game["deadline"] > time.time() + 60
+        # Khôi phục sau restart: ván đang lượt bot, mất hết task,
+        # on_ready phải schedule bot đánh lại ngay.
+        gid3, game = mini._caro_new_record(555, 999, 111111, 0, 0, 0)
+        game["message_id"] = 777004
+        assert mini._caro_start_playing(
+            gid3, game, schedule_bot=False) is None
+        await _cancel_tasks(mini)
+        mini._tasks.clear()
+        assert bot.store.get("caro_games", gid3)["moves"] == 0
+        await mini.on_ready()
+        await asyncio.sleep(1.2)
+        game = bot.store.get("caro_games", gid3)
+        assert game["board"][12] == "X" and game["moves"] == 1
+        assert game["turn_mark"] == "O"
+        # AI lỗi: fallback trung tâm, không treo lượt bot.
+        gid4, game = mini._caro_new_record(555, 999, 111111, 0, 0, 0)
+        game["message_id"] = 777005
+        assert mini._caro_start_playing(
+            gid4, game, schedule_bot=False) is None
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("AI boom")
+
+        orig = gl.caro_ai_move
+        gl.caro_ai_move = boom
+        try:
+            await mini._caro_bot_move(gid4)
+        finally:
+            gl.caro_ai_move = orig
+        game = bot.store.get("caro_games", gid4)
+        assert game["board"][12] == "X" and game["moves"] == 1
+        assert game["turn_mark"] == "O" and not game["thinking"]
+        await _cancel_tasks(mini)
+
+    asyncio.run(scenario())
