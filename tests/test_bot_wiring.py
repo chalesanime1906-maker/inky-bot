@@ -48,7 +48,7 @@ def test_bot_builds_with_all_commands():
     assert set(bot.cogs) == {"Moderation", "Community", "Stats",
                              "Neko", "Games", "Extra", "Minigames", "Earn",
                              "Banker", "Bingo", "Gacha", "Profile", "Fishing", "Hunt",
-                             "PetLife", "CopyGames"}
+                             "PetLife", "CopyGames", "Admin"}
     assert not (REMOVED_COMMANDS & names)
     # Slash toàn cục: mọi server dùng được, không còn bản riêng guild (tránh trùng)
     import discord

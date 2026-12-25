@@ -7,6 +7,9 @@ PREFIX = os.environ.get("BOT_PREFIX", "iy")
 ALT_PREFIX = "ly"
 PREFIXES = (PREFIX, ALT_PREFIX)
 GUILD_ID = int(os.environ.get("GUILD_ID", "1584611519042162832"))  # Động Yan của Inky
+INVITE_URL = ("https://discord.com/oauth2/authorize"
+              "?client_id=1585208511174938647"
+              "&scope=bot+applications.commands&permissions=379968")
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Ho_Chi_Minh")
 YOUTUBE_CHANNEL_ID = os.environ.get("YOUTUBE_CHANNEL_ID", "UC40WX8ysc_Szi-439c8poDw")
 

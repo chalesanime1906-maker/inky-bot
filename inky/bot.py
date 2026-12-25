@@ -7,6 +7,7 @@ import discord
 from discord.ext import commands
 
 from . import config
+from .cogs_admin import ADMIN_DYNAMIC_ITEMS, Admin
 from .cogs_banker import BANKER_DYNAMIC_ITEMS, Banker
 from .cogs_bingo import BINGO_DYNAMIC_ITEMS, Bingo
 from .cogs_gacha import GACHA_DYNAMIC_ITEMS, Gacha
@@ -35,9 +36,7 @@ from .store import make_store
 # Bảng help copy kiểu Neko: embed viền đỏ + select 9 mục (không emoji),
 # chọn mục sửa embed tại chỗ. Lệnh ghi cả slash `/`, `iy <lệnh>` và
 # viết liền `iy<lệnh>` (vd `iydaily`, `iytaixiu`).
-INVITE_URL = ("https://discord.com/oauth2/authorize"
-              "?client_id=1585208511174938647"
-              "&scope=bot+applications.commands&permissions=379968")
+INVITE_URL = config.INVITE_URL
 HELP_RED = discord.Color.red()
 
 # Heading chính từng mục help kiểu Neko: chọn mục nào đổi heading mục đó,
@@ -190,7 +189,8 @@ HELP_CATEGORIES = [
      "**Inky** — bot hỗ trợ quản lý Động Yan của Inky, kèm minigame và nối từ kiếm $.\n"
      "Mọi lệnh dùng được: slash **`/lệnh`**, prefix **`iy lệnh`**/**`ly lệnh`** và viết liền **`iylệnh`**/**`lylệnh`** (vd `iydaily`, `lybal`, `lytaixiu`).\n"
      "Lệnh prefix bot reply thẳng vào tin lệnh cho dễ theo dõi.\n"
-     "**`iydonate`** · `lydonate` · `/donate` — Thẻ QR ủng hộ Inky (VietQR/Napas 247)."),
+     "**`iydonate`** · `lydonate` · `/donate` — Thẻ QR ủng hộ Inky (VietQR/Napas 247).\n"
+     "**`iyquanly`** · `/quanly` — Quản lý bot (chỉ owner)."),
 ]
 
 
@@ -521,6 +521,7 @@ class InkyBot(commands.Bot):
         await self.add_cog(Extra(self))
         await self.add_cog(PetLife(self))
         await self.add_cog(CopyGames(self))
+        await self.add_cog(Admin(self))
         # View persistent để nút/select sống qua restart.
         self.add_view(PickRolesView())
         self.add_view(TicketPanelView(community))
@@ -564,7 +565,8 @@ class InkyBot(commands.Bot):
                                *NEKO_DYNAMIC_ITEMS,
                                *HUNT_DYNAMIC_ITEMS,
                                *PET_DYNAMIC_ITEMS,
-                               *COPY_DYNAMIC_ITEMS)
+                               *COPY_DYNAMIC_ITEMS,
+                               *ADMIN_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
