@@ -54,6 +54,27 @@ def test_caro_ai_wins_blocks_and_prefers_center():
     assert gl.caro_ai_move(list("XO" * 12 + "X")) is None
 
 
+def test_caro_ai_blocks_open_two_and_fork_creates_open_three():
+    # X 11,12 hở hai đầu: không chặn 10/13 thì X thành 3 hở hai đầu
+    # (hai ô thắng) không đỡ được — lỗi trong ảnh Kou chụp.
+    board = _board({"X": [11, 12], "O": [0]})
+    assert gl.caro_ai_move(board, time_budget=0.2) in (10, 13)
+    # Fork hai đường: X đánh 12 tạo hai dãy 3 (ô thắng 13 và 17),
+    # bot phải chiếm ô giao 12 trước.
+    board = _board({"X": [10, 11, 2, 7], "O": [24, 20]})
+    assert gl.caro_ai_move(board, time_budget=0.2) == 12
+    # Bot tự tạo 3 hở hai đầu khi có cơ hội.
+    board = _board({"O": [11, 12], "X": [0, 24]})
+    assert gl.caro_ai_move(board, time_budget=0.2) in (10, 13)
+    # Bot tự đánh ô giao tạo fork hai đường thắng.
+    board = _board({"O": [10, 11, 2, 7], "X": [24, 20]})
+    assert gl.caro_ai_move(board, time_budget=0.2) == 12
+    # Deterministic: cùng thế luôn cùng nước.
+    board = _board({"X": [12, 6], "O": [7]})
+    assert gl.caro_ai_move(list(board), time_budget=0.1) == \
+        gl.caro_ai_move(list(board), time_budget=0.1)
+
+
 class FakeResp:
     def __init__(self, sent):
         self.sent, self.done = sent, False

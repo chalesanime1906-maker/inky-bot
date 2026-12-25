@@ -1515,7 +1515,7 @@ class Minigames(commands.Cog):
         game["thinking"] = True
         self._caro_save(game_id, game)
         await self._edit_board(game, CaroView(self, game_id, game))
-        await asyncio.sleep(random.uniform(0.8, 1.5))
+        await asyncio.sleep(random.uniform(0.1, 0.3))
         async with self._lock(f"caro:{game_id}"):
             game = self.store.get("caro_games", game_id)
             if not game or game.get("status") != "playing":
@@ -1525,9 +1525,10 @@ class Minigames(commands.Cog):
                         else game["o_player"])
             if turn_uid:
                 return
-            cell = gl.caro_ai_move(
-                list(game["board"]), ai=mark,
-                human="O" if mark == "X" else "X")
+            # AI minimax ~0,75s: chạy thread riêng, không khóa gateway.
+            cell = await asyncio.to_thread(
+                gl.caro_ai_move, list(game["board"]), mark,
+                "O" if mark == "X" else "X")
             if cell is None:
                 return
             self._caro_apply_move(game_id, game, cell)

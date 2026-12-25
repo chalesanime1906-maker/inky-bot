@@ -1780,39 +1780,267 @@ def caro_payout(bet: int) -> int:
     return int(bet * 19 // 10)
 
 
-def _caro_cell_score(board, cell, mark, foe):
-    """Điểm ô trống cho ``mark``: dãy càng gần thắng càng cao,
-    dãy đã bị đối thủ chặn thì 0; cộng điểm phòng thủ tương tự."""
+# -- AI Caro: negamax alpha-beta + iterative deepening + transposition --
+# Bitboard 25 bit. Đánh giá mọi cửa sổ 4 ô + ô thắng ngay/fork (một
+# nước tạo >=2 ô thắng, vd 3 quân hở hai đầu) nên bot chặn từ lúc đối
+# thủ mới có 2 quân hở, không đợi thành 3 hở hai đầu rồi mới thua.
+_CARO_LINE_MASKS = tuple(
+    sum(1 << i for i in line) for line in CARO_LINES)
+_CARO_MASKS_THROUGH = tuple(
+    tuple(mask for mask in _CARO_LINE_MASKS if mask >> cell & 1)
+    for cell in range(CARO_SIZE * CARO_SIZE))
+_CARO_POS = tuple(
+    len(_CARO_MASKS_THROUGH[r * CARO_SIZE + c]) * 2
+    + (2 - abs(r - 2)) + (2 - abs(c - 2))
+    for r in range(CARO_SIZE) for c in range(CARO_SIZE))
+_CARO_FULL = (1 << (CARO_SIZE * CARO_SIZE)) - 1
+_CARO_WIN_SCORE = 10_000_000
+_CARO_WINDOW = (0, 12, 220, 30_000)       # điểm cửa sổ theo số quân mình
+_CARO_WINDOW_FOE = (0, 14, 260, 36_000)   # đối thủ nặng hơn: ưu tiên chặn
+
+
+class _CaroTimeout(Exception):
+    pass
+
+
+def _caro_won_bits(bits, last_cell):
+    return any(bits & mask == mask
+               for mask in _CARO_MASKS_THROUGH[last_cell])
+
+
+def _caro_winning_cells(bits, occupied):
+    """Ô trống mà ``bits`` đánh vào là thắng ngay."""
+    cells = set()
+    for mask in _CARO_LINE_MASKS:
+        mine = mask & bits
+        if mine.bit_count() == CARO_WIN - 1:
+            missing = mask ^ mine
+            if not missing & occupied:
+                cells.add(missing.bit_length() - 1)
+    return cells
+
+
+def _caro_eval(mine, theirs, ai_turn):
+    """Điểm tĩnh theo góc nhìn người sắp đi (negamax)."""
     score = 0
-    for line in CARO_LINES:
-        if cell not in line:
+    my_twos = foe_twos = 0
+    for mask in _CARO_LINE_MASKS:
+        m = (mask & mine).bit_count()
+        t = (mask & theirs).bit_count()
+        if m and t:
             continue
-        mine = sum(1 for i in line if board[i] == mark)
-        theirs = sum(1 for i in line if board[i] == foe)
-        if theirs == 0:
-            score += (1, 10, 100, 1000)[mine]
-        if mine == 0:
-            score += (1, 8, 80, 800)[theirs]
-    r, c = divmod(cell, CARO_SIZE)
-    score += 6 - (abs(r - 2) + abs(c - 2)) * 2  # ưu tiên trung tâm
-    return score
+        if m:
+            score += _CARO_WINDOW[m]
+            my_twos += m == 2
+        elif t:
+            score -= _CARO_WINDOW_FOE[t]
+            foe_twos += t == 2
+    # Nhiều cửa sổ 2 quân = mầm fork/3 hở, thưởng thêm ngoài điểm cửa sổ.
+    if my_twos > 1:
+        score += (my_twos - 1) * 900
+    if foe_twos > 1:
+        score -= (foe_twos - 1) * 1_100
+    occupied = mine | theirs
+    my_wins = len(_caro_winning_cells(mine, occupied))
+    foe_wins = len(_caro_winning_cells(theirs, occupied))
+    # Ai sắp đi thì ô thắng của người đó gần như đã thắng; phía còn lại
+    # có >=2 ô thắng là fork không chặn hết được (3 hở hai đầu).
+    if ai_turn:
+        if my_wins:
+            score += 900_000
+        if foe_wins >= 2:
+            score -= 450_000
+        elif foe_wins:
+            score -= 70_000
+    else:
+        if foe_wins:
+            score -= 900_000
+        if my_wins >= 2:
+            score += 450_000
+        elif my_wins:
+            score += 70_000
+    bits = mine
+    while bits:
+        low = bits & -bits
+        score += _CARO_POS[low.bit_length() - 1] * 3
+        bits ^= low
+    bits = theirs
+    while bits:
+        low = bits & -bits
+        score -= _CARO_POS[low.bit_length() - 1] * 3
+        bits ^= low
+    return score if ai_turn else -score
 
 
-def caro_ai_move(board, ai="O", human="X", rng=None):
-    """Nước đi của bot: thắng ngay > chặn thắng > điểm cao nhất
-    (heuristic dãy + trung tâm, hòa bốc thăm). None khi bàn đầy."""
-    rng = rng or random
-    empty = [i for i, v in enumerate(board) if not v]
-    if not empty:
+def _caro_candidates(mine, theirs):
+    """Ô trống chung cửa sổ thắng với quân đã đánh (ô xa tít không bao
+    giờ tốt hơn ô giao nhiều đường); bàn trống lấy trung tâm."""
+    occupied = mine | theirs
+    if not occupied:
+        return [12]
+    near = 0
+    bits = occupied
+    while bits:
+        low = bits & -bits
+        for mask in _CARO_MASKS_THROUGH[low.bit_length() - 1]:
+            near |= mask
+        bits ^= low
+    cells = []
+    bits = near & ~occupied & _CARO_FULL
+    while bits:
+        low = bits & -bits
+        cells.append(low.bit_length() - 1)
+        bits ^= low
+    return cells or [i for i in range(25) if not occupied >> i & 1]
+
+
+def _caro_order(mine, theirs, ai_turn, cells):
+    """Sắp nước: thắng ngay > chặn thắng > tạo fork/3 hở > chặn fork
+    đối thủ > tạo/chặn 3 một đầu > giao nhiều cửa sổ 2 > trung tâm."""
+    me, foe = (mine, theirs) if ai_turn else (theirs, mine)
+    occupied = mine | theirs
+    foe_win_cells = _caro_winning_cells(foe, occupied)
+
+    def key(cell):
+        bit = 1 << cell
+        my_new_wins, foe_new_wins = set(), set()
+        my_twos = foe_twos = 0
+        for mask in _CARO_MASKS_THROUGH[cell]:
+            m = (mask & me).bit_count()
+            t = (mask & foe).bit_count()
+            if t == 0:
+                if m == CARO_WIN - 1:
+                    return (10_000_000, _CARO_POS[cell], -cell)
+                if m == 2:  # đánh vào thành 3: ô còn lại là ô thắng
+                    rest = mask & ~occupied & ~bit
+                    my_new_wins.add(rest.bit_length() - 1)
+                elif m == 1:
+                    my_twos += 1
+            if m == 0:
+                if t == 2:  # đối thủ đánh vào đây sẽ thành 3
+                    rest = mask & ~occupied & ~bit
+                    foe_new_wins.add(rest.bit_length() - 1)
+                elif t == 1:
+                    foe_twos += 1
+        if cell in foe_win_cells:
+            rank = 9_000_000
+        elif len(my_new_wins) >= 2:       # fork / 3 hở hai đầu
+            rank = 8_000_000
+        elif len(foe_new_wins) >= 2:      # chặn fork ở ô giao
+            rank = 7_500_000
+        elif my_new_wins:
+            rank = 6_000_000
+        elif foe_new_wins:
+            rank = 5_500_000
+        else:
+            rank = 0
+        rank += (my_twos * 2 + foe_twos) * 1_000
+        return (rank, _CARO_POS[cell], -cell)
+
+    return sorted(cells, key=key, reverse=True)
+
+
+def caro_ai_move(board, ai="O", human="X", rng=None, time_budget=0.75):
+    """Nước đi của bot: negamax alpha-beta, iterative deepening trong
+    ``time_budget`` giây, transposition table, deterministic.
+    Thắng ngay/chặn thắng ngay trả lời tức thì. None khi bàn đầy."""
+    mine = theirs = 0
+    for i, v in enumerate(board):
+        if v == ai:
+            mine |= 1 << i
+        elif v == human:
+            theirs |= 1 << i
+    occupied = mine | theirs
+    if occupied == _CARO_FULL:
         return None
-    for mark in (ai, human):  # thắng ngay trước, rồi chặn đối thủ thắng
-        for cell in empty:
-            board[cell] = mark
-            won = caro_winner(board)
-            board[cell] = ""
-            if won:
-                return cell
-    scored = [(_caro_cell_score(board, cell, ai, human), cell)
-              for cell in empty]
-    best = max(s for s, _ in scored)
-    return rng.choice([c for s, c in scored if s == best])
+    if not occupied:
+        return 12
+    my_wins = _caro_winning_cells(mine, occupied)
+    if my_wins:
+        return max(my_wins, key=lambda c: (_CARO_POS[c], -c))
+    foe_wins = _caro_winning_cells(theirs, occupied)
+    if len(foe_wins) == 1:
+        return next(iter(foe_wins))  # không chặn là thua ngay nước sau
+
+    deadline = time.monotonic() + max(0.01, time_budget)
+    table = {}
+    nodes = [0]
+    empties = 25 - occupied.bit_count()
+    root_cells = _caro_order(mine, theirs, True,
+                              _caro_candidates(mine, theirs))
+    best_cell = root_cells[0]  # fallback nếu hết giờ ngay tầng đầu
+
+    def search(my_bits, foe_bits, ai_turn, depth, alpha, beta,
+               ply, last_cell):
+        nodes[0] += 1
+        if nodes[0] & 511 == 0 and time.monotonic() >= deadline:
+            raise _CaroTimeout
+        if last_cell is not None:
+            prev = foe_bits if ai_turn else my_bits
+            if _caro_won_bits(prev, last_cell):
+                return -(_CARO_WIN_SCORE - ply * 1_000)
+        if depth == 0 or (my_bits | foe_bits) == _CARO_FULL:
+            return _caro_eval(my_bits, foe_bits, ai_turn)
+        key = (my_bits, foe_bits, ai_turn, depth)
+        hit = table.get(key)
+        alpha0 = alpha
+        tt_cell = None
+        if hit is not None:
+            value, flag, tt_cell = hit
+            if flag == 0:
+                return value
+            if flag == 1:
+                alpha = max(alpha, value)
+            else:
+                beta = min(beta, value)
+            if alpha >= beta:
+                return value
+        cells = _caro_order(my_bits, foe_bits, ai_turn,
+                            _caro_candidates(my_bits, foe_bits))
+        if tt_cell in cells:
+            cells.remove(tt_cell)
+            cells.insert(0, tt_cell)
+        best, best_move = -10**18, cells[0]
+        for cell in cells:
+            bit = 1 << cell
+            if ai_turn:
+                value = -search(my_bits | bit, foe_bits, False,
+                                depth - 1, -beta, -alpha, ply + 1, cell)
+            else:
+                value = -search(my_bits, foe_bits | bit, True,
+                                depth - 1, -beta, -alpha, ply + 1, cell)
+            if value > best:
+                best, best_move = value, cell
+            alpha = max(alpha, value)
+            if alpha >= beta:
+                break
+        flag = 2 if best <= alpha0 else 1 if best >= beta else 0
+        table[key] = (best, flag, best_move)
+        return best
+
+    depth = 4
+    while depth <= min(empties, 11):
+        try:
+            alpha, scored = -10**18, []
+            cells = list(root_cells)
+            if best_cell in cells:  # nước tốt tầng trước đi đầu
+                cells.remove(best_cell)
+                cells.insert(0, best_cell)
+            for cell in cells:
+                value = -search(mine | (1 << cell), theirs, False,
+                                depth - 1, -10**18, -alpha, 1, cell)
+                scored.append((value, cell))
+                alpha = max(alpha, value)
+                if time.monotonic() >= deadline:
+                    raise _CaroTimeout
+            best_value = max(v for v, _ in scored)
+            # Hòa điểm: giữ thứ tự ordering (fork/trung tâm) đã sắp.
+            best_cell = next(c for v, c in scored if v == best_value)
+            root_cells = [c for _v, c in
+                          sorted(scored, key=lambda x: -x[0])]
+            if best_value > _CARO_WIN_SCORE - 100_000:
+                break  # đã thấy đường thắng cưỡng bức
+        except _CaroTimeout:
+            break
+        depth += 1
+    return best_cell
