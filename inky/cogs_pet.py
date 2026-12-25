@@ -8,6 +8,7 @@ lưu store trước khi sửa board, khóa theo người chống bấm đôi.
 """
 import asyncio
 import io
+import uuid
 import random
 import time
 from datetime import datetime
@@ -22,7 +23,8 @@ from . import neko_logic as nk, util
 from .cogs_gacha import (ANIMAL, RARITY_COLORS, RARITY_ORDER,
                          _animal_image, _gfont, _gradient, _pill,
                          apply_pulls, gacha_state)
-from .common import BoardView, _btn_emoji, ack_interaction, board_kwargs
+from .common import (BoardView, _btn_emoji, ack_interaction,
+                     board_kwargs, claim_response)
 
 PINK = discord.Color.from_rgb(244, 114, 182)
 GOLD = discord.Color.from_rgb(250, 204, 21)
@@ -125,6 +127,73 @@ class PetSelect(discord.ui.DynamicItem[discord.ui.Select],
 
 
 PET_DYNAMIC_ITEMS = (PetButton, PetSelect)
+
+
+# Đổi ticket MỘT CHIỀU $ -> ticket (Kou chốt: không đổi lại
+# được đô). Ticket hiện không có nguồn kiếm trong code, chỉ
+# tiêu mua đất farm 1 ticket/ô (3 -> tối đa 10 ô) và xin nhau
+# qua iyanxin; vé gacha shop 450 $ là vật phẩm riêng, không
+# phải ticket này. Giá 20.000 $/ticket: ô đất thêm trồng bí
+# ngô lãi ~3.000 $/giờ nên ~7 giờ hoàn vốn, không rẻ tới mức
+# max farm ngay, và không có đường bán ngược nên không loop.
+TICKET_PRICE = 20_000
+TICKET_QTYS = (1, 5, 10, 20, 50)
+TICKET_MAX_QTY = 999
+
+
+def tickets_of(user: dict) -> int:
+    return int(user.get("ticket_neko", user.get("tickets", 0)) or 0)
+
+
+def buy_tickets(user: dict, qty) -> tuple[bool, str]:
+    """Đổi $ lấy ticket, một chiều. Trả (ok, msg); lỗi không
+    đụng số dư. Caller lưu user khi ok."""
+    try:
+        qty = int(qty)
+    except (TypeError, ValueError):
+        qty = 0
+    if not 1 <= qty <= TICKET_MAX_QTY:
+        return False, f"Số ticket phải từ 1 đến {TICKET_MAX_QTY}."
+    cost = qty * TICKET_PRICE
+    balance = nk.gold_of(user)
+    if balance < cost:
+        return False, (f"Thiếu **{cost - balance:,} $** nữa mới "
+                       f"đổi được {qty} ticket.")
+    nk.add_gold(user, -cost)
+    user["ticket_neko"] = tickets_of(user) + qty
+    user.pop("tickets", None)  # khóa cũ, tránh đọc số stale
+    return True, (f"Đã đổi **{cost:,} $** lấy **{qty} ticket**. "
+                  f"Còn **{nk.gold_of(user):,} $** • "
+                  f"**{user['ticket_neko']:,} ticket**.")
+
+
+class TicketQtyModal(discord.ui.Modal, title="Đổi $ lấy ticket"):
+    """Nhập số ticket muốn đổi khi chọn 'Nhập số khác'."""
+
+    qty = discord.ui.TextInput(
+        label="Số ticket muốn đổi", placeholder="Vd: 3",
+        min_length=1, max_length=4)
+
+    def __init__(self, uid):
+        super().__init__()
+        self.uid = int(uid)
+
+    async def on_submit(self, interaction):
+        if interaction.user.id != self.uid:
+            return await interaction.response.send_message(
+                "Board của người khác, gõ `iydoiticket` mở board "
+                "của cậu nhé.", ephemeral=True)
+        raw = str(self.qty.value).strip().replace(".", "") \
+            .replace(",", "")
+        cog = interaction.client.get_cog("PetLife")
+        if cog is None or not raw.isdigit() \
+                or not 1 <= int(raw) <= TICKET_MAX_QTY:
+            return await interaction.response.send_message(
+                f"Số ticket phải từ 1 đến {TICKET_MAX_QTY}.",
+                ephemeral=True)
+        await interaction.response.edit_message(
+            **board_kwargs(cog.doiticket_confirm_view(
+                interaction.user, interaction.guild, int(raw))))
 
 
 def _afk_duration(seconds: float) -> str:
@@ -851,6 +920,81 @@ class PetLife(commands.Cog):
     async def inv_cmd(self, ctx):
         await ctx.send(view=self.inv_view(ctx.author, ctx.guild))
 
+
+    # -- Đổi $ lấy ticket (một chiều, không đổi ngược) ------------------
+    def doiticket_view(self, member, guild=None, note=""):
+        user = self.store.user(member.id)
+        uid = member.id
+        lines = [
+            f"# {self.em('yan12_ticket', guild)} Đổi $ lấy ticket",
+            f"Số dư **{nk.gold_of(user):,} $** {self.gold(guild)}"
+            f" • **{tickets_of(user):,} ticket** "
+            f"{self.em('yan12_ticket', guild)}",
+            f"Giá **{TICKET_PRICE:,} $/ticket** • ticket mua đất "
+            "farm 1 ticket/ô • không đổi ngược ticket lấy $.",
+        ]
+        if note:
+            lines.append(note)
+        options = [
+            discord.SelectOption(
+                label=f"Đổi {qty} ticket", value=str(qty),
+                emoji=_btn_emoji(self.em("yan12_ticket", guild)),
+                description=f"{qty * TICKET_PRICE:,} $ • còn "
+                            f"{nk.gold_of(user) - qty * TICKET_PRICE:,}"
+                            " $ sau khi đổi"[:100])
+            for qty in TICKET_QTYS]
+        options.append(discord.SelectOption(
+            label="Nhập số khác", value="custom",
+            emoji=_btn_emoji(self.em("yan31_artist", guild)),
+            description=f"1-{TICKET_MAX_QTY} ticket, "
+                        f"{TICKET_PRICE:,} $/ticket"))
+        rows = [[PetSelect(uid, "tkqty", "Chọn số ticket muốn đổi",
+                           options)]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GOLD, rows=rows)
+
+    def doiticket_confirm_view(self, member, guild, qty):
+        """Xác nhận đổi: token một lần trong arg nút, bấm đôi/
+        board cũ không đổi hai lần. Tạo board = ghi token mới,
+        token board xác nhận cũ tự hết hạn."""
+        user = self.store.user(member.id)
+        uid = member.id
+        qty = max(1, min(TICKET_MAX_QTY, int(qty)))
+        token = uuid.uuid4().hex[:8]
+        user["tk_pending"] = token
+        self.store.save_user(user)
+        cost = qty * TICKET_PRICE
+        balance, tickets = nk.gold_of(user), tickets_of(user)
+        enough = balance >= cost
+        lines = [
+            f"# {self.em('yan12_ticket', guild)} Xác nhận đổi "
+            f"{qty} ticket",
+            f"{qty} ticket × **{TICKET_PRICE:,} $** = "
+            f"**{cost:,} $**",
+            f"Sau khi đổi: **{balance - cost:,} $** • "
+            f"**{tickets + qty:,} ticket**",
+        ]
+        if not enough:
+            lines.append(f"Thiếu **{cost - balance:,} $** nữa "
+                         "mới đổi được.")
+        rows = [[
+            self._btn(uid, "tkok", f"Đổi ngay • {cost:,} $", guild,
+                      "yan12_ticket", arg=f"{qty}-{token}",
+                      style=discord.ButtonStyle.success,
+                      disabled=not enough),
+            self._btn(uid, "tkhome", "Hủy", guild, "yan10_cross",
+                      arg=token)]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GOLD, rows=rows)
+
+    @commands.hybrid_command(
+        name="doiticket",
+        description="Đổi $ lấy ticket (20.000 $/ticket, "
+                    "không đổi ngược)")
+    async def doiticket_cmd(self, ctx):
+        await ctx.send(view=self.doiticket_view(ctx.author,
+                                                ctx.guild))
+
     async def use_item(self, user, item, guild=None, channel=None):
         """Dùng vật phẩm từ kho. Trả (ok, msg). Caller lưu user
         (trừ vé gacha/boss tự lưu bên trong khi cần)."""
@@ -1251,10 +1395,26 @@ class PetLife(commands.Cog):
             return await interaction.response.send_message(
                 "Board của người khác, gõ lệnh mở board của cậu nhé.",
                 ephemeral=True)
+        if kind == "tkqty" and value == "custom":
+            # Mở modal phải là response đầu tiên, không defer trước;
+            # claim chống dispatch đôi mở hai modal.
+            async with claim_response(interaction) as claimed:
+                if claimed:
+                    await interaction.response.send_modal(
+                        TicketQtyModal(uid))
+            return
         await ack_interaction(interaction)
         guild = interaction.guild
         async with self._lock(uid):
             user = self.store.user(uid)
+            if kind == "tkqty":
+                if value not in {str(q) for q in TICKET_QTYS}:
+                    return await interaction.edit_original_response(
+                        **board_kwargs(self.doiticket_view(
+                            interaction.user, guild)))
+                return await interaction.edit_original_response(
+                    **board_kwargs(self.doiticket_confirm_view(
+                        interaction.user, guild, int(value))))
             if kind == "petpick":
                 state = gacha_state(user)
                 if int(state.get("collection", {}).get(value, 0)) <= 0 \
@@ -1332,6 +1492,28 @@ class PetLife(commands.Cog):
         await ack_interaction(interaction)
         async with self._lock(uid):
             user = self.store.user(uid)
+            if action == "tkhome":
+                if arg and user.get("tk_pending") == arg:
+                    user.pop("tk_pending", None)
+                    self.store.save_user(user)
+                return await interaction.edit_original_response(
+                    **board_kwargs(self.doiticket_view(
+                        interaction.user, guild,
+                        "Đã hủy, chưa đổi gì." if arg else "")))
+            if action == "tkok":
+                qty_raw, _, token = arg.partition("-")
+                if not token or user.get("tk_pending") != token:
+                    return await interaction.edit_original_response(
+                        **board_kwargs(self.doiticket_view(
+                            interaction.user, guild,
+                            "Board xác nhận này đã xử lý rồi, "
+                            "chưa đổi thêm.")))
+                user.pop("tk_pending", None)
+                ok, msg = buy_tickets(user, qty_raw)
+                self.store.save_user(user)
+                return await interaction.edit_original_response(
+                    **board_kwargs(self.doiticket_view(
+                        interaction.user, guild, msg)))
             if action == "truth" or action == "dare":
                 pool = cl.TRUTHS if action == "truth" else cl.DARES
                 title = "Truth" if action == "truth" else "Dare"

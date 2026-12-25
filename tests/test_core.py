@@ -857,8 +857,9 @@ def test_minigames_logic_crash_hilo_plinko_roulette_race_xocdia():
     assert gl.roulette_payout(100, "xanh", None, 0) == 1400
     assert gl.roulette_payout(100, "so", 0, 0) == 3600
     assert gl.roulette_payout(100, "so", 7, 7) == 3600
-    # Đua thú x5.4, tick tới đích có winner
-    assert gl.race_payout(1000, 2, 2) == 5400
+    # Đua thú x4.5 (giảm từ x5.4), tick tới đích có winner
+    assert gl.race_payout(1000, 2, 2) == 4500
+    assert gl.race_payout(200_000, 0, 0) == 900_000
     assert gl.race_payout(1000, 2, 3) == 0
     pos = [11, 0, 0, 0, 0, 0]
     class _R2:

@@ -1694,7 +1694,7 @@ def roulette_payout(bet: int, choice: str, pick, number: int) -> int:
 RACE_ANIMALS = ("🐎", "🐇", "🐢", "🦊", "🐼", "🐸")
 RACE_NAMES = ("Ngựa", "Thỏ", "Rùa", "Cáo", "Gấu trúc", "Ếch")
 RACE_TRACK = 12
-RACE_PAYOUT_MULT = 5.4  # 6 con đều nhau, nhà ăn 10%
+RACE_PAYOUT_MULT = 4.5  # 6 con đều nhau, EV 75% (Kou chốt giảm từ x5.4: cược 200k thắng nhận 900k)
 
 
 def race_tick(positions: list[int], rng=None) -> int | None:

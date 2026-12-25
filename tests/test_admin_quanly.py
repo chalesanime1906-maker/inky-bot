@@ -179,7 +179,7 @@ def test_only_one_admin_command_quanly():
     assert type(bot.get_command("serverinfo").cog).__name__ == "PetLife"
     assert bot.get_command("quanly").aliases == []
     slash = {c.name for c in bot.tree.get_commands()}
-    assert "quanly" in slash and len(slash) == 93
+    assert "quanly" in slash and len(slash) == 94
     # iyquanly / lyquanly / dạng cách đều về cùng một lệnh
     for content in ("iyquanly", "lyquanly", "iy quanly",
                     "LYQUANLY"):

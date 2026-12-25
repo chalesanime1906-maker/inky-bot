@@ -629,7 +629,7 @@ class Minigames(commands.Cog):
     # -- Đua thú --------------------------------------------------------------
     @commands.hybrid_command(
         name="duathu", aliases=["dua-thu"],
-        description="Đua thú: cược 1 trong 6 con, thắng x5.4")
+        description="Đua thú: cược 1 trong 6 con, thắng x4.5")
     @discord.app_commands.describe(
         cuoc="Số $ cược (tối đa 250.000)", con="Số thứ tự thú 1-6")
     async def duathu(self, ctx, cuoc: int, con: int):
@@ -667,7 +667,7 @@ class Minigames(commands.Cog):
         else:
             lines.append(f"{self.em('yan18_horse') or '🐎'} **{mention}** cược "
                          f"{gl.RACE_ANIMALS[pick]} "
-                         f"{gl.RACE_NAMES[pick]} (x5.4) — đua!")
+                         f"{gl.RACE_NAMES[pick]} (x4.5) — đua!")
             lines.append(f"Cược: `{game['bet']:,}`")
             accent = ORANGE
         leader = max(game["positions"])
