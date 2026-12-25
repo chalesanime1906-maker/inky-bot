@@ -32,6 +32,13 @@ def _norm(text: str) -> str:
         .replace("đ", "d")
 
 
+def _query_token(query):
+    """Query tìm loài -> token custom_id (không dấu, <=32 ký tự)."""
+    import re as _re
+    return _re.sub(r"[^a-z0-9]+", "_", _norm(query or "")) \
+        .strip("_")[:32]
+
+
 class FishButton(discord.ui.DynamicItem[discord.ui.Button],
                  template=r"inky_fish:(?P<uid>[0-9]+):(?P<action>[a-z]+)"
                           r":(?P<arg>[a-z0-9_-]*)"):
@@ -345,11 +352,15 @@ class Fishing(commands.Cog):
                                     "Chọn cá trưng bày (iyme)",
                                     feature_opts)])
         rows.append([
-            self._btn(uid, "album", "Trước", guild, "yan28_ui_compass",
-                      arg=f"{rarity}-{max(0, page - 1)}",
+            self._btn(uid, "albumprev", "Trước", guild, "yan28_ui_compass",
+                      arg=f"{rarity}-{max(0, page - 1)}"
+                      + (f"-{_query_token(query)}"
+                         if _query_token(query) else ""),
                       disabled=page <= 0),
-            self._btn(uid, "album", "Sau", guild, "yan28_ui_wave",
-                      arg=f"{rarity}-{min(pages - 1, page + 1)}",
+            self._btn(uid, "albumnext", "Sau", guild, "yan28_ui_wave",
+                      arg=f"{rarity}-{min(pages - 1, page + 1)}"
+                      + (f"-{_query_token(query)}"
+                         if _query_token(query) else ""),
                       disabled=page >= pages - 1),
             self._btn(uid, "home", "Về board câu", guild,
                       "yan28_ui_rod")])
@@ -580,13 +591,17 @@ class Fishing(commands.Cog):
             return await edit(self.zones_view(member, guild))
         if action == "bag":
             return await edit(self.bag_view(member, guild))
-        if action == "album":
-            rarity, page = "all", 0
-            if "-" in arg:
-                rarity, page_s = arg.rsplit("-", 1)
-                page = int(page_s) if page_s.lstrip("-").isdigit() else 0
+        if action in ("album", "albumprev", "albumnext"):
+            # arg = rarity-page[-querytoken]; albumprev/next tách
+            # action để board 1 trang Trước/Sau không trùng custom_id.
+            rarity, page, query = "all", 0, ""
+            parts = arg.split("-", 2) if arg else []
+            if len(parts) >= 2:
+                rarity = parts[0] or "all"
+                page = int(parts[1]) if parts[1].isdigit() else 0
+                query = parts[2] if len(parts) > 2 else ""
             return await edit(self.album_view(member, guild, page,
-                                              rarity))
+                                              rarity, query=query))
         if action == "shop":
             return await edit(self.shop_view(member, guild))
         if action == "quest":

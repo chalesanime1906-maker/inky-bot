@@ -8,6 +8,7 @@ trưng bày thú cưng hiện trong iyme + board gacha.
 import asyncio
 import io
 import random
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -438,23 +439,43 @@ class GachaButton(
         await cog.button(interaction, self.owner, self.action)
 
 
+def _zoo_query_token(query):
+    """Query tìm thú -> token an toàn cho custom_id (không dấu,
+    tối đa 32 ký tự); tìm lại bằng token cho cùng kết quả."""
+    import unicodedata
+    text = unicodedata.normalize("NFD", str(query or "").lower())
+    text = "".join(c for c in text
+                   if unicodedata.category(c) != "Mn").replace("đ", "d")
+    return re.sub(r"[^a-z0-9]+", "_", text).strip("_")[:32]
+
+
 class ZooButton(
         discord.ui.DynamicItem[discord.ui.Button],
+        # nav bắt buộc ở board mới: board 1 trang (vd iyzoo kangaroo)
+        # Trước/Sau cùng trỏ trang 0, thiếu nav là trùng custom_id
+        # -> Discord 50035. Nhóm nav/query optional để board cũ
+        # (trước fix) vẫn bấm được sau restart.
         template=r"inky_zoo:(?P<owner>[0-9]+):"
-                 r"(?P<filter>all|N|R|SR|SSR|UR|SSS):(?P<page>[0-9]+)"):
+                 r"(?P<filter>all|N|R|SR|SSR|UR|SSS):(?P<page>[0-9]+)"
+                 r"(?::(?P<nav>prev|next)(?::(?P<query>[a-z0-9_]*))?)?"):
     def __init__(self, owner, filt, page, label, disabled=False,
-                 emoji=None):
+                 emoji=None, nav="next", query=""):
+        token = _zoo_query_token(query)
         super().__init__(discord.ui.Button(
             label=label, style=discord.ButtonStyle.primary,
             disabled=disabled, emoji=_btn_emoji(emoji),
-            custom_id=f"inky_zoo:{owner}:{filt}:{page}"))
+            custom_id=f"inky_zoo:{owner}:{filt}:{page}:{nav}"
+                      + (f":{token}" if token else "")))
         self.owner, self.filter, self.page = \
             int(owner), filt, int(page)
+        self.nav, self.query = nav, token
 
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["owner"]), match["filter"],
-                   int(match["page"]), item.label, item.disabled)
+                   int(match["page"]), item.label, item.disabled,
+                   nav=match["nav"] or "next",
+                   query=match["query"] or "")
 
     async def callback(self, interaction):
         cog = interaction.client.get_cog("Gacha")
@@ -465,7 +486,7 @@ class ZooButton(
         await ack_interaction(interaction)
         await interaction.edit_original_response(**board_kwargs(
             cog.zoo_view(interaction.user, self.filter, self.page,
-                         interaction.guild)))
+                         interaction.guild, query=self.query)))
 
 
 class ZooSelect(
@@ -902,10 +923,11 @@ class Gacha(commands.Cog):
                     f"[{rarity}] chưa có")
         rows = [[
             ZooButton(author.id, filt, max(0, page - 1), "Trước",
-                      disabled=page <= 0,
+                      disabled=page <= 0, nav="prev", query=query,
                       emoji=self.em("yan24_ticket", guild)),
             ZooButton(author.id, filt, min(pages - 1, page + 1), "Sau",
-                      disabled=page >= pages - 1,
+                      disabled=page >= pages - 1, nav="next",
+                      query=query,
                       emoji=self.em("yan24_cage", guild)),
             GachaButton(author.id, "roll1", "Quay gacha",
                         discord.ButtonStyle.success,

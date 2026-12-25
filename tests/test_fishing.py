@@ -116,3 +116,35 @@ def test_cooldown_and_no_bait_friendly():
     data["baits"] = {}
     result, error = gl.catch_fish_v2(user, 2000, random.Random(2))
     assert result is None and "miễn phí" in error
+
+
+def test_album_custom_ids_unique_single_page_search():
+    # Cùng lỗi zoo: album 1 trang Trước/Sau trùng custom_id.
+    from types import SimpleNamespace
+    from inky.cogs_fishing import Fishing
+    from inky.store import MemoryStore
+    store = MemoryStore()
+    bot = SimpleNamespace(store=store, get_cog=lambda n: None)
+    cog = Fishing(bot)
+    member = SimpleNamespace(id=7, mention="<@7>")
+    def ids(view):
+        out = []
+        def walk(x):
+            if isinstance(x, dict):
+                if x.get("custom_id"):
+                    out.append(x["custom_id"])
+                for v in x.values():
+                    walk(v)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v)
+        walk(view.to_components())
+        return out
+    for rarity, query in [("all", "kangaroo"), ("all", "ca"),
+                          ("all", "zzzz"), ("than_thoai", ""),
+                          ("thuong", "")]:
+        got = ids(cog.album_view(member, rarity=rarity, query=query))
+        assert len(got) == len(set(got)), (rarity, query, got)
+    got = ids(cog.album_view(member, query="ca"))
+    assert "inky_fish:7:albumprev:all-0-ca" in got
+    assert "inky_fish:7:albumnext:all-1-ca" in got

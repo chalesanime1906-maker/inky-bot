@@ -446,7 +446,7 @@ class Banker(commands.Cog):
         user = self.store.user(interaction.user.id)
         if nk.gold_of(user) < amount:
             return await interaction.response.send_message(
-                f"Không đủ $: cậu có **{nk.gold_of(user):,}**.",
+                f"Không đủ $: cậu có **{nk.gold_of(user):,} $**.",
                 ephemeral=True)
         nk.add_gold(user, -amount)
         self.store.save_user(user)

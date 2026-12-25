@@ -413,51 +413,90 @@ class GoldTopButton(discord.ui.DynamicItem[discord.ui.Button],
 NEKO_DYNAMIC_ITEMS = (GoldTopButton,)
 
 
+def _podium_name(name):
+    """Tên vẽ lên ảnh podium: bỏ ký tự trang trí font không có
+    glyph (꧁☆𝓕𝓪𝓲☆꧂ -> Fai) thay vì ô tofu. NFKC đổi chữ fancy
+    (𝓕->F, Ｆ->F), giữ chữ/số/dấu tiếng Việt + ._-\' cơ bản,
+    bỏ symbol/emoji/ký tự điều khiển. Rỗng -> "Người chơi"."""
+    import unicodedata
+    text = unicodedata.normalize("NFKC", str(name or ""))
+    # Coverage thật của font podium: ký tự là "chữ" nhưng font
+    # không có glyph (彡, kana, hangul...) mask rỗng -> bỏ, tránh
+    # ô tofu/khoảng trắng lạ. Dấu tổ hợp Mn mask có hình, giữ.
+    probe = None
+    try:
+        from PIL import ImageFont
+        probe = ImageFont.truetype(
+            str(Path(__file__).parent / "assets" / "fonts"
+                / "BeVietnamPro-Bold.ttf"), 25)
+    except Exception:
+        probe = None
+    kept = []
+    for ch in text:
+        cat = unicodedata.category(ch)
+        if cat[0] in "LMN" or ch in "._-\'":
+            if probe is not None and probe.getmask(ch).size[1] == 0:
+                continue
+            kept.append(ch)
+        elif cat == "Zs":
+            kept.append(" ")
+    cleaned = " ".join("".join(kept).split()).strip(" ._-\'")
+    return cleaned or "Người chơi"
+
+
 def _podium_image(top3):
     """Ảnh podium top3 PIL: avatar tròn + huy chương yan31_medal* +
-    tên/$. top3 = [(tên, gold, avatar_bytes|None)]."""
+    tên/$. top3 = [(tên, gold, avatar_bytes|None)].
+    Avatar fetch được thì hiện avatar; không có/hỏng thì vòng chữ
+    cái đầu của tên đã sanitize, nhất quán mọi trường hợp."""
     import io as _io
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
     img = Image.new("RGB", (900, 500), (24, 28, 42))
     d = ImageDraw.Draw(img)
+    font_path = Path(__file__).parent / "assets" / "fonts" \
+        / "BeVietnamPro-Bold.ttf"
     def font(size):
         try:
-            return ImageFont.truetype(
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                size)
+            return ImageFont.truetype(str(font_path), size)
         except Exception:
-            return ImageFont.load_default()
+            try:
+                return ImageFont.truetype(
+                    "/usr/share/fonts/truetype/dejavu/"
+                    "DejaVuSans-Bold.ttf", size)
+            except Exception:
+                return ImageFont.load_default()
     order = [(1, 210, 150), (0, 450, 105), (2, 690, 185)]
     colors = {0: (250, 204, 21), 1: (203, 213, 225),
               2: (217, 119, 6)}
     for rank, cx, top_y in order:
         if rank >= len(top3):
             continue
-        name, gold, avatar = top3[rank]
-        name = str(name or "?").replace("\n", " ").strip() or "?"
+        raw_name, gold, avatar = top3[rank]
+        name = _podium_name(raw_name)
         try:
             gold = int(gold)
         except (TypeError, ValueError):
             gold = 0
+        drew_avatar = False
         if avatar:
             try:
                 av = Image.open(_io.BytesIO(avatar)).convert("RGBA")
-                av = av.resize((110, 110))
+                av = ImageOps.fit(av, (110, 110))
                 mask = Image.new("L", (110, 110), 0)
                 ImageDraw.Draw(mask).ellipse([0, 0, 110, 110],
                                              fill=255)
                 img.paste(av, (cx - 55, top_y), mask)
-                d.ellipse([cx - 55, top_y, cx + 55, top_y + 110],
-                          outline=colors[rank], width=5)
+                drew_avatar = True
             except Exception:
-                d.ellipse([cx - 55, top_y, cx + 55, top_y + 110],
-                          fill=(35, 40, 58), outline=colors[rank],
-                          width=5)
-        else:
+                drew_avatar = False
+        if not drew_avatar:
             d.ellipse([cx - 55, top_y, cx + 55, top_y + 110],
-                      fill=(35, 40, 58), outline=colors[rank], width=5)
-            d.text((cx, top_y + 55), name[:1].upper(), font=font(44),
+                      fill=(35, 40, 58))
+            initial = next((c for c in name if c.isalnum()), "?")
+            d.text((cx, top_y + 55), initial.upper(), font=font(44),
                    anchor="mm", fill=colors[rank])
+        d.ellipse([cx - 55, top_y, cx + 55, top_y + 110],
+                  outline=colors[rank], width=5)
         medal_path = _EMOJI_DIR / f"yan31_medal{rank + 1}.png"
         try:
             if medal_path.exists():
@@ -466,8 +505,16 @@ def _podium_image(top3):
                 img.paste(medal, (cx + 28, top_y + 72), medal)
         except Exception:
             pass  # thiếu/hỏng file huy chương không chặn podium
-        label = name if len(name) <= 16 else name[:15] + "…"
-        d.text((cx, top_y + 138), label, font=font(25),
+        # Co chữ/cắt ellipsis theo bề ngang thật, không tràn cột.
+        label, size = name, 25
+        while size > 15 and d.textlength(label, font=font(size)) > 205:
+            size -= 2
+        while len(label) > 1 and \
+                d.textlength(label + "…", font=font(size)) > 205:
+            label = label[:-1].rstrip()
+        if label != name:
+            label += "…"
+        d.text((cx, top_y + 138), label, font=font(size),
                anchor="mm", fill=(255, 255, 255))
         d.text((cx, top_y + 168), f"{gold:,} $", font=font(23),
                anchor="mm", fill=colors[rank])
@@ -480,7 +527,6 @@ def _podium_image(top3):
     buf = _io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     return buf.getvalue()
-
 
 class Neko(commands.Cog):
     def __init__(self, bot):
@@ -834,7 +880,7 @@ class Neko(commands.Cog):
             return await interaction.followup.send(
                 f"{self.emoji.get('yan31_bag', interaction.guild)} "
                 f"{interaction.user.mention} đang có "
-                f"**{self._safe_gold(user):,}** "
+                f"**{self._safe_gold(user):,} $** "
                 f"{self._gold(interaction.guild)}.", ephemeral=True)
         await ack_interaction(interaction)
         view, file = await self.goldtop_view(

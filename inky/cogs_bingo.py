@@ -408,8 +408,8 @@ class Bingo(commands.Cog):
         user = self.store.user(interaction.user.id)
         if nk.gold_of(user) < price:
             return await interaction.response.send_message(
-                f"Không đủ $ mua vé: vé **{price:,}**, cậu có "
-                f"**{nk.gold_of(user):,}**.", ephemeral=True)
+                f"Không đủ $ mua vé: vé **{price:,} $**, cậu có "
+                f"**{nk.gold_of(user):,} $**.", ephemeral=True)
         nk.add_gold(user, -price)
         self.store.save_user(user)
         # Thẻ khác nhau từng người: trùng hệt thì sinh lại.

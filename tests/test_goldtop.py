@@ -158,3 +158,41 @@ def test_goldtop_fetch_hang_times_out_and_podium_fallback(monkeypatch):
     view, file = asyncio.run(cog.goldtop_view(member, None, page=0))
     assert file is None
     assert "Đại Gia Đô" in _board_text(view)
+
+
+def test_podium_name_sanitize_decorative_and_bal_dollar():
+    from inky.cogs_neko import _podium_name
+    # Tên Fai trang trí từng thành ô tofu trên podium.
+    assert _podium_name("꧁☆𝓕𝓪𝓲☆꧂") == "Fai"
+    assert _podium_name("★彡[Zena]彡★") == "Zena"
+    assert _podium_name("𝒩𝓎𝓂 Bảo Mẫu") == "Nym Bảo Mẫu"
+    assert _podium_name("Đặng Văn Đức") == "Đặng Văn Đức"
+    assert _podium_name("♡♡♡") == "Người chơi"
+    assert _podium_name("あいうえお") == "Người chơi"
+    assert _podium_name("") == "Người chơi"
+    # Avatar hỏng/không có đều ra vòng chữ cái, podium vẫn PNG.
+    for avatar in (None, b"not an image"):
+        png = _podium_image([("꧁☆𝓕𝓪𝓲☆꧂", 64567, avatar),
+                             ("Zena", 150361, avatar),
+                             ("Đặng Văn Đức dài thật là dài", 25800,
+                              avatar)])
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    # Nút Số dư goldtop ephemeral phải có $: "9,488 $".
+    cog, store = make()
+    cog.emoji = SimpleNamespace(get=lambda name, guild=None: "<:bag:1>")
+    user = store.user(7)
+    user["gold"] = 9488
+    store.save_user(user)
+    sent = {}
+    async def defer(ephemeral=False):
+        sent["deferred"] = ephemeral
+    async def send(content, ephemeral=False):
+        sent["content"] = content
+        sent["ephemeral"] = ephemeral
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=7, mention="<@7>"), guild=None,
+        response=SimpleNamespace(is_done=lambda: False, defer=defer),
+        followup=SimpleNamespace(send=send))
+    asyncio.run(cog.goldtop_action(interaction, 7, "bal", 0))
+    assert "9,488 $" in sent["content"]
+    assert sent["ephemeral"] is True

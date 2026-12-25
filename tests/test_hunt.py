@@ -33,3 +33,34 @@ def test_beginner_guaranteed_pending_pity():
     assert error is None
     if result["ok"]:
         assert hd.RARITY_INDEX[hd.SPECIES[result["kind"]]["rarity"]] >= 2
+
+
+def test_album_custom_ids_unique_single_page_search():
+    from types import SimpleNamespace
+    from inky.cogs_hunt import Hunt
+    from inky.store import MemoryStore
+    store = MemoryStore()
+    bot = SimpleNamespace(store=store, get_cog=lambda n: None)
+    cog = Hunt(bot)
+    member = SimpleNamespace(id=7, mention="<@7>")
+    def ids(view):
+        out = []
+        def walk(x):
+            if isinstance(x, dict):
+                if x.get("custom_id"):
+                    out.append(x["custom_id"])
+                for v in x.values():
+                    walk(v)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v)
+        walk(view.to_components())
+        return out
+    for rarity, query in [("all", "kangaroo"), ("all", "ca"),
+                          ("all", "zzzz"), ("than_thoai", ""),
+                          ("thuong", "")]:
+        got = ids(cog.album_view(member, rarity=rarity, query=query))
+        assert len(got) == len(set(got)), (rarity, query, got)
+    got = ids(cog.album_view(member, query="ca"))
+    assert "inky_hunt:7:albumprev:all-0-ca" in got
+    assert "inky_hunt:7:albumnext:all-1-ca" in got

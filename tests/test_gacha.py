@@ -206,3 +206,43 @@ def test_zoo_pagination_filter_progress_featured():
     assert "iygacha" in help_text["gacha"]
     assert "iyzoo" in help_text["gacha"]
     assert ANIMAL["rongden"][1] == "SSS"
+
+
+def _custom_ids(view):
+    out = []
+    def walk(x):
+        if isinstance(x, dict):
+            if x.get("custom_id"):
+                out.append(x["custom_id"])
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(view.to_components())
+    return out
+
+
+def test_zoo_custom_ids_unique_search_filter_pages():
+    # Regression 2026-12-25: iyzoo kangaroo (1 trang) Trước/Sau
+    # cùng custom_id inky_zoo:<uid>:all:0 -> Discord 50035.
+    cog, store = _cog()
+    user = store.user(7)
+    state = gacha_state(user)
+    state["collection"] = {"kangaroo": 1, "meo": 2}
+    store.save_user(user)
+    cases = [("all", 0, "kangaroo"), ("all", 0, "meo"),
+             ("all", 0, "khong-co-con-nay"), ("all", 24, ""),
+             ("all", 0, "")]
+    cases += [(r, 0, "") for r, _w in
+              __import__("inky.cogs_gacha", fromlist=["RATES"]).RATES]
+    for filt, page, query in cases:
+        ids = _custom_ids(cog.zoo_view(_author(), filt, page,
+                                       query=query))
+        assert len(ids) == len(set(ids)), (filt, page, query, ids)
+    ids = _custom_ids(cog.zoo_view(_author(), "all", 0,
+                                   query="kangaroo"))
+    assert "inky_zoo:7:all:0:prev:kangaroo" in ids
+    assert "inky_zoo:7:all:0:next:kangaroo" in ids
+    assert "inky_zoo_sel:7:filter" in ids
+    assert "inky_zoo_sel:7:featured" in ids  # trưng bày riêng id
