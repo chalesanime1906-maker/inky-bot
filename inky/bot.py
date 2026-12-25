@@ -145,7 +145,9 @@ HELP_CATEGORIES = [
     ("wordchain", "Nối từ tiếng anh", "Word Chain nối theo chữ cái cuối",
      "**`/noitu english`** · `iynoitu english` — Mở ván Word Chain\n"
      "Gõ từ tiếng Anh bắt đầu bằng chữ cái cuối của từ trước.\n"
-     "**Từ đúng +300 $** · **từ thắng tổng +1.600 $**\n"
+     "**Đua ai nối đúng 10 từ trong ván trước thì thắng**, bot thả tick kèm emoji số điểm cạnh từ đúng.\n"
+     "**Từ đúng +150 $** · **từ thứ 10 thắng tổng +800 $**\n"
+     "Từ đã dùng bị khóa 20 ván, không tự nối 2 lượt liên tiếp.\n"
      "**`stop!`** — Đổi sang ván mới ngay"),
     ("gold", "Kiếm Đô", "Daily, số dư, tặng $, hồ sơ",
      "**`/daily`** · `iydaily` — Điểm danh nhận $ mỗi ngày, giữ chuỗi ngày\n"
@@ -161,7 +163,7 @@ HELP_CATEGORIES = [
      "**`iywheel`** · `/wheel` — Vòng quay miễn phí trúng tới 10.000 (hồi 12 giờ)\n"
      "**`iycrime`** · `/crime` — Phi vụ 65% ăn 1.500-5.000, bị bắt phạt (hồi 2 giờ)\n"
      "**`iyrob @user`** · `/rob` — Cướp 5-15% $ người khác, thua đền 1.000 (hồi 4 giờ)\n"
-     "Kiếm thêm: nối từ +300/từ đúng, Vua Tiếng Việt +500/vòng, farm/câu cá bán lấy $."),
+     "Kiếm thêm: nối từ Việt +300, nối từ Anh +150/từ đúng, Vua Tiếng Việt +500/vòng, farm/câu cá bán lấy $."),
     ("baucua", "Game Bầu Cua", "Cược Nai Bầu Gà Cá Cua Tôm",
      "**`/baucua`** · `iybaucua` — Mở phòng Bầu Cua 30 giây\n"
      "Bấm con muốn cược rồi nhập số $, tối đa 250.000/người.\n"

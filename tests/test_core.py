@@ -211,7 +211,30 @@ def test_neko_en_chain():
     assert nk.en_move(game, "grape", 1, words) == "self"  # tự nối: nhắc đợi, không X
     assert nk.en_move(game, "grape", 2, words) == "ok"
     assert nk.en_move(game, "eagle", 1, words) == "win"  # hết từ chữ e chưa dùng
+    assert game["win_reason"] == "dead_end"
     assert len(nk.load_english()) > 100000
+
+
+def test_neko_en_race_first_to_ten_wins():
+    """Word Chain đua điểm trong ván: ai nối đúng 10 từ trước thắng
+    ngay dù chữ cuối vẫn còn đường nối; điểm riêng từng người."""
+    from inky import neko_logic as nk
+    p1 = ["eagle", "elope", "elite", "encode", "engine",
+          "ensue", "escape", "estate", "evolve", "exile"]
+    p2 = ["eerie", "emcee", "epitome", "erode", "evade",
+          "excite", "excuse", "exhale", "expire"]
+    words = set(p1 + p2 + ["apple", "extra"])
+    game = {"waiting": "e", "used": {"apple"}, "last": None,
+            "chain": 0, "scores": {}}
+    for i, word in enumerate(p1):
+        result = nk.en_move(game, word, 1, words)
+        if i < 9:
+            assert result == "ok" and game["score"] == i + 1
+            assert nk.en_move(game, p2[i], 2, words) == "ok"
+            assert game["score"] == i + 1
+    assert result == "win" and game["win_reason"] == "race"
+    assert game["scores"] == {"1": 10, "2": 9}
+    assert nk.EN_RACE_TARGET == 10
 
 
 def test_neko_vua_scramble():
@@ -341,6 +364,12 @@ def test_noitu_move_and_win_gold_persists(tmp_path):
     store.save_user(user)
     reopened = JsonFileStore(path).user(42)
     assert nk.MOVE_GOLD == 300 and nk.WIN_GOLD == 1300
+    # Word Chain giảm một nửa đô: từ đúng +150, từ thắng tổng +800.
+    en_user = {}
+    assert nk.reward_noitu_move(en_user, mode="en") == 150
+    assert nk.reward_noitu_move(en_user, won=True, mode="en") == 800
+    assert nk.EN_MOVE_GOLD == 150 and nk.EN_WIN_GOLD == 650
+    assert nk.gold_of(en_user) == 950
     assert nk.gold_of(reopened) == 1000 + 300 + 1600
     assert reopened["noitu_moves"] == 2
     assert reopened["noitu_wins"] == 1

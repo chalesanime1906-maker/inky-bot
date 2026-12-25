@@ -697,6 +697,12 @@ class Neko(commands.Cog):
         """Tick xanh/X đỏ custom động cho nối từ, không unicode mặc định."""
         await self._react(message, "yan10_tick" if ok else "yan10_cross")
 
+    async def _react_en_score(self, message, score: int):
+        """Emoji số hồng yan17_* cạnh tick: điểm đua Word Chain của
+        người vừa nối đúng (1-9 một emoji, 10 là hai emoji 1 rồi 0)."""
+        for digit in str(max(0, int(score))):
+            await self._react(message, f"yan17_num{digit}")
+
     async def _react(self, message, name):
         """Reaction emoji custom đẹp; retry rate-limit, lỗi không chặn thưởng."""
         for attempt in range(4):
@@ -1528,24 +1534,35 @@ class Neko(commands.Cog):
         await ctx.send("`/noitu start` nối từ tiếng Việt, `/noitu english` "
                        "nối từ tiếng Anh, gõ `stop!` đổi ván mới ngay, "
                        "`/goiy <âm>` gợi ý (tối đa 5 lần/ngày). "
-                       "Mỗi từ đúng +300 $, "
-                       "từ thắng không ai nối lại được tổng +1.600 $.")
+                       "Tiếng Việt từ đúng +300 $, thắng khi không ai nối "
+                       "lại được, từ thắng tổng +1.600 $. Tiếng Anh giảm "
+                       "một nửa: từ đúng +150 $, đua ai nối đúng 10 từ "
+                       "trong ván trước thì thắng, từ thắng tổng +800 $.")
 
     @noitu.command(name="start", description="Bắt đầu ván nối từ tiếng Việt")
     async def noitu_start(self, ctx):
         await self._open_vn(ctx.channel,
                             reference=ctx.reply_reference())
 
-    @noitu.command(name="english", description="Bắt đầu ván nối từ tiếng Anh")
+    @noitu.command(name="english",
+                   description="Bắt đầu ván nối từ tiếng Anh, đua 10 từ đúng")
     async def noitu_english(self, ctx):
         opening = await self._try_begin_game(ctx.channel.id, "en")
         if opening is None:
             doc = self.store.get("games", str(ctx.channel.id)) or {}
+            scores = doc.get("scores") or {}
+            best = max((int(s or 0) for s in scores.values()), default=0)
             await ctx.send(
                 f"Ván đang chạy rồi, nối **{doc.get('waiting', '?')}** "
-                f"đi. Đợi vài giây nữa mới đổi ván được.")
+                f"đi. Đua nối đúng {nk.EN_RACE_TARGET} từ trước để thắng"
+                + (f", điểm cao nhất hiện tại **{best}/{nk.EN_RACE_TARGET}**"
+                   if best else "")
+                + ". Đợi vài giây nữa mới đổi ván được.")
             return
-        await ctx.send(f"**{opening}** — **{opening[-1]}**")
+        await ctx.send(
+            f"**{opening}** — **{opening[-1]}**\n"
+            f"Đua nối đúng {nk.EN_RACE_TARGET} từ trước để thắng, "
+            "mỗi từ đúng bot thả tick kèm emoji số điểm của bạn.")
 
     @noitu.command(name="stop", description="Đổi sang ván nối từ mới")
     async def noitu_stop(self, ctx):
@@ -1731,7 +1748,7 @@ class Neko(commands.Cog):
         self.store.put("games", str(channel_id), {
             "mode": mode, "game_no": game_no,
             "waiting": opening[-1] if mode == "en" else opening.split()[1],
-            "used": [opening], "last": None, "chain": 0})
+            "used": [opening], "last": None, "chain": 0, "scores": {}})
         return opening
 
     async def _try_begin_game(self, channel_id, mode):
@@ -1789,21 +1806,24 @@ class Neko(commands.Cog):
                                mention_author=False)
             return True
 
-    async def _win(self, message, word, mode):
+    async def _win(self, message, word, mode, reason=None):
         user = self._user(message.author.id)
         total = nk.reward_noitu_move(
             user, won=True, mode=mode,
             guild_id=getattr(message.guild, "id", None))
         self._save(user)
         # Tin thắng thường đúng mẫu Neko: username plain không mention,
-        # không số dư/breakdown, ngăn nghìn dấu phẩy (1,600).
+        # không số dư/breakdown, ngăn nghìn dấu phẩy (1,600 / 800).
         # Từ thắng đã được ghi lịch sử ở ván vừa kết thúc trong on_message;
         # _begin_game tăng số ván cho ván mới.
         opening = self._begin_game(message.channel.id, mode)
         self._stop_until[message.channel.id] = time.monotonic() + 10
+        intro = (f"Đủ {nk.EN_RACE_TARGET} từ đúng."
+                 if mode == "en" and reason == "race"
+                 else "Không còn từ để nối tiếp.")
         await self._reply_to_player(
             message,
-            f"Không còn từ để nối tiếp. **{message.author.name}** thắng "
+            f"{intro} **{message.author.name}** thắng "
             f"và nhận **{total:,}** {self._gold(message.guild)}!\n"
             f"Lượt mới bắt đầu với từ: **{opening}**")
 
@@ -1938,6 +1958,7 @@ class Neko(commands.Cog):
             game = {"waiting": doc["waiting"], "used": set(doc["used"]),
                     "last": int(last) if last is not None else None,
                     "chain": doc.get("chain", 0),
+                    "scores": dict(doc.get("scores") or {}),
                     "game_no": int(doc.get("game_no", hist["game_no"]))}
             if doc["mode"] == "en":
                 result = nk.en_move(game, content, message.author.id,
@@ -1996,16 +2017,23 @@ class Neko(commands.Cog):
             hist["active"] = True
             self._save_history(message.channel.id, doc["mode"], hist)
             if result == "win":
-                await self._win(message, word, doc["mode"])
+                await self._win(message, word, doc["mode"],
+                                reason=game.get("win_reason"))
                 await self._react_mark(message, ok=True)
+                if doc["mode"] == "en":
+                    await self._react_en_score(message,
+                                               game.get("score", 0))
                 return
             self.store.put("games", str(message.channel.id), {
                 "mode": doc["mode"], "game_no": game["game_no"],
                 "waiting": game["waiting"],
                 "used": sorted(game["used"]), "last": game["last"],
-                "chain": game["chain"]})
+                "chain": game["chain"],
+                "scores": game.get("scores") or {}})
             user = self._user(message.author.id)
             nk.reward_noitu_move(user, mode=doc["mode"],
                                  guild_id=getattr(message.guild, "id", None))
             self._save(user)
             await self._react_mark(message, ok=True)
+            if doc["mode"] == "en":
+                await self._react_en_score(message, game.get("score", 0))

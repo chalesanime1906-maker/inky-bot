@@ -243,15 +243,19 @@ def test_noitu_reaction_custom_tick_cross_retry_no_unicode():
 
 
 def test_noitu_each_correct_move_rewards_gold_no_self_farm():
-    """VN/EN: từ đúng +300 vào store; tự nối/lặp/sai không cộng."""
+    """VN từ đúng +300, EN giảm nửa +150; tự nối/lặp/sai không cộng."""
     from inky.store import MemoryStore
     bot = _ready_bot(); neko = bot.get_cog("Neko")
     bot.store = neko.store = MemoryStore()  # cách ly dữ liệu local/Pika
-    marks, sent = [], []
+    marks, sent, scores = [], [], []
 
     async def fake_mark(message, ok):
         marks.append(ok)
     neko._react_mark = fake_mark
+
+    async def fake_en_score(message, score):
+        scores.append(score)
+    neko._react_en_score = fake_en_score
 
     def msg(channel_id, author_id, content):
         async def send(text, **kwargs):
@@ -278,11 +282,15 @@ def test_noitu_each_correct_move_rewards_gold_no_self_farm():
     bot.store.put("games", "910102", {
         "mode": "en", "waiting": "e", "used": ["apple"],
         "last": None, "chain": 0})
-    asyncio.run(neko.on_message(msg(910102, 910003, "egg")))         # đúng +300
+    asyncio.run(neko.on_message(msg(910102, 910003, "egg")))         # đúng +150
     asyncio.run(neko.on_message(msg(910102, 910003, "grape")))       # tự nối, 0
-    asyncio.run(neko.on_message(msg(910102, 910004, "grape")))       # đúng +300
-    assert bot.store.user(910003)["gold"] == 300
-    assert bot.store.user(910004)["gold"] == 300
+    asyncio.run(neko.on_message(msg(910102, 910004, "grape")))       # đúng +150
+    assert bot.store.user(910003)["gold"] == 150
+    assert bot.store.user(910004)["gold"] == 150
+    # Tick EN kèm emoji số điểm đua của từng người, đều là từ đúng đầu.
+    assert scores == [1, 1]
+    assert bot.store.get("games", "910102")["scores"] == {
+        "910003": 1, "910004": 1}
     # Tự nối (VN+EN): không X, bot nhắc đợi đối thủ đúng câu Neko;
     # chỉ từ lạ mới X. Âm chờ giữ nguyên nên người sau nối tiếp được.
     assert marks == [True, True, False, True, True]
@@ -848,9 +856,15 @@ def test_noitu_warnings_and_win_reply_to_player_message():
     bot.store = neko.store = MemoryStore()
     sent = []
 
+    reactions = []
+
     async def fake_mark(message, ok):
-        pass
+        reactions.append(("tick" if ok else "cross", message.id))
     neko._react_mark = fake_mark
+
+    async def fake_en_score(message, score):
+        reactions.append((f"score{score}", message.id))
+    neko._react_en_score = fake_en_score
 
     def msg(channel_id, author_id, content, mid):
         async def send(text, **kwargs):
@@ -923,14 +937,19 @@ def test_noitu_warnings_and_win_reply_to_player_message():
     assert bot.store.user(920006)["gold"] == 1600
     assert "\nLượt mới bắt đầu với từ: **" in win_text
     assert_reply(-1, 5004, delete_after=None)
-    # Thắng EN cũng tin thường cùng mẫu.
+    # Thắng EN kiểu đua 10 từ: tin thường, tick rồi emoji số 10 cạnh
+    # nhau trên từ thắng, ván mới reset điểm đua về rỗng.
     bot.store.put("games", "920105", {
         "mode": "en", "game_no": 3, "waiting": "e",
-        "used": ["apple"], "last": 920007, "chain": 1})
+        "used": ["apple"], "last": 920007, "chain": 18,
+        "scores": {"920008": 9, "920007": 9}})
     real_en_move = cn.nk.en_move
 
     def fake_en_win(game, content, author_id, history=None):
         game["history"] = dict(history or {}, **{"echo": 3})
+        game["scores"] = {"920008": 10, "920007": 9}
+        game["score"] = 10
+        game["win_reason"] = "race"
         return "win"
     cn.nk.en_move = fake_en_win
     try:
@@ -940,11 +959,13 @@ def test_noitu_warnings_and_win_reply_to_player_message():
     en_text = sent[-1][0]
     assert sent[-1][1].get("embed") is None
     assert en_text.startswith(
-        "Không còn từ để nối tiếp. **user920008** thắng và nhận "
-        "**1,600** ")
+        "Đủ 10 từ đúng. **user920008** thắng và nhận "
+        "**800** ")
     assert "<@920008>" not in en_text
     assert "số dư" not in en_text
     assert "\nLượt mới bắt đầu với từ: **" in en_text
+    assert reactions[-2:] == [("tick", 5005), ("score10", 5005)]
+    assert bot.store.get("games", "920105")["scores"] == {}
     assert_reply(-1, 5005, delete_after=None)
 
 
@@ -1172,6 +1193,8 @@ def test_help_board_neko_style():
         "# <:yan12_bag:123> Hướng dẫn kiếm Đô"
     assert all("Hướng dẫn sử dụng BOT" not in b for b in bodies.values())
     assert "+300 $" in bodies["noitu"] and "1.600" in bodies["noitu"]
+    assert "+150 $" in bodies["wordchain"] and "+800 $" in bodies["wordchain"]
+    assert "10 từ" in bodies["wordchain"]
     assert "+500 $" in bodies["vua"]
     for cmd in ("iydaily", "iybal", "iygive", "iyme"):
         assert cmd in bodies["gold"]
@@ -2167,6 +2190,16 @@ def test_monopoly_number_emoji_yan17_kimbe():
                            for d in range(10)})
     assert games._num_faces(None) == [f"<a:num{d}:{d}>"
                                       for d in range(10)]
+    # Điểm đua Word Chain cạnh tick dùng cùng bộ số hồng này:
+    # 7 là một emoji số 7, 10 là số 1 rồi số 0 theo đúng thứ tự.
+    reacted = []
+
+    async def fake_react(message, name):
+        reacted.append(name)
+    neko._react = fake_react
+    asyncio.run(neko._react_en_score(object(), 7))
+    asyncio.run(neko._react_en_score(object(), 10))
+    assert reacted == ["yan17_num7", "yan17_num1", "yan17_num0"]
     src = _P("inky/cogs_games.py").read_text()
     mono = src[src.index("async def monopoly"):src.index("# -- Ăn xin")]
     assert "_num_faces" in mono and "0️⃣" not in mono

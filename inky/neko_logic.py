@@ -11,9 +11,12 @@ from pathlib import Path
 
 from . import noi_tu
 
-MOVE_GOLD = 300           # mỗi từ nối đúng VN/EN
-WIN_GOLD = 1300           # thưởng thắng ván nối từ (VN + EN), cộng thêm MOVE_GOLD -> từ thắng tổng 1.600
+MOVE_GOLD = 300           # mỗi từ nối đúng tiếng Việt
+WIN_GOLD = 1300           # thưởng thắng tiếng Việt, cộng MOVE_GOLD -> từ thắng tổng 1.600
+EN_MOVE_GOLD = 150        # Word Chain giảm một nửa: mỗi từ đúng +150
+EN_WIN_GOLD = 650         # thưởng thắng Word Chain, cộng EN_MOVE_GOLD -> từ thắng tổng 800
 COOLDOWN_GAMES = 20       # từ đã dùng ở ván G, tới ván G+20 mới dùng lại được
+EN_RACE_TARGET = 10       # Word Chain: ai nối đúng 10 từ trong ván trước thì thắng
 DAILY_BASE = 1000         # điểm danh /daily
 DAILY_STREAK_BONUS = 100  # cộng thêm mỗi ngày chuỗi, tối đa +1000
 VUA_ROUNDS = 5
@@ -91,11 +94,14 @@ def reward_noitu_move(user: dict, won: bool = False, mode: str = "vn",
     """Cộng xu cho một nước nối đã được chấm đúng; trả tổng xu nhận.
 
     Chỉ gọi sau khi vn_move/en_move trả ok/win: nước sai, lặp từ và tự nối
-    liên tiếp đều wrong nên không farm được. Từ thắng nhận MOVE_GOLD của
-    nước đúng cộng WIN_GOLD thắng ván. Tổng cá nhân ``noitu_*`` cho /me
+    liên tiếp đều wrong nên không farm được. Tiếng Việt từ đúng
+    +300, từ thắng tổng +1.600; Word Chain giảm một nửa, từ đúng
+    +150, từ thắng tổng +800. Tổng cá nhân ``noitu_*`` cho /me
     cộng mọi server; ranking chỉ cộng vào ``rank_stats[guild_id]``.
     """
-    reward = MOVE_GOLD + (WIN_GOLD if won else 0)
+    move_gold = EN_MOVE_GOLD if mode == "en" else MOVE_GOLD
+    win_gold = EN_WIN_GOLD if mode == "en" else WIN_GOLD
+    reward = move_gold + (win_gold if won else 0)
     add_gold(user, reward)
     user["noitu_moves"] = int(user.get("noitu_moves", 0)) + 1
     user["noitu_gold_earned"] = \
@@ -473,7 +479,13 @@ def en_opening(words=None, rng=None, exclude=None) -> str:
 def en_move(game: dict, word: str, author_id: int, words=None,
             history=None) -> str:
     """Như vn_move: từ đã dùng trong 20 ván gần nhất -> 'locked' kèm
-    game['locked_remaining'], không X, âm chờ giữ nguyên."""
+    game['locked_remaining'], không X, âm chờ giữ nguyên.
+
+    Word Chain còn là cuộc đua trong từng ván: mỗi người tích điểm
+    riêng trong game['scores'], ai nối đúng EN_RACE_TARGET từ trước
+    thì thắng ngay (game['win_reason']='race'), kể cả khi chữ cuối
+    vẫn còn đường nối. Hết sạch đường nối trước mốc đó vẫn thắng
+    kiểu cũ (win_reason='dead_end')."""
     words = words or load_english()
     word = (word or "").strip().lower()
     if not re.fullmatch(r"[a-z]{3,}", word):
@@ -502,6 +514,14 @@ def en_move(game: dict, word: str, author_id: int, words=None,
     game["chain"] = game.get("chain", 0) + 1
     game["waiting"] = word[-1]
     game["last"] = author_id
+    scores = {str(uid): int(score or 0)
+              for uid, score in (game.get("scores") or {}).items()}
+    scores[str(author_id)] = scores.get(str(author_id), 0) + 1
+    game["scores"] = scores
+    game["score"] = scores[str(author_id)]
+    if game["score"] >= EN_RACE_TARGET:
+        game["win_reason"] = "race"
+        return "win"
     locked = locked_words(game["history"], game_no)
     if len(words) > 5000:  # từ điển thật: còn nhiều từ bắt đầu bằng chữ này
         load_english()
@@ -511,6 +531,7 @@ def en_move(game: dict, word: str, author_id: int, words=None,
             return "ok"
     if not any(w[0] == game["waiting"] and w not in game["used"]
                and w not in locked for w in words):
+        game["win_reason"] = "dead_end"
         return "win"
     return "ok"
 
