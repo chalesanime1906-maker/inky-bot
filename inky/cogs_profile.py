@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import discord
 from discord.ext import commands
 
-from . import fishing_data as fd, games_logic as gl, neko_logic as nk, util
+from . import copy_logic as cl, fishing_data as fd, games_logic as gl, neko_logic as nk, util
 from .cogs_gacha import (ANIMAL, RARITY_COLORS, RARITY_ORDER,
                          collection_progress, gacha_state)
 from .common import BoardView, _btn_emoji, ack_interaction
@@ -60,6 +60,9 @@ def profile_title(user: dict, guild_id=None) -> str:
 
 
 def profile_accent(user: dict):
+    frame = user.get("equipped_frame")
+    if frame in cl.FRAMES:
+        return discord.Color.from_rgb(*cl.FRAMES[frame][3])
     featured = gacha_state(user).get("featured")
     if featured in ANIMAL:
         return RARITY_COLORS[ANIMAL[featured][1]]
@@ -184,10 +187,25 @@ class Profile(commands.Cog):
         else:
             hunt_line = ""
         name = getattr(member, "display_name", str(member.id))
+        equipped = user.get("equipped_title")
+        shown_title = cl.TITLES[equipped][0] \
+            if equipped in cl.TITLES else profile_title(user, guild_id)
+        pet_state = cl.pet_state(user)
+        marry = cl.marry_state(user)
+        life_line = ""
+        if pet_state:
+            life_line += (
+                f"\n**{self.em('yan24_cage', guild)} Pet** "
+                f"**{pet_state.get('name') or ANIMAL[pet_state['slug']][0]}** "
+                f"Lv{cl.pet_level(pet_state.get('xp', 0))}")
+        if marry:
+            life_line += (
+                f" • {self.em('yan5_heart', guild)} Đã cưới "
+                f"<@{marry['partner']}> {cl.marry_days(marry)} ngày")
         return (
             f"# {self.em('yan21_crown', guild)} {name}\n"
             f"{self.em('yan21_trophy', guild)} Danh hiệu: "
-            f"**{profile_title(user, guild_id)}** • <@{member.id}>\n"
+            f"**{shown_title}** • <@{member.id}>{life_line}\n"
             f"**{self.em('yan12_bag', guild)} Tài sản**\n"
             f"{gold} $ **{nk.gold_of(user):,}** • "
             f"{self.em('yan12_ticket', guild)} Ticket "

@@ -656,6 +656,21 @@ class Earn(commands.Cog):
         if left:
             return await self._cooldown_board(ctx, "rob", left, user)
         victim = self._user(nguoi.id)
+        # Khiên chống cướp từ shop: chặn 1 lần, hết khiên, kẻ cướp
+        # vẫn tính cooldown (đã rình rồi).
+        import time as _time
+        if float(victim.get("shield_until", 0)) > _time.time() \
+                and int(victim.get("shield_charges", 0)) > 0:
+            victim["shield_charges"] = int(
+                victim["shield_charges"]) - 1
+            if victim["shield_charges"] <= 0:
+                victim.pop("shield_until", None)
+            self._save(victim)
+            self._save(user)
+            return await ctx.send(
+                f"{self.em('yan5_shield', ctx.guild)} "
+                f"{nguoi.mention} có khiên chống cướp, "
+                f"{ctx.author.mention} ra tay hụt! Khiên đã vỡ.")
         if nk.gold_of(victim) < ROB_MIN_VICTIM:
             # Chưa cướp được thì không tính cooldown.
             user.pop("earn_cd_rob", None)
