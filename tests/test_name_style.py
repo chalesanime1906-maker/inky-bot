@@ -1,4 +1,4 @@
-"""Display Name Style Cherry Bomb hồng: payload/quyền/marker/join."""
+"""Display Name Style Medieval xanh băng: payload/quyền/marker/join."""
 import asyncio
 import sys
 from pathlib import Path
@@ -24,11 +24,11 @@ def _bot():
     return bot
 
 
-def test_payload_cherry_bomb_hong():
+def test_payload_medieval_xanh_bang():
     assert NAME_STYLE_PAYLOAD == {
-        "display_name_font_id": 3,
-        "display_name_effect_id": 1,
-        "display_name_colors": [16728408],
+        "display_name_font_id": 7,
+        "display_name_effect_id": 4,
+        "display_name_colors": [9361663],
     }
     bot = _bot()
     result = asyncio.run(bot._apply_name_style(_guild(111)))

@@ -40,13 +40,14 @@ from .store import make_store
 INVITE_URL = config.INVITE_URL
 HELP_RED = discord.Color.red()
 
-# Display Name Style giống ảnh mẫu Kou chốt: font Cherry Bomb/Sakura
-# (3), effect Solid (1), hồng #FF4FD8. Style tính theo từng guild,
-# set qua PATCH members/@me; không đổi nickname text/role/invite perms.
+# Display Name Style giống tên Kou trong hồ sơ: font Neo-Castel/
+# Medieval (7), effect Toon (4, gradient nhẹ + viền), xanh băng
+# #8ED8FF. Style tính theo từng guild, set qua PATCH members/@me;
+# không đổi nickname text/role/invite perms.
 NAME_STYLE_PAYLOAD = {
-    "display_name_font_id": 3,
-    "display_name_effect_id": 1,
-    "display_name_colors": [16728408],  # #FF4FD8
+    "display_name_font_id": 7,
+    "display_name_effect_id": 4,
+    "display_name_colors": [9361663],  # #8ED8FF
 }
 
 # Heading chính từng mục help kiểu Neko: chọn mục nào đổi heading mục đó,
@@ -597,7 +598,7 @@ class InkyBot(commands.Bot):
             if result in counts:
                 counts[result] += 1
         if sum(counts.values()):
-            print("[inky] Name style Cherry Bomb hồng: "
+            print("[inky] Name style Medieval xanh băng: "
                   f"{counts['ok']} server ok, "
                   f"{counts['noperm']} thiếu quyền Change Nickname, "
                   f"{counts['error']} lỗi.")
