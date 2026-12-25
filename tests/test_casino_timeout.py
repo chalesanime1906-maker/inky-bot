@@ -403,8 +403,9 @@ def test_legacy_dynamic_buttons_ended_board_notice():
 
 
 def test_help_qr_cache_learned_from_edit_result():
-    """Quay Trang chính upload QR xong phải học URL CDN từ tin
-    sau edit, lần sau dùng cache không upload lại."""
+    """Quay Trang chính upload QR xong học URL CDN từ resource/
+    component của response edit, lần sau cdn-cache không upload.
+    Callback đúng một request edit_message, không defer+edit."""
     import inky.bot as botmod
     from inky.bot import HelpView
     botmod._DONATE_CDN.update(url=None, expires=0.0)
@@ -416,31 +417,43 @@ def test_help_qr_cache_learned_from_edit_result():
 
     class Resp:
         def is_done(self):
-            return bool(events)
+            return any(isinstance(e, tuple) for e in events)
 
-        async def defer(self, **kw):
-            events.append("defer")
-
-    async def edit(**kwargs):
-        events.append(("edit", kwargs.get("attachments")))
-        return SimpleNamespace(attachments=[SimpleNamespace(
-            filename="donate_card.png", url=url)])
+        async def edit_message(self, **kwargs):
+            events.append(("edit", kwargs.get("attachments")))
+            # Attachments rỗng như real-test Components V2: URL
+            # chỉ nằm trong MediaGallery component media.
+            media = SimpleNamespace(url=url, proxy_url=None)
+            gallery = SimpleNamespace(
+                items=[SimpleNamespace(media=media)])
+            return SimpleNamespace(resource=SimpleNamespace(
+                attachments=[],
+                components=[SimpleNamespace(children=[gallery])]))
 
     def make_inter():
         return SimpleNamespace(
             data={"values": ["home"]}, response=Resp(),
-            message=SimpleNamespace(attachments=[]),
-            edit_original_response=edit,
+            message=SimpleNamespace(
+                id=777, attachments=[], components=[],
+                flags=SimpleNamespace(
+                    is_components_v2=lambda: True)),
             followup=SimpleNamespace(
                 send=lambda *a, **k: asyncio.sleep(0)))
 
-    asyncio.run(select.callback(make_inter()))
+    async def run_once():
+        await select.callback(make_inter())
+        if botmod._DONATE_LEARN_TASKS:
+            await asyncio.gather(*botmod._DONATE_LEARN_TASKS)
+
+    asyncio.run(run_once())
     first = [e for e in events if isinstance(e, tuple)][0]
     assert first[1] and first[1][0].filename == "donate_card.png"
     assert botmod._DONATE_CDN["url"] == url
+    assert botmod._DONATE_DIAG["learn"].startswith(
+        "learned:component:donate_card.png")
     events.clear()
-    asyncio.run(select.callback(make_inter()))
+    asyncio.run(run_once())
     second = [e for e in events if isinstance(e, tuple)][0]
-    # Cache CDN: không kèm file, không attachments=[].
+    # Cache CDN + tin không attachment cũ: không kèm attachments.
     assert second[1] is None, events
     botmod._DONATE_CDN.update(url=None, expires=0.0)

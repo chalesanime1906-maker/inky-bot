@@ -1,7 +1,9 @@
 """Bot hỗ trợ quản lý Động Yan của Inky — slash `/`, prefix `iy`/`ly` dự phòng."""
+import asyncio
 import re
 import time
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 import discord
 from discord.ext import commands
@@ -29,8 +31,7 @@ from .cogs_minigames import MINI_DYNAMIC_ITEMS, Minigames, XocDiaView
 from .cogs_neko import NEKO_DYNAMIC_ITEMS, Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
 from .common import (CASINO_DYNAMIC_ITEMS, BoardView, InkyContext,
-                     ack_interaction, board_kwargs,
-                     resolve_prefix_command)
+                     claim_response, resolve_prefix_command)
 from .store import make_store
 
 # Bảng help copy kiểu Neko: embed viền đỏ + select 9 mục (không emoji),
@@ -208,6 +209,10 @@ def donate_file() -> discord.File:
 # CDN Discord ký hạn (ex=<hex epoch>): chỉ dùng khi còn >10 phút,
 # hết hạn/gần hết thì upload lại file và học URL mới từ tin đã gửi.
 _DONATE_CDN = {"url": None, "expires": 0.0}
+# Chẩn đoán cache QR cho log real-test: chỉ ghi lý do/tên file/thời
+# hạn còn lại, không bao giờ log URL CDN ký hạn đầy đủ.
+_DONATE_DIAG = {"miss": "empty", "learn": "never"}
+_DONATE_LEARN_TASKS = set()
 
 
 def _donate_cache_fresh() -> bool:
@@ -215,88 +220,257 @@ def _donate_cache_fresh() -> bool:
         _DONATE_CDN["expires"] > time.time() + 600
 
 
-def _load_donate_cache(store) -> None:
-    """Cache URL QR bền trong store: restart không mất, help đầu
-    tiên sau restart đã dùng CDN thay vì upload lại 182KB."""
-    if store is None or _donate_cache_fresh():
-        return
+def _url_basename(url: str) -> str:
+    try:
+        parsed = urlparse(url)
+        # attachment://donate_card.png: tên nằm ở netloc, path rỗng.
+        raw = parsed.path.rsplit("/", 1)[-1] or parsed.netloc
+        return unquote(raw)
+    except Exception:
+        return ""
+
+
+def _load_donate_cache(store) -> str:
+    """Nạp cache URL QR bền từ store; trả lý do hit/miss cho log.
+
+    Miss phải nói rõ store trống, URL hết hạn còn bao lâu, hay
+    store lỗi — trước đây mọi miss đều im lặng thành upload-qr
+    nên không truy được vì sao lần hai vẫn upload.
+    """
+    if _donate_cache_fresh():
+        _DONATE_DIAG["miss"] = "memory-fresh"
+        return _DONATE_DIAG["miss"]
+    memory_left = int(_DONATE_CDN["expires"] - time.time()) \
+        if _DONATE_CDN["url"] else None
+    if store is None:
+        _DONATE_DIAG["miss"] = (
+            f"memory-expired:left={memory_left}s"
+            if memory_left is not None else "memory-empty")
+        return _DONATE_DIAG["miss"]
     try:
         doc = store.get("meta", "donate_cdn") or {}
-    except Exception:
+    except Exception as exc:
+        _DONATE_DIAG["miss"] = f"store-error:{type(exc).__name__}"
+        return _DONATE_DIAG["miss"]
+    url = doc.get("url") if isinstance(doc, dict) else None
+    if not url:
+        _DONATE_DIAG["miss"] = (
+            f"store-empty,memory-expired:left={memory_left}s"
+            if memory_left is not None else "store-empty")
+        return _DONATE_DIAG["miss"]
+    try:
+        expires = float(doc.get("expires", 0) or 0)
+    except (TypeError, ValueError):
+        expires = 0.0
+    left = int(expires - time.time())
+    if expires <= time.time() + 600:
+        _DONATE_DIAG["miss"] = f"store-expired:left={left}s"
+        return _DONATE_DIAG["miss"]
+    _DONATE_CDN["url"] = url
+    _DONATE_CDN["expires"] = expires
+    _DONATE_DIAG["miss"] = f"store-fresh:left={left}s"
+    return _DONATE_DIAG["miss"]
+
+
+def _iter_donate_candidates(message):
+    """(nguồn, tên file, URL) từ MediaGallery component,
+    attachments và embed của một tin help/donate.
+
+    Điểm mù bản cũ: chỉ quét ``message.attachments``. Thẻ QR đi
+    qua Components V2 MediaGallery nên URL CDN đã resolve nằm ở
+    ``components[].children[].items[].media.url``; object tin trả
+    về có thể không liệt kê file đó trong attachments, làm learn
+    hụt mọi lần và quay Trang chính lại upload. Quét cả hai.
+    """
+    if message is None:
         return
-    if doc.get("url"):
-        _DONATE_CDN["url"] = doc["url"]
-        _DONATE_CDN["expires"] = float(doc.get("expires", 0) or 0)
-
-
-def _remember_donate_url(message, store=None) -> bool:
-    """Học URL CDN thẻ QR từ attachments một tin; True nếu học được.
-    Học xong ghi bền store kèm expiry (ex hex epoch của Discord)."""
-    for att in getattr(message, "attachments", None) or []:
-        name = getattr(att, "filename", "") or ""
-        url = getattr(att, "url", "") or ""
-        if not (name.startswith("donate_card")
-                or "donate_card" in url):
+    # MediaGallery component trước: URL đã resolve của chính thẻ QR.
+    stack = list(getattr(message, "components", None) or [])
+    seen = set()
+    while stack:
+        comp = stack.pop()
+        if id(comp) in seen:
             continue
-        if not url:
+        seen.add(id(comp))
+        media = getattr(comp, "media", None)
+        if media is not None:
+            for url in (getattr(media, "url", None),
+                        getattr(media, "proxy_url", None)):
+                if url:
+                    yield "component", _url_basename(url), url
+        for attr in ("children", "items", "components"):
+            child = getattr(comp, attr, None)
+            if child:
+                stack.extend(child)
+    for att in getattr(message, "attachments", None) or []:
+        url = getattr(att, "url", "") or ""
+        name = getattr(att, "filename", "") or _url_basename(url)
+        if url:
+            yield "attachment", name, url
+        proxy = getattr(att, "proxy_url", "") or ""
+        if proxy and proxy != url:
+            yield "attachment-proxy", name, proxy
+    for emb in getattr(message, "embeds", None) or []:
+        for part in (getattr(emb, "image", None),
+                     getattr(emb, "thumbnail", None)):
+            url = getattr(part, "url", "") or ""
+            if url:
+                yield "embed", _url_basename(url), url
+
+
+def _persist_donate_cache(store) -> None:
+    if store is None or not _DONATE_CDN["url"]:
+        return
+    store.put("meta", "donate_cdn",
+              {"url": _DONATE_CDN["url"],
+               "expires": _DONATE_CDN["expires"],
+               "learned_at": time.time(),
+               "source": _DONATE_DIAG.get("learn", "")})
+
+
+def _remember_donate_url(message, store=None, persist=True) -> bool:
+    """Học URL CDN thẻ QR từ component/attachment/embed một tin.
+
+    True nếu học được URL còn hạn >10 phút. Mọi đường hụt ghi
+    ``_DONATE_DIAG['learn']``: không candidate (kèm tên file đã
+    thấy), filename không khớp, URL attachment:// chưa resolve,
+    hay expiry còn bao lâu.
+    """
+    seen = []
+    for source, name, url in _iter_donate_candidates(message):
+        seen.append(f"{source}:{name or '?'}")
+        if not str(url).startswith(("http://", "https://")):
+            _DONATE_DIAG["learn"] = \
+                f"unresolved:{source}:{name or '?'}"
+            continue
+        # Attachment lạ không nhận; media trong board help/donate
+        # chỉ có thẻ QR nên nhận cả khi Discord đổi tên file.
+        if source.startswith("attachment") and \
+                "donate_card" not in (name or "") and \
+                "donate_card" not in _url_basename(url):
+            _DONATE_DIAG["learn"] = f"filename-mismatch:{name or '?'}"
             continue
         m = re.search(r"[?&]ex=([0-9a-fA-F]+)", url)
-        _DONATE_CDN["url"] = url
         # Không có ex (URL không ký hạn): coi còn hạn 1 giờ thay
         # vì expires=0 làm upload lại mọi lần quay Trang chính.
-        _DONATE_CDN["expires"] = int(m.group(1), 16) if m \
-            else time.time() + 3600
-        if store is not None:
+        expires = int(m.group(1), 16) if m else time.time() + 3600
+        left = int(expires - time.time())
+        if expires <= time.time() + 600:
+            _DONATE_DIAG["learn"] = (
+                f"expired:{source}:{name or '?'}:left={left}s")
+            continue
+        _DONATE_CDN["url"] = url
+        _DONATE_CDN["expires"] = expires
+        _DONATE_DIAG["learn"] = \
+            f"learned:{source}:{name or '?'}:left={left}s"
+        if persist and store is not None:
             try:
-                store.put("meta", "donate_cdn",
-                          {"url": url,
-                           "expires": _DONATE_CDN["expires"]})
-            except Exception:
-                pass
+                _persist_donate_cache(store)
+            except Exception as exc:
+                _DONATE_DIAG["learn"] += \
+                    f",store-error:{type(exc).__name__}"
         return True
+    if not seen:
+        _DONATE_DIAG["learn"] = "no-candidate:attachments=0,media=0"
+    elif not _DONATE_DIAG["learn"].startswith(
+            ("unresolved", "filename-mismatch", "expired")):
+        _DONATE_DIAG["learn"] = "no-candidate:" + ",".join(seen[:4])
     return False
+
+
+async def _persist_donate_cache_async(store) -> None:
+    """Ghi cache bền ngoài event loop: JsonFileStore.put fsync cả
+    file, chạy thẳng trong callback từng chặn edit/help."""
+    if store is None:
+        return
+    try:
+        await asyncio.to_thread(_persist_donate_cache, store)
+    except Exception as exc:
+        print(f"[inky] Donate QR cache store lỗi: "
+              f"{type(exc).__name__}: {exc} "
+              f"learn={_DONATE_DIAG['learn']}")
 
 
 async def _learn_donate_url(interaction=None, message=None,
-                            store=None) -> bool:
-    """Học URL QR sau send/edit: object trả về của edit_original_
-    response/ctx.send có lúc attachments rỗng/cũ (Components V2
-    MediaGallery) nên fetch lại tin thật qua original_response +
-    channel.fetch_message mới thấy attachment CDN."""
-    if _remember_donate_url(message, store):
+                            store=None, channel=None,
+                            message_id=None) -> bool:
+    """Học URL QR sau send/edit, chạy nền ngoài callback.
+
+    Thứ tự rẻ trước: object tin đã có (component/attachment) ->
+    interaction.message -> original_response (token interaction,
+    không cần quyền đọc lịch sử kênh) -> channel.fetch_message.
+    Mọi fetch hụt log loại lỗi/mã HTTP để phân biệt thiếu quyền
+    đọc lịch sử với attachments/media rỗng thật.
+    """
+    if _remember_donate_url(message, store, persist=False) or \
+            _remember_donate_url(
+                getattr(interaction, "message", None), store,
+                persist=False):
+        await _persist_donate_cache_async(store)
+        print(f"[inky] Donate QR cache {_DONATE_DIAG['learn']}")
         return True
-    if interaction is None:
-        return False
-    if _remember_donate_url(getattr(interaction, "message", None),
-                            store):
-        return True
+    errors = []
     candidates = []
-    try:
-        candidates.append(await interaction.original_response())
-    except Exception:
-        pass
-    msg = getattr(interaction, "message", None)
-    channel = getattr(interaction, "channel", None)
-    if channel is not None and getattr(msg, "id", None):
+    if interaction is not None:
         try:
             candidates.append(
-                await channel.fetch_message(msg.id))
-        except Exception:
-            pass
-    for cand in candidates:
-        if _remember_donate_url(cand, store):
+                ("original_response",
+                 await interaction.original_response()))
+        except Exception as exc:
+            errors.append(
+                f"original_response:{type(exc).__name__}"
+                f":{getattr(exc, 'code', getattr(exc, 'status', ''))}")
+    msg = getattr(interaction, "message", None)
+    channel = channel or getattr(interaction, "channel", None)
+    message_id = message_id or getattr(msg, "id", None)
+    if channel is not None and message_id:
+        try:
+            candidates.append(
+                ("fetch_message",
+                 await channel.fetch_message(message_id)))
+        except Exception as exc:
+            errors.append(
+                f"fetch_message:{type(exc).__name__}"
+                f":{getattr(exc, 'code', getattr(exc, 'status', ''))}")
+    for _how, cand in candidates:
+        if _remember_donate_url(cand, store, persist=False):
+            await _persist_donate_cache_async(store)
+            print(f"[inky] Donate QR cache {_DONATE_DIAG['learn']} "
+                  f"qua={_how}")
             return True
+    print(f"[inky] Donate QR cache learn hụt: "
+          f"{_DONATE_DIAG['learn']} fetch="
+          f"{','.join(errors) if errors else 'không-có-kênh'}")
     return False
+
+
+def _schedule_donate_learn(coro):
+    """Chạy learn/persist QR nền, giữ reference task khỏi bị GC;
+    callback help không chờ fetch/store nữa."""
+    try:
+        task = asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:
+        coro.close()
+        return None
+    _DONATE_LEARN_TASKS.add(task)
+    task.add_done_callback(_DONATE_LEARN_TASKS.discard)
+    return task
+
+
+def donate_image_with_reason(store=None):
+    """(image MediaGallery, files, lý do cache hit/miss)."""
+    reason = _load_donate_cache(store)
+    if _donate_cache_fresh():
+        return _DONATE_CDN["url"], [], reason
+    return "donate_card.png", [donate_file()], reason
 
 
 def donate_image(store=None):
     """(image cho MediaGallery, files đính kèm): URL CDN còn hạn
     (bộ nhớ hoặc cache bền store) thì không file; chưa có/hết hạn
     thì attachment + file upload."""
-    _load_donate_cache(store)
-    if _donate_cache_fresh():
-        return _DONATE_CDN["url"], []
-    return "donate_card.png", [donate_file()]
+    image, files, _reason = donate_image_with_reason(store)
+    return image, files
 
 
 def _resolve_help_icons(body: str, emoji=None) -> str:
@@ -379,11 +553,16 @@ class HelpView(BoardView):
 
     Trang chính gắn thẳng thẻ QR donate (MediaGallery, bấm phóng
     to quét được); chọn mục khác gỡ attachment QR, chọn lại
-    "Trang chính • Donate" gắn lại file. custom_id cố định + đăng
-    ký setup_hook để select tin cũ sống qua restart; ai cũng bấm
-    được. Callback ack defer NGAY dòng đầu (trước render/emoji
-    lookup), dispatch đôi thì lần hai thấy đã ack và dừng, chậm
-    >1 giây thì log để truy nguyên nhân timeout.
+    "Trang chính • Donate" dùng URL CDN cache nếu còn hạn.
+    custom_id cố định + đăng ký setup_hook để select tin cũ sống
+    qua restart; ai cũng bấm được.
+
+    Callback dùng đúng MỘT request Discord: claim chống dispatch
+    đôi rồi ``response.edit_message`` (ack + edit cùng lúc), thay
+    defer -> edit_original_response -> fetch học URL (3-4 round
+    trip, minigame 1.24s/home upload 2.52s trên Pika). Học URL
+    đồng bộ từ resource/component của chính response edit; hụt
+    mới fetch nền, callback không chờ fetch/store.
     """
 
     def __init__(self, author_id: int | None = None, board=None,
@@ -404,66 +583,117 @@ class HelpView(BoardView):
             placeholder="Chọn mục trợ giúp", options=options)
         select.callback = self._on_select
         self.donate_files = []
+        self.donate_cache_reason = "board"
         if board is not None:
             self.set_board(board, rows=[[select]])
         elif initial == "donate":
-            image, self.donate_files = donate_image(store)
+            image, self.donate_files, self.donate_cache_reason = \
+                donate_image_with_reason(store)
             self.set_board(donate_embed(self._emoji),
                            image=image, rows=[[select]])
         else:
-            image, self.donate_files = donate_image(store)
+            image, self.donate_files, self.donate_cache_reason = \
+                donate_image_with_reason(store)
             self.set_board(help_home_embed(self._emoji),
                            image=image, rows=[[select]])
 
     async def _on_select(self, interaction: discord.Interaction):
         started = time.perf_counter()
-        acked = await ack_interaction(interaction)
-        if not acked:
-            return  # dispatch đôi/đã ack: không render/edit lần hai
-        value = interaction.data["values"][0]
-        # Học URL CDN thẻ QR từ tin hiện tại trước khi edit gỡ
-        # attachment, để quay lại Trang chính khỏi upload lại.
-        _remember_donate_url(getattr(interaction, "message", None),
-                             self._store)
-        source = value
-        try:
-            if value in ("home", "donate"):
-                image, files = donate_image(self._store)
-                source = "upload-qr" if files else "cdn-cache"
-                self.set_board(help_home_embed(self._emoji),
-                               image=image)
-                # CDN cache: không truyền attachments=[] (Discord
-                # khỏi xử lý gỡ đính kèm + fetch lại), chỉ upload
-                # thật mới kèm file.
-                kwargs = board_kwargs(
-                    self, files=files if files else None)
-            else:
-                self.set_board(help_category_embed(value, self._emoji))
-                kwargs = board_kwargs(self, files=[])
-            edited = await interaction.edit_original_response(**kwargs)
-            # Học URL CDN sau edit upload bằng fetch tin thật:
-            # object edit trả về attachments rỗng/cũ với MediaGallery
-            # nên cache không bao giờ học được, upload lại mọi lần.
-            # Chỉ fetch khi vừa upload (cdn-cache khỏi tốn API).
-            if value in ("home", "donate") and files:
-                await _learn_donate_url(interaction, edited,
-                                        self._store)
-        except Exception as exc:
-            print(f"[inky] Help select {value} lỗi sau "
-                  f"{time.perf_counter() - started:.2f}s: "
-                  f"{type(exc).__name__}: {exc}")
+        async with claim_response(interaction) as claimed:
+            if not claimed:
+                return  # dispatch đôi/đã ack: không edit lần hai
+            value = interaction.data["values"][0]
+            message = getattr(interaction, "message", None)
+            # Học URL CDN từ tin hiện tại (component MediaGallery
+            # trước cả attachment) trước khi edit gỡ QR, không
+            # ghi store đồng bộ trong callback.
+            _remember_donate_url(message, self._store,
+                                 persist=False)
+            source = value
+            cache_reason = "-"
+            files = []
+            render_ms = api_ms = learn_ms = 0.0
             try:
-                await interaction.followup.send(
-                    "Mở mục trợ giúp lỗi rồi, chọn lại giúp tôi nhé.",
-                    ephemeral=True)
-            except Exception:
-                pass
-            return
-        elapsed = time.perf_counter() - started
-        if elapsed > 1:
-            print(f"[inky] Help select {value} chậm {elapsed:.2f}s "
-                  f"nguồn={source} (ack đã gửi ngay, chậm ở "
-                  "render/edit Discord).")
+                render_started = time.perf_counter()
+                if value in ("home", "donate"):
+                    image, files, cache_reason = \
+                        donate_image_with_reason(self._store)
+                    source = "upload-qr" if files else "cdn-cache"
+                    self.set_board(help_home_embed(self._emoji),
+                                   image=image)
+                else:
+                    self.set_board(
+                        help_category_embed(value, self._emoji))
+                # Payload tối thiểu: tin đã Components V2 thì chỉ
+                # view (+ attachments khi thật sự đổi file); tin cũ
+                # chưa V2 mới kèm content/embed=None để chuyển hẳn.
+                kwargs = {"view": self}
+                flags = getattr(message, "flags", None)
+                is_v2 = bool(flags and callable(
+                    getattr(flags, "is_components_v2", None))
+                    and flags.is_components_v2())
+                if not is_v2:
+                    kwargs.update(content=None, embed=None)
+                current_atts = getattr(message, "attachments",
+                                       None) or []
+                if files:
+                    kwargs["attachments"] = files
+                elif current_atts or not is_v2:
+                    # Sang mục khác gỡ QR; về home bằng CDN cũng gỡ
+                    # file cũ để không hiện đính kèm trùng dưới
+                    # board. Tin cũ chưa V2 bắt buộc attachments
+                    # tường minh khi chuyển sang LayoutView.
+                    kwargs["attachments"] = []
+                render_ms = (time.perf_counter()
+                             - render_started) * 1000
+                api_started = time.perf_counter()
+                edited = await interaction.response.edit_message(
+                    **kwargs)
+                api_ms = (time.perf_counter() - api_started) * 1000
+            except discord.InteractionResponded:
+                return  # dispatch trùng object khác đã trả lời
+            except Exception as exc:
+                print(f"[inky] Help select {value} lỗi sau "
+                      f"{time.perf_counter() - started:.2f}s "
+                      f"nguồn={source} cache={cache_reason} "
+                      f"render={render_ms:.0f}ms api={api_ms:.0f}ms: "
+                      f"{type(exc).__name__}: {exc}")
+                try:
+                    if interaction.response.is_done():
+                        await interaction.followup.send(
+                            "Mở mục trợ giúp lỗi rồi, chọn lại "
+                            "giúp tôi nhé.", ephemeral=True)
+                    else:
+                        await interaction.response.send_message(
+                            "Mở mục trợ giúp lỗi rồi, chọn lại "
+                            "giúp tôi nhé.", ephemeral=True)
+                except Exception:
+                    pass
+                return
+            if value in ("home", "donate") and files:
+                # Học đồng bộ từ resource/component của response
+                # edit (không thêm API); hụt mới fetch nền, lần
+                # quay home sau vẫn kịp cdn-cache.
+                learn_started = time.perf_counter()
+                learned = _remember_donate_url(
+                    getattr(edited, "resource", None) or edited,
+                    self._store, persist=False)
+                learn_ms = (time.perf_counter()
+                            - learn_started) * 1000
+                if learned:
+                    _schedule_donate_learn(
+                        _persist_donate_cache_async(self._store))
+                else:
+                    _schedule_donate_learn(_learn_donate_url(
+                        interaction, edited, self._store))
+            elapsed = time.perf_counter() - started
+            if elapsed > 1 or source == "upload-qr":
+                print(f"[inky] Help select {value} "
+                      f"{elapsed:.2f}s nguồn={source} "
+                      f"cache={cache_reason} "
+                      f"learn={_DONATE_DIAG['learn']} "
+                      f"render={render_ms:.0f}ms "
+                      f"api={api_ms:.0f}ms learn={learn_ms:.0f}ms")
 
 
 class InkyBot(commands.Bot):
@@ -612,20 +842,32 @@ class InkyBot(commands.Bot):
 def build_bot() -> InkyBot:
     bot = InkyBot()
 
+    async def _after_donate_send(ctx, view, msg):
+        """Upload QR xong học URL cache: đồng bộ từ component/
+        attachment tin vừa gửi, hụt mới fetch nền (không chặn
+        lệnh, không nuốt lỗi fetch im lặng như bản cũ)."""
+        if not view.donate_files:
+            return
+        print(f"[inky] Donate QR upload cache-miss="
+              f"{view.donate_cache_reason}")
+        if _remember_donate_url(msg, bot.store, persist=False):
+            print(f"[inky] Donate QR cache "
+                  f"{_DONATE_DIAG['learn']}")
+            _schedule_donate_learn(
+                _persist_donate_cache_async(bot.store))
+        else:
+            _schedule_donate_learn(_learn_donate_url(
+                message=msg, store=bot.store,
+                channel=getattr(ctx, "channel", None),
+                message_id=getattr(msg, "id", None)))
+
     @bot.hybrid_command(name="help", aliases=["trogiup"], description="Xem lệnh của Inky")
     async def help_cmd(ctx):
         neko = bot.get_cog("Neko")
         view = HelpView(emoji=neko.emoji.get if neko else None,
                         store=bot.store)
         msg = await ctx.send(view=view, files=view.donate_files)
-        if view.donate_files and not _remember_donate_url(
-                msg, bot.store):
-            # Attachments tin gửi rỗng/cũ: fetch lại tin thật.
-            try:
-                fresh = await ctx.channel.fetch_message(msg.id)
-                _remember_donate_url(fresh, bot.store)
-            except Exception:
-                pass
+        await _after_donate_send(ctx, view, msg)
 
     @bot.hybrid_command(name="donate", aliases=["ungho"],
                         description="Thẻ QR ủng hộ Inky (VietQR/Napas 247)")
@@ -634,13 +876,7 @@ def build_bot() -> InkyBot:
         view = HelpView(emoji=neko.emoji.get if neko else None,
                         initial="donate", store=bot.store)
         msg = await ctx.send(view=view, files=view.donate_files)
-        if view.donate_files and not _remember_donate_url(
-                msg, bot.store):
-            try:
-                fresh = await ctx.channel.fetch_message(msg.id)
-                _remember_donate_url(fresh, bot.store)
-            except Exception:
-                pass
+        await _after_donate_send(ctx, view, msg)
 
     @bot.hybrid_command(name="ping", description="Kiểm tra bot")
     async def ping(ctx):

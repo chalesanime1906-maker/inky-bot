@@ -26,21 +26,39 @@ class _Resp:
         self.events = events
 
     def is_done(self):
-        return "defer" in self.events
+        return "defer" in self.events or any(
+            isinstance(e, tuple) and e[0] == "edit"
+            for e in self.events)
 
     async def defer(self, **kw):
         self.events.append("defer")
 
+    async def edit_message(self, **kwargs):
+        self.events.append(("edit", kwargs.get("attachments"),
+                            _texts(kwargs["view"])[0]
+                            .splitlines()[0]))
+        return SimpleNamespace(resource=SimpleNamespace(
+            attachments=[], components=[]))
+
+
+def _run(select, inter):
+    async def main():
+        await select.callback(inter)
+        import inky.bot as botmod
+        if botmod._DONATE_LEARN_TASKS:
+            await asyncio.gather(*botmod._DONATE_LEARN_TASKS)
+    asyncio.run(main())
+
 
 def _interaction(events, value):
-    async def edit_original_response(**kwargs):
-        events.append(("edit", kwargs.get("attachments"),
-                       _texts(kwargs["view"])[0].splitlines()[0]))
-
     return SimpleNamespace(
         user=SimpleNamespace(id=999), data={"values": [value]},
         response=_Resp(events),
-        edit_original_response=edit_original_response,
+        message=SimpleNamespace(
+            id=777,
+            attachments=[SimpleNamespace(
+                filename="donate_card.png", url="")],
+            components=[]),
         followup=SimpleNamespace(
             send=lambda *a, **k: asyncio.sleep(0)))
 
@@ -66,31 +84,32 @@ def test_help_home_qr_under_donate_before_select():
     assert "Donate" in select.options[0].label
 
 
-def test_help_select_ack_first_and_attachment_switch():
+def test_help_select_one_edit_request_and_attachment_switch():
     view = HelpView()
     select = view.items[0]
     events = []
-    asyncio.run(select.callback(_interaction(events, "gold")))
-    # Ack defer trước edit; sang mục khác gỡ attachment QR.
-    assert events[0] == "defer"
-    assert events[1][0] == "edit" and events[1][1] == []
-    assert "Hướng dẫn kiếm Đô" in events[1][2]
+    _run(select, _interaction(events, "gold"))
+    # Đúng một request edit_message (ack+edit), không defer riêng;
+    # sang mục khác gỡ attachment QR đang có trên tin.
+    assert len(events) == 1
+    assert events[0][0] == "edit" and events[0][1] == []
+    assert "Hướng dẫn kiếm Đô" in events[0][2]
     # Quay lại trang chính: gắn lại đúng file thẻ QR.
     events = []
-    asyncio.run(select.callback(_interaction(events, "home")))
-    assert events[0] == "defer"
-    files = events[1][1]
+    _run(select, _interaction(events, "home"))
+    assert len(events) == 1
+    files = events[0][1]
     assert len(files) == 1 and files[0].filename == "donate_card.png"
-    assert "Hướng dẫn sử dụng BOT" in events[1][2]
+    assert "Hướng dẫn sử dụng BOT" in events[0][2]
     assert 12 in _kinds(view)
 
 
 def test_help_select_duplicate_dispatch_no_second_edit():
     view = HelpView()
     select = view.items[0]
-    events = ["defer"]  # đã ack ở dispatch đầu
-    asyncio.run(select.callback(_interaction(events, "gold")))
-    assert events == ["defer"]
+    events = [("edit", [], "đã sửa")]  # dispatch đầu đã trả lời
+    _run(select, _interaction(events, "gold"))
+    assert events == [("edit", [], "đã sửa")]
 
 
 def test_donate_board_and_card_asset_qr_pixels():
@@ -190,9 +209,10 @@ def test_help_home_qr_cdn_cache_no_reupload():
         assert view.donate_files == []
         assert url in str(view.to_components())
         events = []
-        asyncio.run(view.items[0].callback(
-            _interaction(events, "home")))
-        assert events[1][1] is None  # CDN cache: edit không kèm file/attachments
+        _run(view.items[0], _interaction(events, "home"))
+        # CDN cache + tin hiện tại còn attachment cũ: gỡ file cũ,
+        # không upload file mới.
+        assert events[0][1] == []
         botmod._DONATE_CDN["expires"] = _time.time() - 1
         image, files = botmod.donate_image()
         assert image == "donate_card.png"

@@ -1111,25 +1111,30 @@ def test_help_board_neko_style():
     select = view.items[0]
     assert select.custom_id == "inky_help_category"
     assert select.placeholder == "Chọn mục trợ giúp"
-    # Người khác bấm được; ack defer trước khi sửa embed (chống timeout)
+    # Người khác bấm được; đúng một request edit_message
+    # (ack+edit) thay defer -> edit_original_response.
     events = []
 
     class Resp:
         def is_done(self):
-            return "defer" in events
+            return bool(events)
 
-        async def defer(self, **kw):
-            events.append("defer")
-
-    async def edit_original_response(**kwargs):
-        assert kwargs["content"] is None and kwargs["embed"] is None
-        events.append(("edit", _board_text(kwargs["view"]).splitlines()[0]))
+        async def edit_message(self, **kwargs):
+            assert kwargs["content"] is None and kwargs["embed"] is None
+            assert kwargs["attachments"] == []
+            events.append(
+                ("edit", _board_text(kwargs["view"]).splitlines()[0]))
+            return SimpleNamespace(resource=None)
 
     interaction = SimpleNamespace(
         user=SimpleNamespace(id=999), data={"values": ["gold"]},
-        response=Resp(), edit_original_response=edit_original_response)
+        response=Resp(),
+        message=SimpleNamespace(id=777, attachments=[],
+                                components=[]),
+        followup=SimpleNamespace(
+            send=lambda *a, **k: asyncio.sleep(0)))
     asyncio.run(select.callback(interaction))
-    assert events == ["defer", ("edit", "# Hướng dẫn kiếm Đô")]
+    assert events == [("edit", "# Hướng dẫn kiếm Đô")]
     assert [o.label for o in select.options] == [
         "Trang chính • Donate", "Minigame & Casino", "Gacha động vật", "Câu cá 320 loài",
         "Săn thú 180 loài", "Chơi nối từ",

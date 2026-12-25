@@ -60,7 +60,7 @@ KEY_PERMS = NEEDED_PERMS + (
     ("administrator", "Administrator"),
 )
 
-REFUSED = "Lệnh này chỉ chủ bot dùng được thôi."
+REFUSED = "Chỉ owner mới dùng được iyquanly"
 
 
 def is_owner(user_id) -> bool:
@@ -587,6 +587,13 @@ class Admin(commands.Cog):
         if not is_owner(ctx.author.id):
             if ctx.interaction is not None:
                 await ctx.send(REFUSED, ephemeral=True)
+            elif getattr(ctx, "message", None) is not None:
+                # Reply thẳng tin lệnh, tự xóa tin bot sau 5s;
+                # tuyệt đối không xóa tin người dùng/im lặng
+                # (real-test non-owner từng thấy lệnh biến mất
+                # không kèm tin từ chối nào).
+                await ctx.message.reply(
+                    REFUSED, mention_author=False, delete_after=5)
             else:
                 await ctx.send(REFUSED, delete_after=5)
             return

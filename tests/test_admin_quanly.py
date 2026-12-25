@@ -236,7 +236,8 @@ def test_select_detail_and_non_owner_refused():
     stranger = FakeInteraction(uid=424242, values=["111"])
     asyncio.run(cog.on_select(stranger, 0, 111))
     assert stranger.edits == []
-    assert "chỉ chủ bot" in stranger.response.messages[0][0]
+    assert stranger.response.messages[0][0] == \
+        "Chỉ owner mới dùng được iyquanly"
     assert stranger.response.messages[0][1]["ephemeral"] is True
     stranger2 = FakeInteraction(uid=424242)
     asyncio.run(cog.on_button(stranger2, "leave", 0, 111))
@@ -262,8 +263,28 @@ def test_command_owner_vs_non_owner():
     stranger = Ctx(424242, interaction=object())
     asyncio.run(cog.quanly.callback(cog, stranger))
     content, kwargs = stranger.sent[0]
-    assert "chỉ chủ bot" in content and kwargs["ephemeral"] is True
+    assert content == "Chỉ owner mới dùng được iyquanly"
+    assert kwargs["ephemeral"] is True
     assert "view" not in kwargs  # không lộ danh sách server
+    # Prefix non-owner: reply thẳng tin lệnh, tự xóa tin bot 5s,
+    # không xóa tin người dùng, không im lặng.
+    replies = []
+    deleted = []
+
+    class Msg:
+        async def reply(self, content=None, **kwargs):
+            replies.append((content, kwargs))
+
+        async def delete(self):
+            deleted.append(True)
+
+    stranger_prefix = Ctx(424242)
+    stranger_prefix.message = Msg()
+    asyncio.run(cog.quanly.callback(cog, stranger_prefix))
+    assert replies == [("Chỉ owner mới dùng được iyquanly",
+                        {"mention_author": False,
+                         "delete_after": 5})]
+    assert deleted == [] and stranger_prefix.sent == []
     owner = Ctx(OWNER_ID)
     asyncio.run(cog.quanly.callback(cog, owner))
     text = board_text(owner.sent[0][1]["view"])
