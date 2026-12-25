@@ -70,8 +70,11 @@ ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll
                   "yan24_box"}
 # Gacha động vật yan25_*: fallback ❓ (không emoji unicode mặc định
 # cho thẻ), gif thì animated.
-EMOJI_FALLBACK.update({f"yan25_{slug}": "❓"
+EMOJI_FALLBACK.update({f"yan25_{slug}": ""
                        for slug, _n, _r, _e in gacha_data.ANIMALS})
+EMOJI_FALLBACK.update({f"yan30_{slug}": "" for slug in
+                       list(gacha_data.REPLACED)
+                       + [a[0] for a in gacha_data.NEW_ANIMALS]})
 ANIMATED_EMOJI.update(f"yan25_{slug}"
                       for slug, _n, _r, ext in gacha_data.ANIMALS
                       if ext == "gif")

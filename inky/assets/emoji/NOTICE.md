@@ -230,3 +230,19 @@ Bird, Tiger, Panda, Koala + icon Basket/Herb/Deciduous tree/Paw
 prints/Star/Sparkles/Crown/Money bag/Compass/Leaf/Crescent moon/
 Nest with eggs. Mỗi loài một file riêng recolor/ánh kim/cầu vồng/
 đốm ngọc từ emoji họ, image-check contact sheet.
+
+## Gacha yan30_* — sửa 51 con lỗi + thêm 103 con (tổng 200)
+Audit contact sheet 20px/64px toàn bộ 97 con yan25_*: Kangaroo hồng
+pixel, Gà pixel bị cắt, cá Koi blob mờ, mèo/thỏ/lợn ảnh chụp bị cắt,
+alpaca/cừu/ngựa/chim/cú/nhím/capybara/nhện/sói/sư tử/hươu/voi/llama/
+hải cẩu/cá mập/chim ưng/gà tây/koala/lười/tuần lộc/lạc đà/hải ly/
+bọ cạp/alpaca vàng/mèo Toshi/rồng/phượng/kỳ lân/hồ ly/kappa/espeon/
+umbreon/Mew/rùa thần tiny-méo-blob-nền xấu... thay bằng Microsoft
+Fluent Emoji 3D (MIT) rõ chủ thể + recolor theo bậc, tên mới
+yan30_<slug> tránh cache. 103 loài mới cùng nguồn Fluent (sóc,
+chuột, dơi, ong, công, hồng hạc, vẹt, gorilla, hổ trắng, cá voi
+xanh, rồng bạc/tím/cầu vồng, phượng/kỳ lân/hồ ly bậc cao, 3 SSS
+mới rồng/phượng/kỳ lân thần). Sao biển từ emoji.gg 594957.
+Asset animation trứng/hộp quà/sao/pháo: Fluent Egg/Wrapped gift/
+Sparkles/Star/Party popper (MIT) trong assets/gacha/, ghép PIL
+rung/nứt phát sáng/reveal, không watermark.

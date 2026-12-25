@@ -49,7 +49,7 @@ def test_new_user_profile_renders_all_fields():
     for needle in ("Kou", "Tân thủ", "Tài sản", "Gold",
                    "Ticket", "Nối từ / Vua", "Điểm danh",
                    "nhận được ngay", "Nông trại", "0/3",
-                   "Bộ sưu tập động vật", "0/97", "Pity SSR+",
+                   "Bộ sưu tập động vật", "0/200", "Pity SSR+",
                    "iygacha"):
         assert needle in text, needle
     labels = [i.label for i in view.items
@@ -85,7 +85,7 @@ def test_full_profile_and_other_user():
     for needle in ("Inky", "Chúa tể SSS", "1,500,000", "12",
                    "777", "60", "900", "7", "88,000",
                    "5 ngày", "1/5", "Sẵn sàng thu **1**",
-                   "2/97", "Pity SSR+ còn **21**", "SSS còn **51**",
+                   "2/200", "Pity SSR+ còn **21**", "SSS còn **51**",
                    "Rồng đen huyền thoại", "[SSS]"):
         assert needle in text, needle
     assert view.children[0].accent_color == RARITY_COLORS["SSS"]

@@ -1,4 +1,4 @@
-"""Gacha động vật 97 con 6 rarity N/R/SR/SSR/UR/SSS, emoji riêng
+"""Gacha động vật 200 con 6 rarity N/R/SR/SSR/UR/SSS, emoji riêng
 yan25_* từng con. Quay x1 500 / x10 4.500 Gold, pity SSR+ 30 lượt,
 SSS 90 lượt, thẻ trùng đổi mảnh, 300 mảnh = 1 lượt miễn phí.
 Tiền trừ + kết quả chốt/lưu TRƯỚC animation: restart giữa animation
@@ -6,7 +6,11 @@ không mất thẻ, không trừ đôi. Bộ sưu tập iyzoo phân trang/lọc/
 trưng bày thú cưng hiện trong iyme + board gacha.
 """
 import asyncio
+import io
 import random
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
 
 import discord
 from discord.ext import commands
@@ -25,17 +29,17 @@ SHARDS = {"N": 5, "R": 15, "SR": 40, "SSR": 120, "UR": 350,
 RARITY_COLORS = {
     "N": discord.Color.from_rgb(156, 163, 175),
     "R": discord.Color.from_rgb(96, 165, 250),
-    "SR": discord.Color.from_rgb(52, 211, 153),
+    "SR": discord.Color.from_rgb(167, 139, 250),
     "SSR": discord.Color.from_rgb(252, 211, 77),
     "UR": discord.Color.from_rgb(192, 132, 252),
     "SSS": discord.Color.from_rgb(255, 215, 0),
 }
 BY_RARITY = {}
 ANIMAL = {}
-for slug, name, rarity, ext in gacha_data.ANIMALS:
+for slug, name, rarity, ext in gacha_data.ALL_ANIMALS:
     BY_RARITY.setdefault(rarity, []).append(slug)
     ANIMAL[slug] = (name, rarity, ext)
-TOTAL = len(gacha_data.ANIMALS)
+TOTAL = len(gacha_data.ALL_ANIMALS)
 
 
 def roll_rarity(rng, pity_ssr: int, pity_sss: int) -> str:
@@ -102,10 +106,126 @@ def collection_progress(user: dict) -> tuple[int, int]:
     return owned, TOTAL
 
 
+_ASSETS = Path(__file__).parent / "assets"
+_RARITY_RGB = {"N": (156, 163, 175), "R": (96, 165, 250),
+               "SR": (167, 139, 250), "SSR": (252, 211, 77),
+               "UR": (244, 114, 182), "SSS": (255, 215, 0)}
+
+
+def _gfont(size):
+    try:
+        return ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
+    except Exception:
+        return ImageFont.load_default()
+
+
+def _asset_image(name, size):
+    im = Image.open(_ASSETS / "gacha" / name).convert("RGBA")
+    bbox = im.getchannel("A").getbbox()
+    if bbox:
+        im = im.crop(bbox)
+    im.thumbnail((size, size), Image.LANCZOS)
+    return im
+
+
+def _animal_image(slug, size):
+    name = gacha_data.emoji_name(slug)
+    for ext in ("png", "gif"):
+        path = _ASSETS / "emoji" / f"{name}.{ext}"
+        if path.exists():
+            im = Image.open(path)
+            if getattr(im, "n_frames", 1) > 1:
+                im.seek(im.n_frames // 2)
+            im = im.convert("RGBA")
+            bbox = im.getchannel("A").getbbox()
+            if bbox:
+                im = im.crop(bbox)
+            im.thumbnail((size, size), Image.LANCZOS)
+            return im
+    return _asset_image("egg.png", size)
+
+
+def gacha_frame(results, revealed=0, phase="egg", shake=0):
+    """Ảnh animation PIL ghép asset ready-made trứng/hộp/sao:
+    phase egg = trứng rung, glow = trứng nứt phát sáng màu bậc,
+    reveal = thú hiện ra (revealed con đầu), banner SSS sao rơi."""
+    best = max(results, key=lambda r: RARITY_ORDER[r["rarity"]])
+    color = _RARITY_RGB[best["rarity"]]
+    if len(results) == 1:
+        img = Image.new("RGB", (640, 520), (24, 28, 42))
+        d = ImageDraw.Draw(img)
+        # tia sáng + sao rơi cho bậc cao
+        if RARITY_ORDER[best["rarity"]] >= 2:
+            for i in range(24):
+                x = (i * 173) % 640
+                y = (i * 97) % 300
+                d.line([x, y, x - 14, y + 42], fill=color, width=3)
+        if phase in ("egg", "glow"):
+            egg = _asset_image("egg.png", 300)
+            if phase == "glow":
+                d.ellipse([170, 60, 470, 360], outline=color, width=10)
+                d.ellipse([195, 85, 445, 335], outline=(255, 255, 255),
+                          width=4)
+                for i in range(12):
+                    import math
+                    a = i * math.pi / 6
+                    x1, y1 = 320 + 150 * math.cos(a), 210 + 150 * math.sin(a)
+                    x2, y2 = 320 + 205 * math.cos(a), 210 + 205 * math.sin(a)
+                    d.line([x1, y1, x2, y2], fill=color, width=6)
+            img.paste(egg, (320 - egg.width // 2 + shake,
+                            210 - egg.height // 2), egg)
+            label = "Trứng đang rung..." if phase == "egg" else \
+                f"Ánh sáng {best['rarity']}!"
+            d.text((320, 430), label, font=_gfont(40), anchor="mm",
+                   fill=color)
+        else:
+            if best["rarity"] == "SSS":
+                d.rounded_rectangle([70, 24, 570, 116], 46,
+                                    fill=(250, 204, 21))
+                d.text((320, 70), "SSS THẦN THÚ", font=_gfont(48),
+                       anchor="mm", fill=(69, 26, 3))
+            animal = _animal_image(results[0]["slug"], 300)
+            img.paste(animal, (320 - animal.width // 2,
+                               270 - animal.height // 2), animal)
+            d.rounded_rectangle([55, 428, 585, 492], 32, fill=color)
+            d.text((320, 460),
+                   f"{best['rarity']} • {results[0]['name']}",
+                   font=_gfont(30), anchor="mm", fill=(15, 23, 42))
+    else:
+        img = Image.new("RGB", (760, 560), (24, 28, 42))
+        d = ImageDraw.Draw(img)
+        d.text((380, 42),
+               "QUAY x10" if phase != "reveal" else
+               f"QUAY x10 — cao nhất {best['rarity']}",
+               font=_gfont(42), anchor="mm", fill=color)
+        for i, r in enumerate(results):
+            cx = 96 + (i % 5) * 142
+            cy = 170 + (i // 5) * 210
+            rc = _RARITY_RGB[r["rarity"]]
+            d.rounded_rectangle([cx - 62, cy - 78, cx + 62, cy + 78],
+                                18, fill=(35, 40, 58),
+                                outline=rc if i < revealed else
+                                (71, 85, 105), width=4)
+            if i < revealed:
+                animal = _animal_image(r["slug"], 96)
+                img.paste(animal, (cx - animal.width // 2,
+                                   cy - 58), animal)
+                d.text((cx, cy + 56), r["rarity"], font=_gfont(26),
+                       anchor="mm", fill=rc)
+            else:
+                egg = _asset_image("egg.png", 92)
+                img.paste(egg, (cx - egg.width // 2 + shake,
+                                cy - egg.height // 2), egg)
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
 class GachaButton(
         discord.ui.DynamicItem[discord.ui.Button],
         template=r"inky_gacha:(?P<owner>[0-9]+):"
-                 r"(?P<action>roll1|roll10|zoo|shard)"):
+                 r"(?P<action>roll1|roll10|zoo|shard|skip)"):
     def __init__(self, owner, action, label, style, emoji=None):
         super().__init__(discord.ui.Button(
             label=label, style=style, emoji=_btn_emoji(emoji),
@@ -204,6 +324,8 @@ class Gacha(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.store = bot.store
+        self._skip_events = {}
+        self._roll_locks = {}
 
     @property
     def emoji(self):
@@ -214,7 +336,11 @@ class Gacha(commands.Cog):
         return self.emoji.get(name, guild) if self.emoji else ""
 
     def animal_emoji(self, slug, guild=None):
-        return self.em(f"yan25_{slug}", guild)
+        got = self.em(gacha_data.emoji_name(slug), guild)
+        if got.startswith("<"):
+            return got
+        # yan30_ chưa gắn xong: loài sửa dùng tạm emoji cũ yan25_
+        return self.em(f"yan25_{slug}", guild) or got
 
     # -- board gacha ------------------------------------------------------
     def board_view(self, author, guild=None):
@@ -270,7 +396,7 @@ class Gacha(commands.Cog):
             text=text, accent=RARITY_COLORS["SSS"], rows=rows)
 
     @commands.hybrid_command(
-        name="gacha", description="Gacha động vật 97 con 6 rarity")
+        name="gacha", description="Gacha động vật 200 con 6 rarity")
     @discord.app_commands.describe(
         soluong="1, 10, doi (đổi mảnh) hoặc zoo (bộ sưu tập)")
     async def gacha(self, ctx, soluong: str = None):
@@ -295,6 +421,15 @@ class Gacha(commands.Cog):
                          free=arg in ("doi", "đổi"))
 
     async def button(self, interaction, owner, action):
+        if action == "skip":
+            if interaction.user.id != owner:
+                return await interaction.response.send_message(
+                    "Chỉ người đang quay mới bỏ qua được nhé.",
+                    ephemeral=True)
+            event = self._skip_events.get(owner)
+            if event:
+                event.set()
+            return await ack_interaction(interaction)
         if action == "zoo":
             await ack_interaction(interaction)
             return await interaction.followup.send(
@@ -338,46 +473,104 @@ class Gacha(commands.Cog):
                           f"{self.em('yan8_gold', guild)}."),
                     accent=RARITY_COLORS["N"],
                     rows=self._result_rows(author, guild)))
-        # Trừ tiền/mảnh + chốt kết quả + lưu TRƯỚC animation.
-        if free:
-            state["shards"] = int(state.get("shards", 0)) \
-                - SHARD_EXCHANGE
-        else:
-            nk.add_gold(user, -price)
-        results = apply_pulls(user, count)
-        self.store.save_user(user)
-        best = max(results, key=lambda r: RARITY_ORDER[r["rarity"]])
-        # Animation: hộp rung + chớp rarity tăng dần tới bậc cao nhất.
-        cage = self.em("yan24_cage", guild)
-        sparkle = self.em("yan20_ripe", guild)
-        ladder = ["N", "R", "SR", "SSR", "UR", "SSS"]
-        steps = ladder[:RARITY_ORDER[best["rarity"]] + 1]
-        frames = steps[-3:] if len(steps) > 3 else steps
-        for i, rarity in enumerate(frames):
-            view = BoardView(timeout=None).set_board(
-                text=(f"# {cage} ĐANG QUAY...\n"
-                      f"{sparkle * (i + 1)} {cage} {sparkle * (i + 1)}\n"
-                      f"{author.mention} quay x{count} — ánh sáng "
-                      f"**{rarity}** đang lóe lên..."),
-                accent=RARITY_COLORS[rarity])
-            await self._edit(msg, view)
-            await asyncio.sleep(0.6)
-        await self._edit(msg, self.result_view(author, results,
-                                               guild, free=free))
-        if best["rarity"] == "SSS":
-            try:
-                await msg.channel.send(
-                    f"{self.em('yan21_confetti', guild)} "
-                    f"{author.mention} nổ **SSS** "
-                    f"{self.animal_emoji(best['slug'], guild)} "
-                    f"**{best['name']}**!!! "
-                    f"{self.em('yan21_crown', guild)}")
-            except discord.HTTPException:
-                pass
+        # Trừ tiền/mảnh + chốt kết quả + lưu TRƯỚC animation:
+        # skip/restart/bấm đôi không reroll, không trừ đôi.
+        lock = self._roll_locks.setdefault(author.id, asyncio.Lock())
+        if lock.locked():
+            return
+        async with lock:
+            user = self.store.user(author.id)
+            state = gacha_state(user)
+            if free:
+                if int(state.get("shards", 0)) < SHARD_EXCHANGE:
+                    return
+                state["shards"] = int(state.get("shards", 0)) \
+                    - SHARD_EXCHANGE
+            else:
+                if nk.gold_of(user) < price:
+                    return
+                nk.add_gold(user, -price)
+            results = apply_pulls(user, count)
+            self.store.save_user(user)
+            best = max(results,
+                       key=lambda r: RARITY_ORDER[r["rarity"]])
+            skip = asyncio.Event()
+            self._skip_events[author.id] = skip
+            skip_rows = [[GachaButton(
+                author.id, "skip", "Bỏ qua animation",
+                discord.ButtonStyle.secondary,
+                emoji=self.em("yan31_refresh", guild))]]
 
-    async def _edit(self, msg, view):
+            async def frame(text, image, accent, delay):
+                if skip.is_set():
+                    return
+                view = BoardView(timeout=None).set_board(
+                    text=text, accent=accent, rows=skip_rows,
+                    image="gacha.png")
+                await self._edit(msg, view, image)
+                try:
+                    await asyncio.wait_for(skip.wait(), timeout=delay)
+                except asyncio.TimeoutError:
+                    pass
+
+            try:
+                if count == 1:
+                    await frame(
+                        f"# {self.em('yan24_cage', guild)} ĐANG QUAY...\n"
+                        f"{author.mention} trứng đang rung lắc...",
+                        gacha_frame(results, 0, "egg", shake=-10),
+                        RARITY_COLORS["N"], 0.7)
+                    await frame(
+                        f"# {self.em('yan24_cage', guild)} ĐANG QUAY...\n"
+                        f"{author.mention} trứng nứt, ánh sáng "
+                        f"**{best['rarity']}** lóe lên!",
+                        gacha_frame(results, 0, "glow", shake=10),
+                        RARITY_COLORS[best["rarity"]],
+                        0.9 if RARITY_ORDER[best["rarity"]] >= 3
+                        else 0.6)
+                else:
+                    await frame(
+                        f"# {self.em('yan24_cage', guild)} QUAY x10\n"
+                        f"{author.mention} 10 trứng đang rung...",
+                        gacha_frame(results, 0, "egg", shake=-6),
+                        RARITY_COLORS["N"], 0.8)
+                    await frame(
+                        f"# {self.em('yan24_cage', guild)} QUAY x10\n"
+                        f"{author.mention} mở 5 trứng đầu...",
+                        gacha_frame(results, 5, "reveal"),
+                        RARITY_COLORS[best["rarity"]], 0.9)
+                    if RARITY_ORDER[best["rarity"]] >= 3:
+                        await frame(
+                            f"# {self.em('yan21_confetti', guild)} "
+                            f"ÁNH SÁNG {best['rarity']}!\n"
+                            f"{author.mention} có thú bậc cao trong "
+                            f"lượt này...",
+                            gacha_frame(results, 9, "reveal"),
+                            RARITY_COLORS[best["rarity"]], 1.0)
+            finally:
+                self._skip_events.pop(author.id, None)
+            view = self.result_view(author, results, guild, free=free)
+            await self._edit(msg, view,
+                             gacha_frame(results, len(results),
+                                         "reveal"))
+            if best["rarity"] == "SSS":
+                try:
+                    await msg.channel.send(
+                        f"{self.em('yan21_confetti', guild)} "
+                        f"{author.mention} nổ **SSS** "
+                        f"{self.animal_emoji(best['slug'], guild)} "
+                        f"**{best['name']}**!!! "
+                        f"{self.em('yan21_crown', guild)}")
+                except discord.HTTPException:
+                    pass
+
+    async def _edit(self, msg, view, image=None):
         try:
-            await msg.edit(**board_kwargs(view))
+            files = None
+            if image is not None:
+                files = [discord.File(io.BytesIO(image),
+                                      filename="gacha.png")]
+            await msg.edit(**board_kwargs(view, files=files))
         except discord.HTTPException:
             pass
 
@@ -447,24 +640,36 @@ class Gacha(commands.Cog):
             text = f"{confetti} {confetti}\n" + text
         return BoardView(timeout=None).set_board(
             text=text, accent=RARITY_COLORS[best["rarity"]],
-            rows=self._result_rows(author, guild))
+            rows=self._result_rows(author, guild), image="gacha.png")
 
     # -- bộ sưu tập ---------------------------------------------------------
     @commands.hybrid_command(
-        name="zoo", description="Bộ sưu tập động vật gacha")
-    async def zoo(self, ctx):
+        name="zoo", description="Bộ sưu tập 200 động vật gacha")
+    @discord.app_commands.describe(tim="Tên thú muốn tìm")
+    async def zoo(self, ctx, *, tim: str = ""):
         await ctx.send(view=self.zoo_view(ctx.author, "all", 0,
-                                          ctx.guild))
+                                          ctx.guild, query=tim))
 
-    def zoo_view(self, author, filt="all", page=0, guild=None):
+    def zoo_view(self, author, filt="all", page=0, guild=None,
+                 query=""):
         user = self.store.user(author.id)
         state = gacha_state(user)
         collection = state.get("collection", {})
         owned, total = collection_progress(user)
         animals = [(slug, name, rarity) for slug, name, rarity, _e
-                   in gacha_data.ANIMALS
+                   in gacha_data.ALL_ANIMALS
                    if filt == "all" or rarity == filt]
         # Cao rarity trước trong từng trang cho thèm.
+        if query:
+            import unicodedata
+            def _n(t):
+                t = unicodedata.normalize("NFD", str(t).lower())
+                return "".join(c for c in t
+                               if unicodedata.category(c) != "Mn") \
+                    .replace("đ", "d")
+            q = _n(query)
+            animals = [a for a in animals
+                       if q in _n(a[1]) or q in a[0]]
         animals.sort(key=lambda a: -RARITY_ORDER[a[2]])
         per_page = 12
         pages = max(1, (len(animals) + per_page - 1) // per_page)

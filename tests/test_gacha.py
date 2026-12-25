@@ -22,20 +22,46 @@ from inky.store import MemoryStore
 ASSETS = Path(__file__).parent.parent / "inky" / "assets" / "emoji"
 
 
-def test_97_animals_emoji_files_unique_sss_animated():
-    assert len(gacha_data.ANIMALS) == 97
-    counts = Counter(r for _s, _n, r, _e in gacha_data.ANIMALS)
-    assert counts == {"N": 30, "R": 25, "SR": 18, "SSR": 12,
-                      "UR": 7, "SSS": 5}
-    slugs = [s for s, _n, _r, _e in gacha_data.ANIMALS]
-    assert len(set(slugs)) == 97
-    for slug, _name, rarity, ext in gacha_data.ANIMALS:
-        path = ASSETS / f"yan25_{slug}.{ext}"
+def test_200_animals_emoji_files_unique():
+    assert len(gacha_data.ANIMALS) == 97  # loài cũ giữ nguyên
+    assert len(gacha_data.ALL_ANIMALS) == 200
+    assert len(gacha_data.REPLACED) == 51
+    counts = Counter(r for _s, _n, r, _e in gacha_data.ALL_ANIMALS)
+    assert counts == {"N": 65, "R": 55, "SR": 38, "SSR": 22,
+                      "UR": 12, "SSS": 8}
+    slugs = [s for s, _n, _r, _e in gacha_data.ALL_ANIMALS]
+    assert len(set(slugs)) == 200
+    import hashlib
+    hashes = set()
+    for slug, _name, rarity, ext in gacha_data.ALL_ANIMALS:
+        name = gacha_data.emoji_name(slug)
+        path = ASSETS / f"{name}.png"
+        if not path.exists():
+            path = ASSETS / f"{name}.{ext}"
         assert path.exists(), path
         assert path.stat().st_size <= 256_000, path
-        if rarity == "SSS":
-            assert ext == "gif"
-            assert Image.open(path).n_frames > 1, slug
+        hashes.add(hashlib.md5(path.read_bytes()).hexdigest())
+    assert len(hashes) == 200
+    # Kangaroo/Gà/cá Koi đã sửa sang yan30_ rõ chủ thể
+    for slug in ("kangaroo", "ga", "koi"):
+        assert gacha_data.emoji_name(slug) == f"yan30_{slug}"
+        assert (ASSETS / f"yan30_{slug}.png").exists()
+
+
+def test_gacha_animation_frames_and_skip():
+    from inky.cogs_gacha import gacha_frame
+    sss = [{"slug": "rong_than_thoai", "name": "Rồng thần thoại",
+            "rarity": "SSS"}]
+    for phase in ("egg", "glow", "reveal"):
+        assert gacha_frame(sss, 1, phase)[:8] == b"\x89PNG\r\n\x1a\n"
+    ten = [{"slug": s, "name": s, "rarity": r} for s, r in
+           [("meo", "N"), ("kangaroo", "R"), ("ga", "N"),
+            ("rong_tim", "SSR"), ("tho", "N"),
+            ("ky_lan_than", "SSS"), ("cho", "N"), ("ho", "R"),
+            ("cu", "N"), ("voi", "R")]]
+    for revealed in (0, 5, 9, 10):
+        assert gacha_frame(ten, revealed, "reveal")[:8] == \
+            b"\x89PNG\r\n\x1a\n"
 
 
 def test_rates_simulation():
@@ -85,7 +111,7 @@ def test_x10_duplicates_shards_and_progress():
             assert r["shards"] == SHARDS[r["rarity"]]
     assert state["shards"] == sum(r["shards"] for r in results)
     owned, total = collection_progress(user)
-    assert total == 97 and owned >= 30
+    assert total == 200 and owned >= 30
     assert state["pulls"] == 10
 
 
@@ -154,7 +180,7 @@ def test_zoo_pagination_filter_progress_featured():
     store.save_user(user)
     view = cog.zoo_view(_author(), "all", 0)
     text = view.children[0].children[0].content
-    assert "3/97" in text and "▓" in text and "░" in text
+    assert "3/200" in text and "▓" in text and "░" in text
     assert "Rồng đen huyền thoại" in text      # SSS lên đầu trang 1
     assert "???" in text                        # con chưa có ẩn tên
     labels = [i.label for i in view.items
@@ -168,7 +194,7 @@ def test_zoo_pagination_filter_progress_featured():
     # Trang cuối lọc all không vượt.
     view = cog.zoo_view(_author(), "all", 99)
     text = view.children[0].children[0].content
-    assert "Trang **9/9**" in text
+    assert "Trang **17/17**" in text
     help_text = dict((c[0], c[3]) for c in HELP_CATEGORIES)
     assert "iygacha" in help_text["gacha"]
     assert "iyzoo" in help_text["gacha"]

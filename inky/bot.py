@@ -80,13 +80,14 @@ HELP_CATEGORIES = [
      "**`iyfarm`** · `iyfarmhelp` — Nông trại + hướng dẫn 9 trang farm/cá/boss/PvP\n"
      "**`iyfish`** · `iycraft` — Câu cá, chế cần câu\n"
      "**`iyarmy`** · `iyboss fight` · `iypvp @user` — Đội cá, boss tuần, đấu PvP"),
-    ("gacha", "Gacha động vật", "Quay thú 97 con, SSS thần thú",
+    ("gacha", "Gacha động vật", "Quay thú 200 con, SSS thần thú",
      "**`iygacha`** · `/gacha` — Board quay thú: x1 500 Gold, x10 4.500 Gold\n"
      "**`iygacha 1`** · **`iygacha 10`** — Quay ngay 1/10 lượt\n"
-     "97 con 6 bậc N55% R28% SR11% SSR4,5% UR1,2% SSS0,3% — SSS là thần thú animated lấp lánh\n"
+     "200 con 6 bậc N65 R55 SR38 SSR22 UR12 SSS8 — tỉ lệ N55% R28% SR11% SSR4,5% UR1,2% SSS0,3%\n"
+     "Animation trứng rung/nứt phát sáng theo bậc, nút Bỏ qua hiện ngay kết quả\n"
      "Pity: 30 lượt không SSR+ thì lượt 31 chắc SSR+, 90 lượt không SSS thì lượt 91 chắc SSS\n"
      "Thẻ trùng đổi mảnh N5 R15 SR40 SSR120 UR350 SSS1000 • **`iygacha doi`** 300 mảnh = 1 lượt miễn phí\n"
-     "**`iyzoo`** · `/zoo` · `iygacha zoo` — Bộ sưu tập phân trang/lọc rarity, chọn thú trưng bày hiện trong `iyme`"),
+     "**`iyzoo [tên]`** · `/zoo` · `iygacha zoo` — Bộ sưu tập 200 con phân trang/lọc/tìm, chọn thú trưng bày hiện trong `iyme`"),
     ("cauca", "Câu cá 320 loài", "5 khu câu, album, nhiệm vụ ngày",
      "**`iyfish`** · `/fish` — Board câu cá: Câu ngay/Đổi khu/Túi cá/Album/Shop/Nhiệm vụ\n"
      "Người mới tặng cần tre + 20 mồi, 5 lần đầu chắc chắn có cá, mồi miễn phí 10 cái/giờ\n"
