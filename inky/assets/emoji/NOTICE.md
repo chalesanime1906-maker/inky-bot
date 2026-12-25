@@ -187,3 +187,6 @@ Giữ nguyên file gốc, không tự chế/sửa; application emoji tự gắn 
 - `yan25_mew.gif` [SSS] Mew thần thú: 237788-mew.gif
 - `yan25_ruathan.gif` [SSS] Rùa thần biển: 950799-pixelartseaturtle.gif
 Giữ nguyên artwork gốc, chỉ resize file lớn xuống tối đa 128px cho nhẹ/dưới 256KB; application emoji tự gắn lúc bot khởi động. Loài không kiếm được file đúng chủ thể (hươu cao cổ, công, hồng hạc, yak, kỳ lân thần thoại gốc...) đã đổi loài khác kiếm được, không nhét emoji sai loài.
+
+## yan26_* — Blackjack (tải 2026-12-25, đã xem ảnh + size nút 32px)
+- `yan26_hand.png`: Fluent Emoji 3D "Hand with fingers splayed" của Microsoft (MIT, github.com/microsoft/fluentui-emoji), resize 128 — nút Dằn bài Blackjack. Loại bỏ: Palm down hand nhìn như tay quặp ở size nhỏ, Leftwards pushing hand dính tay áo tím.

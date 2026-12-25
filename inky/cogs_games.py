@@ -3,6 +3,7 @@ boss tuần, pvp, ma sói, spyfall, mine. Lệnh slash + prefix `iy`.
 Phòng/lobby/ván lưu store bền trên Pika, nút persistent qua restart."""
 import asyncio
 import copy
+import io
 import random
 import time
 import uuid
@@ -11,9 +12,9 @@ from datetime import datetime
 import discord
 from discord.ext import commands
 
-from . import games_logic as gl, neko_logic as nk, util
-from .common import (BoardView, ack_interaction, board_kwargs,
-                     casino_rows, casino_summary_embed,
+from . import cards, games_logic as gl, neko_logic as nk, util
+from .common import (BoardView, CasinoBalButton, ack_interaction,
+                     board_kwargs, casino_rows, casino_summary_embed,
                      casino_summary_view, embed,
                      send_room_summary, text_board)
 
@@ -143,6 +144,7 @@ class Games(commands.Cog):
         self._ww = _StateDict(self, "ww")    # ma sói đang chạy theo kênh
         self._spy = _StateDict(self, "spy")
         self._ek = _StateDict(self, "ek")    # mèo nổ đang chạy theo kênh
+        self._bj_avatars: dict[int, bytes] = {}  # avatar vẽ bàn Blackjack
 
     def _save_state(self, kind, channel_id, state=None):
         if state is None:
@@ -673,13 +675,13 @@ class Games(commands.Cog):
             gold=self.gold(guild),
             crown=self.em("yan21_crown", guild),
             confetti=self.em("yan21_confetti", guild),
-            cross=self.em("yan10_cross", guild),
+            cross=self._bj_em("yan10_cross", guild),
             empty_text="Không ai cược ván này, sáu con về chuồng "
                        "hết. Bấm Mở ván mới làm ván nữa nhé!")
         return casino_summary_view(
             "baucua", board,
             new_emoji=self.em("yan16_bc", guild),
-            bag_emoji=self.em("yan12_bag", guild))
+            bag_emoji=self._bj_em("yan12_bag", guild))
 
     def baucua_result(self, room, dice, guild=None):
         faces = " ".join(f"{self.em('yan12_' + d, guild)} "
@@ -1372,60 +1374,164 @@ class Games(commands.Cog):
                          **board_kwargs(done_view.disable_all()))
 
     # -- Blackjack -------------------------------------------------------------------
+    # Bàn ảnh PNG nỉ tím Inky (cards.render_blackjack_table), container
+    # chữ gọn 1 dòng, nút một hàng emoji custom. Luật/tiền giữ nguyên:
+    # dealer đứng soft 17, thắng x2, blackjack x2.5, hòa hoàn, 60s tự
+    # Stand, ván lưu store theo message_id sống qua restart.
     @commands.hybrid_command(
         name="bj", aliases=["blackjack"],
-        description="Blackjack cược Gold: Hit/Stand đấu dealer")
-    @discord.app_commands.describe(cuoc="Số Gold cược (tối đa 250,000)")
+        description="Blackjack cược Gold: rút thêm/dằn bài đấu dealer")
+    @discord.app_commands.describe(cuoc="Số Gold cược (1 - 250,000)")
     async def bj(self, ctx, cuoc: int):
-        if cuoc > gl.BJ_MAX_BET:
-            return await ctx.send(
-                f"Cược Blackjack tối đa {gl.BJ_MAX_BET:,} Gold thôi.")
-        user, amount = await self._take_bet(ctx, cuoc)
-        if user is None:
-            return
+        user = self._user(ctx.author.id)
+        balance = nk.gold_of(user)
+        if cuoc < 1 or cuoc > gl.BJ_MAX_BET or cuoc > balance:
+            gold = self.gold(ctx.guild)
+            cross = self._bj_em("yan10_cross", ctx.guild)
+            if cuoc > balance and 1 <= cuoc <= gl.BJ_MAX_BET:
+                text = (f"# {cross} Không đủ Gold\n"
+                        f"Cậu có **{balance:,}** {gold}, ván này cược "
+                        f"**{cuoc:,}** {gold}. Cược từ **1** tới "
+                        f"**{min(balance, gl.BJ_MAX_BET):,}** Gold nhé.")
+            else:
+                text = (f"# {cross} Cược chưa hợp lệ\n"
+                        f"Cược Blackjack từ **1** tới "
+                        f"**{gl.BJ_MAX_BET:,}** Gold, cậu đang có "
+                        f"**{balance:,}** {gold}.")
+            kwargs = {"view": text_board(text, accent=RED)}
+            if ctx.interaction is not None:
+                kwargs["ephemeral"] = True
+            return await ctx.send(**kwargs)
+        nk.add_gold(user, -cuoc)
         self._save(user)  # giữ cược ngay, tránh cược chồng số dư
-        game = gl.bj_new(amount)
-        view = BlackjackView(self, ctx.author.id, game)
-        # Blackjack tự nhiên (hoặc dealer blackjack) chốt luôn không chờ nút.
+        avatar = await self._bj_avatar(ctx.author)
+        await self._bj_open(ctx.channel, ctx.author, cuoc, avatar,
+                            send=lambda view, file: ctx.send(
+                                view=view, file=file))
+
+    def _bj_em(self, name, guild=None):
+        """Emoji Blackjack chỉ custom: chưa gắn application emoji thì
+        bỏ trống, không lọt emoji unicode mặc định lên bàn/nút."""
+        e = self.em(name, guild)
+        return e if e.startswith("<") else ""
+
+    async def _bj_avatar(self, user) -> bytes:
+        """Avatar 128px vẽ lên bàn, cache theo user; lỗi -> chữ cái đầu."""
+        cache = getattr(self, "_bj_avatars", None)
+        if cache is None:
+            cache = self._bj_avatars = {}
+        cached = cache.get(user.id)
+        if cached is not None:
+            return cached
+        try:
+            data = await user.display_avatar.with_size(128).read()
+        except Exception:
+            data = b""
+        if len(cache) > 128:
+            cache.clear()
+        cache[user.id] = data
+        return data
+
+    def _bj_board(self, owner, name, game, guild=None, reveal=False,
+                  outcome=None, payout=0, balance=None, avatar=b"",
+                  highlight=None):
+        """(view, file ảnh bàn) — chữ container chỉ tiêu đề + 1 dòng,
+        bài/tổng/banner nằm trong ảnh, không lặp hai nơi."""
+        gold = self.gold(guild)
+        dealer_emoji = self._bj_em("yan23_dealer", guild)
+        bet = game["bet"]
+        if outcome == "blackjack":
+            line = (f"<@{owner}> **Blackjack!** Nhận **{payout:,}** "
+                    f"{gold} (lời +{payout - bet:,}) • Số dư "
+                    f"**{balance:,}** Gold")
+            accent = YELLOW
+        elif outcome == "win":
+            line = (f"<@{owner}> **Thắng!** Nhận **{payout:,}** {gold} "
+                    f"(lời +{payout - bet:,}) • Số dư "
+                    f"**{balance:,}** Gold")
+            accent = GREEN
+        elif outcome == "push":
+            line = (f"<@{owner}> **Hòa!** Hoàn cược **{payout:,}** "
+                    f"{gold} • Số dư **{balance:,}** Gold")
+            accent = discord.Color.from_rgb(148, 163, 184)
+        elif outcome == "lose":
+            line = (f"<@{owner}> **Thua!** Mất **{bet:,}** {gold} • "
+                    f"Số dư **{balance:,}** Gold")
+            accent = RED
+        else:
+            line = (f"<@{owner}> cược **{bet:,}** {gold} — rút thêm "
+                    f"hay dằn bài? 60 giây tự dằn.")
+            accent = PURPLE
+        view = BlackjackView(
+            self, owner, game, done=outcome is not None,
+            hit_emoji=self._bj_em("yan18_cards", guild),
+            stand_emoji=self._bj_em("yan26_hand", guild),
+            bag_emoji=self._bj_em("yan12_bag", guild),
+            vs_emoji=self._bj_em("yan22_vs", guild))
+        view.set_board(
+            text=f"# {dealer_emoji} Blackjack Inky\n{line}",
+            accent=accent, image="blackjack.png")
+        png = cards.render_blackjack_table(
+            game["dealer"], game["player"], name, reveal=reveal,
+            outcome=outcome, highlight=highlight, avatar=avatar)
+        return view, discord.File(io.BytesIO(png),
+                                  filename="blackjack.png")
+
+    async def _bj_open(self, channel, author, bet, avatar, send):
+        """Mở ván đã giữ cược: blackjack tự nhiên chốt luôn một tin,
+        còn lại lưu store + hẹn 60s tự Stand."""
+        game = gl.bj_new(bet)
+        name = author.display_name
         if gl.bj_is_blackjack(game["player"]) \
                 or gl.bj_is_blackjack(game["dealer"]):
-            view.set_board(self.bj_embed(ctx.author.id, game,
-                                         ctx.guild, reveal=True))
-            view.message = await ctx.send(view=view.disable_all())
-            return await self.bj_finish(view, message=view.message,
-                                        already_shown=True)
-        view.set_board(self.bj_embed(ctx.author.id, game, ctx.guild))
-        view.message = await ctx.send(view=view)
+            outcome = gl.bj_outcome(game)
+            payout = gl.bj_payout(bet, outcome)
+            user = self._user(author.id)
+            if payout:
+                nk.add_gold(user, payout)
+            self._save(user)
+            game["done"], game["outcome"] = True, outcome
+            view, file = self._bj_board(
+                author.id, name, game, channel.guild, reveal=True,
+                outcome=outcome, payout=payout,
+                balance=nk.gold_of(user), avatar=avatar)
+            view.message = await send(view, file)
+            return view.message
+        view, file = self._bj_board(author.id, name, game,
+                                    channel.guild, avatar=avatar)
+        view.message = await send(view, file)
         self.store.put("bj_games", str(view.message.id), {
-            "owner": ctx.author.id, "game": game,
-            "channel_id": ctx.channel.id,
+            "owner": author.id, "name": name, "game": game,
+            "channel_id": channel.id,
             "deadline": time.time() + 60})
         self._schedule(f"bj:{view.message.id}",
                        self._bj_timeout(str(view.message.id), 60))
+        return view.message
 
-    def bj_embed(self, uid, game, guild=None, reveal=False, result=None):
-        dealer, player = game["dealer"], game["player"]
-        if reveal:
-            dealer_text = (f"{' '.join(dealer)}\nTổng "
-                           f"**{gl.bj_value(dealer)}**")
-        else:
-            back = self.em("yan16_back_card", guild) or "🂠"
-            dealer_text = f"{back} {dealer[1]}\nTổng **?** (1 lá úp)"
-        e = discord.Embed(
-            title="🂡 Blackjack Inky",
-            description=result or ("Rút thêm (**Hit**) hay dằn bài "
-                                   "(**Stand**)? 60 giây không bấm "
-                                   "thì tự Stand."),
-            color=GREEN if result and "Thắng" in result
-            else RED if result and "Thua" in result else BLUE)
-        e.add_field(name="🎩 Dealer", value=dealer_text, inline=True)
-        e.add_field(name=f"🃏 <@{uid}>",
-                    value=f"{' '.join(player)}\nTổng "
-                          f"**{gl.bj_value(player)}**", inline=True)
-        e.add_field(name="💰 Cược giữ",
-                    value=f"**{game['bet']:,}** {self.gold(guild)}",
-                    inline=True)
-        return e
+    async def bj_again(self, interaction, owner, bet):
+        """Nút Chơi lại cùng cược dưới bàn đã xong (DynamicItem nên
+        sống qua restart); chỉ chủ ván bấm, thiếu Gold báo ephemeral."""
+        await self._ack(interaction)
+        if interaction.user.id != owner:
+            return await self._ephemeral(
+                interaction, "Ván này của người khác, gõ `iybj <cược>` "
+                             "mở ván của cậu nhé.")
+        user = self._user(owner)
+        balance = nk.gold_of(user)
+        if bet > balance:
+            gold = self.gold(interaction.guild)
+            cross = self._bj_em("yan10_cross", interaction.guild)
+            return await self._ephemeral(interaction, "", view=text_board(
+                f"# {cross} Không đủ Gold\nCậu có **{balance:,}** "
+                f"{gold}, chơi lại cần **{bet:,}** {gold}.",
+                accent=RED))
+        nk.add_gold(user, -bet)
+        self._save(user)
+        avatar = await self._bj_avatar(interaction.user)
+        await self._bj_open(
+            interaction.channel, interaction.user, bet, avatar,
+            send=lambda view, file: interaction.followup.send(
+                view=view, file=file))
 
     async def _bj_timeout(self, message_id, delay):
         await asyncio.sleep(delay)
@@ -1439,27 +1545,31 @@ class Games(commands.Cog):
                 message = await channel.fetch_message(int(message_id))
             except discord.HTTPException:
                 message = None
-        view = BlackjackView(self, record["owner"], record["game"])
-        view.message = message
-        await self.bj_finish(view, message=message)
+        owner = record["owner"]
+        user = self.bot.get_user(owner)
+        avatar = await self._bj_avatar(user) if user else b""
+        await self.bj_finish(owner, record.get("name", ""), record["game"],
+                             message=message, avatar=avatar)
 
     async def bj_action(self, interaction, view, action):
+        # Ack trước render ảnh: bấm nút không chờ vẽ bàn.
         await self._ack(interaction)
         record = self.store.get("bj_games", str(interaction.message.id))
         if record is not None:
             owner, game = record["owner"], record["game"]
+            name = record.get("name") or getattr(
+                interaction.user, "display_name", "")
         elif view is not None and view.game is not None:
             owner, game = view.owner, view.game
+            name = getattr(interaction.user, "display_name", "")
         else:
-            return await self._ephemeral(interaction,
-                                         "Ván kết thúc rồi.")
+            return await self._ephemeral(interaction, "Ván kết thúc rồi.")
         if interaction.user.id != owner:
             return await self._ephemeral(
                 interaction, "Ván Blackjack này của người khác.")
         if game["done"]:
             return await self._ephemeral(interaction, "Ván kết thúc rồi.")
-        live_view = BlackjackView(self, owner, game)
-        live_view.message = interaction.message
+        avatar = await self._bj_avatar(interaction.user)
         if action == "hit":
             state = gl.bj_hit(game)
             if state == "ok":
@@ -1471,57 +1581,53 @@ class Games(commands.Cog):
                     self._schedule(
                         f"bj:{interaction.message.id}",
                         self._bj_timeout(str(interaction.message.id), 60))
-                live_view.set_board(self.bj_embed(
-                    owner, game, interaction.guild))
-                return await self._edit(interaction,
-                                        **board_kwargs(live_view))
+                board, file = self._bj_board(
+                    owner, name, game, interaction.guild, avatar=avatar,
+                    highlight="player")
+                return await self._edit(
+                    interaction, **board_kwargs(board, files=[file]))
             # Bust hoặc đúng 21: chốt ván luôn.
-            return await self.bj_finish(live_view,
-                                        message=interaction.message)
-        await self.bj_finish(live_view, message=interaction.message)
+        await self.bj_finish(owner, name, game,
+                             message=interaction.message, avatar=avatar,
+                             edit=lambda **kw: self._edit(interaction, **kw))
 
-    async def bj_finish(self, view, message=None, already_shown=False):
-        game = view.game
+    async def bj_finish(self, owner, name, game, message=None,
+                        avatar=b"", edit=None):
         if game["done"]:
             return
         game["done"] = True
-        # Xóa record trước khi trả thưởng: restart giữa chừng không trả đôi.
+        # Xóa record trước khi trả thưởng: restart/bấm đôi không trả đôi.
         if message is not None:
             self.store.delete("bj_games", str(message.id))
-        view.stop()
+        dealer_drew = False
         if gl.bj_value(game["player"]) <= 21 \
                 and not gl.bj_is_blackjack(game["player"]):
+            before = len(game["dealer"])
             gl.bj_dealer_play(game)
+            dealer_drew = len(game["dealer"]) > before
         outcome = gl.bj_outcome(game)
         game["outcome"] = outcome
         payout = gl.bj_payout(game["bet"], outcome)
-        user = self._user(view.owner)
+        user = self._user(owner)
         if payout:
             nk.add_gold(user, payout)
         self._save(user)
-        gold = self.gold(message.guild if message else None)
-        if outcome == "blackjack":
-            result = (f"🂡 **Blackjack!** Thắng nhận **{payout:,}** {gold} "
-                      f"(lời +{payout - game['bet']:,}).")
-        elif outcome == "win":
-            result = (f"🏆 **Thắng!** Nhận **{payout:,}** {gold} "
-                      f"(lời +{payout - game['bet']:,}).")
-        elif outcome == "push":
-            result = f"🤝 **Hòa!** Hoàn lại cược **{payout:,}** {gold}."
-        else:
-            bust = " Quắc quá 21!" if gl.bj_value(game["player"]) > 21 \
-                else ""
-            result = (f"💀 **Thua!**{bust} Mất **{game['bet']:,}** {gold}.")
-        result += f" Số dư: **{nk.gold_of(user):,}** Gold."
-        if message is not None:
-            try:
-                done = BlackjackView(
-                    self, view.owner, game,
-                    board=self.bj_embed(view.owner, game, message.guild,
-                                        reveal=True, result=result))
-                await message.edit(**board_kwargs(done.disable_all()))
-            except discord.HTTPException:
-                pass
+        if message is None:
+            return
+        highlight = ("dealer" if dealer_drew else
+                     "player" if gl.bj_value(game["player"]) > 21
+                     else None)
+        board, file = self._bj_board(
+            owner, name, game, message.guild, reveal=True,
+            outcome=outcome, payout=payout, balance=nk.gold_of(user),
+            avatar=avatar, highlight=highlight)
+        try:
+            if edit is not None:
+                await edit(**board_kwargs(board, files=[file]))
+            else:
+                await message.edit(**board_kwargs(board, files=[file]))
+        except discord.HTTPException:
+            pass
 
     # -- Mèo Nổ (neko bùm) -----------------------------------------------------------
     @commands.hybrid_command(name="meono", aliases=["meo-no"],
@@ -4074,31 +4180,69 @@ class EkSurrenderView(BoardView):
         await self.cog.ek_surrender_confirm(interaction)
 
 
-class BlackjackView(BoardView):
-    """Nút Hit/Stand Blackjack, chỉ chủ ván bấm. Persistent: ván lưu
-    store theo message_id, cog hẹn 60s tự Stand."""
+class BjAgainButton(discord.ui.DynamicItem[discord.ui.Button],
+                    template=r"inky_bj:again:(?P<owner>[0-9]+)"
+                             r":(?P<bet>[0-9]+)"):
+    """Nút Chơi lại cùng cược dưới bàn Blackjack đã xong; owner+cược
+    trong custom_id nên bấm tiếp được sau restart."""
 
-    def __init__(self, cog, owner, game=None, board=None):
+    def __init__(self, owner, bet, emoji=None):
+        super().__init__(discord.ui.Button(
+            label=f"Chơi lại {bet:,}",
+            style=discord.ButtonStyle.success,
+            emoji=_btn_emoji(emoji),
+            custom_id=f"inky_bj:again:{owner}:{bet}"))
+        self.owner, self.bet = int(owner), int(bet)
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["owner"]), int(match["bet"]),
+                   str(item.emoji) if item is not None and item.emoji
+                   else None)
+
+    async def callback(self, interaction):
+        await _games_cog(interaction).bj_again(
+            interaction, self.owner, self.bet)
+
+
+class BlackjackView(BoardView):
+    """Bàn Blackjack container: ảnh bàn bài + nút MỘT HÀNG emoji
+    custom (Rút thêm bài xòe / Dằn bài bàn tay / Số dư túi; xong ván
+    Chơi lại VS / Số dư). Persistent: ván lưu store theo message_id,
+    cog hẹn 60s tự Stand. Instance đăng ký lúc khởi động (owner=0)
+    chỉ chứa Hit/Stand để không dispatch đôi nút DynamicItem."""
+
+    def __init__(self, cog, owner, game=None, done=False,
+                 hit_emoji="", stand_emoji="", bag_emoji="",
+                 vs_emoji=""):
         super().__init__(timeout=None)
         self.cog, self.owner, self.game = cog, owner, game
         self.message = None
-        btns = []
-        for label, style, action in (
-                ("🃏 Rút thêm (Hit)", discord.ButtonStyle.success, "hit"),
-                ("✋ Dằn bài (Stand)", discord.ButtonStyle.primary,
-                 "stand")):
-            button = discord.ui.Button(
-                label=label, style=style, custom_id=f"inky_bj:{action}")
-            button.callback = self._make(action)
-            btns.append(button)
-        self.set_board(board, text=None if board else
-                       "## 🂡 Blackjack Inky",
-                       accent=TX_BLUE, rows=[btns])
+        if done and game is not None:
+            btns = [BjAgainButton(owner, game["bet"], vs_emoji),
+                    CasinoBalButton(emoji=bag_emoji)]
+        else:
+            btns = []
+            for label, style, action, emoji in (
+                    ("Rút thêm", discord.ButtonStyle.success, "hit",
+                     hit_emoji),
+                    ("Dằn bài", discord.ButtonStyle.primary, "stand",
+                     stand_emoji)):
+                button = discord.ui.Button(
+                    label=label, style=style, emoji=_btn_emoji(emoji),
+                    custom_id=f"inky_bj:{action}")
+                button.callback = self._make(action)
+                btns.append(button)
+            if owner:
+                btns.append(CasinoBalButton(emoji=bag_emoji))
+        self.set_board(text="## Blackjack Inky", accent=PURPLE,
+                       rows=[btns])
 
     def _make(self, action):
         async def callback(interaction):
             await self.cog.bj_action(interaction, self, action)
         return callback
+
 
 class FarmButton(discord.ui.DynamicItem[discord.ui.Button],
                  template=r"inky_farm:(?P<owner>[0-9]+):(?P<action>[a-z_]+)"):
@@ -4792,7 +4936,8 @@ class MineCashButton(
             await _mine_callback_error(interaction, exc)
 
 
-DYNAMIC_ITEMS = (SpyVoteButton, WwTargetSelect, WwRolePickButton,
+DYNAMIC_ITEMS = (BjAgainButton, SpyVoteButton, WwTargetSelect,
+                 WwRolePickButton,
                  EkPlaySelect, EkTargetSelect, MineCellButton,
                  MineCashButton, FarmHelpButton, FarmButton,
                  FarmLegacyButton, FarmSelect, FarmShopButton,

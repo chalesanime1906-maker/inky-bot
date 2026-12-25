@@ -1046,17 +1046,42 @@ def test_meono_board_blackjack_spy_views():
     assert any(f.name.startswith("⏳ Chờ Nope")
                for f in games.ek_embed(4242).fields)
     games._ek.pop(4242, None)
-    # Blackjack: embed dealer lá úp + nút Hit/Stand.
+    # Blackjack: bàn ảnh PNG + nút một hàng emoji custom, không unicode.
     game = gl.bj_new(1000, deck=["5♠", "9♥", "6♦", "7♣", "10♠", "2♥"])
     bj_labels = [b.label for b in BlackjackView(games, 1, game).items]
-    assert bj_labels == ["🃏 Rút thêm (Hit)", "✋ Dằn bài (Stand)"]
-    bj_embed = games.bj_embed(1, game)
-    bj_text = "\n".join(f"{f.name}\n{f.value}" for f in bj_embed.fields)
-    assert "🂠" in bj_text and "Tổng **?**" in bj_text
-    assert "**1,000**" in bj_text
-    revealed = games.bj_embed(1, game, reveal=True,
-                              result="🏆 **Thắng!** Nhận **2,000**")
-    assert "🂠" not in "\n".join(f.value for f in revealed.fields)
+    assert bj_labels == ["Rút thêm", "Dằn bài", "Số dư của tôi"]
+    board, file = games._bj_board(1, "Zi_K", game)
+    comps = board.to_components()[0]["components"]
+    kinds = [c["type"] for c in comps]
+    assert 12 in kinds  # MediaGallery ảnh bàn
+    assert [len(c["components"]) for c in comps if c["type"] == 1] == [3]
+    text = "\n".join(c.get("content", "") for c in comps)
+    assert "Blackjack Inky" in text and "**1,000**" in text
+    assert not any(ch in text for ch in "🂡🃏✋🎩💰🏆")
+    assert file.filename == "blackjack.png"
+    from PIL import Image as _Im
+    import io as _io
+    png = file.fp.read()
+    assert _Im.open(_io.BytesIO(png)).size == (760, 632)
+    # Xong ván: Chơi lại cùng cược + Số dư, accent theo kết quả.
+    done, _f = games._bj_board(1, "Zi_K", game, reveal=True,
+                               outcome="win", payout=2000, balance=3000)
+    assert [b.label for b in done.items] == ["Chơi lại 1,000",
+                                             "Số dư của tôi"]
+    assert done.items[0].custom_id == "inky_bj:again:1:1000"
+    # Render 4 trạng thái + cache trả cùng bytes.
+    from inky.cards import render_blackjack_table
+    for kw in (dict(dealer=["6♦", "9♥"], player=["7♦", "3♠"]),
+               dict(dealer=["8♦", "9♥"], player=["10♠", "8♥"],
+                    reveal=True, outcome="win"),
+               dict(dealer=["10♣", "6♠"], player=["10♥", "9♦", "5♣"],
+                    reveal=True, outcome="lose"),
+               dict(dealer=["9♣", "7♠"], player=["A♠", "K♥"],
+                    reveal=True, outcome="blackjack")):
+        img = render_blackjack_table(player_name="Zi_K", **kw)
+        assert _Im.open(_io.BytesIO(img)).size == (760, 632)
+    assert render_blackjack_table(["6♦", "9♥"], ["7♦", "3♠"]) == \
+        render_blackjack_table(["6♦", "9♥"], ["7♦", "3♠"])
     # Spyfall CSBĐ1 không có nút đoán địa điểm, Cổ Điển có.
     spy_labels = [b.label for b in SpyView(games, 1, [1, 2, 3],
                                            show_guess=False).items]
@@ -1692,7 +1717,7 @@ def test_persistent_views_survive_restart_simulation():
     # Mọi view persistent đã đăng ký trong setup_hook + dynamic items
     import discord as _d
     from inky.cogs_games import DYNAMIC_ITEMS
-    assert len(DYNAMIC_ITEMS) == 13  # +5 Farm nút/select/shop
+    assert len(DYNAMIC_ITEMS) == 14  # +5 Farm, +1 Blackjack chơi lại
     assert all(issubclass(c, _d.ui.DynamicItem) for c in DYNAMIC_ITEMS)
 
 
@@ -1733,11 +1758,16 @@ def test_container_buttons_countdown_dice_outside_neko_style():
         "<a:yan16_bc:2> <a:yan16_bc1:3> <a:yan16_bc:2>"
     assert games._baucua_shake(None, 1) == \
         "<a:yan16_bc1:3> <a:yan16_bc:2> <a:yan16_bc1:3>"
-    # Blackjack lá úp là back_card gốc thay 🂠
+    # Blackjack: lá úp vẽ trong ảnh bàn, nút Dằn bài icon tay custom
+    # yan26_hand đăng ký sẵn; board không emoji unicode mặc định.
     from inky import games_logic as gl
+    assert "yan26_hand" in EMOJI_FALLBACK
+    assert _P("inky/assets/emoji/yan26_hand.png").exists()
     game = gl.bj_new(1000, deck=["5♠", "9♥", "6♦", "7♣"])
-    bj_text = "\n".join(f.value for f in games.bj_embed(1, game).fields)
-    assert "<:yan16_back_card:4>" in bj_text and "🂠" not in bj_text
+    board, _file = games._bj_board(1, "Zi_K", game)
+    bj_text = "\n".join(c.get("content", "")
+                         for c in board.to_components()[0]["components"])
+    assert "🂠" not in bj_text and "🎩" not in bj_text
     # Bảng container: nút trong khung, không field đếm ngược
     room = {"deadline": _t.time() + 45, "bets": []}
     assert all("Đếm ngược" not in f.name
@@ -1854,7 +1884,7 @@ def test_boards_are_components_v2_containers():
                      [2, 2, 2, 2]),
         "ek_board": (EkView(games, 1), [2, 2, 1]),
         "xuxi": (XuxiView(games, 1, 100), [3]),
-        "blackjack": (BlackjackView(games, 1), [2]),
+        "blackjack": (BlackjackView(games, 1), [3]),
         "spy_vote": (SpyView(games, 1, [1, 2, 3], text="## Vote"),
                      [3, 1]),
     }
@@ -3128,3 +3158,172 @@ def test_yan21_emoji_registered_and_files_ok():
         assert len(files) == 1 and files[0].suffix == ".gif", name
         assert files[0].stat().st_size < 256 * 1024, name
         assert name in ANIMATED_EMOJI, name
+
+
+def test_blackjack_board_flow():
+    """Bàn Blackjack mới: mở ván ảnh+nút một hàng, rút/dằn sửa tại
+    chỗ, chốt trả đúng một lần, Chơi lại cùng cược (người khác/thiếu
+    Gold bị chặn), blackjack tự nhiên chốt ngay, thiếu Gold container."""
+    import asyncio as _a
+    from inky import games_logic as gl
+    from inky.cogs_games import BjAgainButton, BlackjackView
+    bot = _ready_bot()
+    games, store = bot.get_cog("Games"), bot.store
+    user = store.user(777)
+    user["gold"] = 5000
+    store.save_user(user)
+    sent, edits = [], []
+
+    class FakeMsg:
+        id = 31337
+        guild = None
+
+        async def edit(self, **kw):
+            edits.append(kw)
+
+    class FakeChannel:
+        id = 4242
+        guild = None
+
+    author = SimpleNamespace(id=777, display_name="Zi_K")
+    real_new = gl.bj_new
+    # Chia: người 7+3, dealer 6 úp + 9; rút 5 -> 15, dealer rút 2 -> 17.
+    gl.bj_new = lambda bet, **kw: real_new(
+        bet, deck=["2♣", "5♠", "9♥", "6♦", "3♠", "7♦"])
+    # bj_new pop từ cuối: người 7♦,3♠ dealer 6♦,9♥ deck còn 2♣,5♠
+    # rút -> 5♠ (15), dealer 15 -> rút 2♣ (17): thua.
+    async def scenario():
+        async def send(view, file):
+            sent.append((view, file))
+            return FakeMsg()
+        # Giữ cược như lệnh bj rồi mở ván.
+        u = store.user(777)
+        u["gold"] -= 1000
+        store.save_user(u)
+        await games._bj_open(FakeChannel(), author, 1000, b"", send)
+        view, file = sent[-1]
+        assert [b.label for b in view.items] == [
+            "Rút thêm", "Dằn bài", "Số dư của tôi"]
+        assert file.filename == "blackjack.png"
+        assert store.get("bj_games", "31337")["name"] == "Zi_K"
+        assert store.user(777)["gold"] == 4000
+
+        def interaction(uid):
+            events = []
+
+            class Resp:
+                def is_done(self):
+                    return bool(events)
+
+                async def defer(self, **kw):
+                    events.append("defer")
+
+                async def send_message(self, *a, **kw):
+                    events.append(("send", a, kw))
+
+            class Follow:
+                async def send(self, *a, **kw):
+                    events.append(("followup", a, kw))
+                    return FakeMsg()
+            inter = SimpleNamespace(
+                user=SimpleNamespace(id=uid, display_name="Zi_K"),
+                channel=FakeChannel(), guild=None, message=FakeMsg(),
+                response=Resp(), followup=Follow(), client=bot)
+            inter.events = events
+
+            async def edit_original_response(**kw):
+                events.append(("edit", kw))
+            inter.edit_original_response = edit_original_response
+            return inter
+
+        # Người khác bấm Rút: chặn ephemeral, bài không đổi.
+        hit = next(b for b in BlackjackView(games, 0).items
+                   if b.custom_id == "inky_bj:hit")
+        inter = interaction(888)
+        await hit.callback(inter)
+        assert len(store.get("bj_games", "31337")["game"]["player"]) == 2
+        # Chủ ván rút 5 -> 15, board sửa tại chỗ kèm ảnh mới.
+        inter = interaction(777)
+        await hit.callback(inter)
+        assert store.get("bj_games", "31337")["game"]["player"][-1] == "5♠"
+        edit_kw = next(e[1] for e in inter.events if e[0] == "edit")
+        assert edit_kw["attachments"][0].filename == "blackjack.png"
+        # Dằn: dealer 15 rút 2 -> 17 thắng 15, mất cược, record xóa,
+        # nút Chơi lại + Số dư; bấm dằn lần nữa không trả đôi.
+        stand = next(b for b in BlackjackView(games, 0).items
+                     if b.custom_id == "inky_bj:stand")
+        inter = interaction(777)
+        await stand.callback(inter)
+        assert store.get("bj_games", "31337") is None
+        assert store.user(777)["gold"] == 4000
+        edit_kw = next(e[1] for e in inter.events if e[0] == "edit")
+        labels = [b.label for b in edit_kw["view"].items]
+        assert labels == ["Chơi lại 1,000", "Số dư của tôi"]
+        inter = interaction(777)
+        await stand.callback(inter)
+        assert store.user(777)["gold"] == 4000
+        # Chơi lại: người khác bị chặn, chủ ván mở ván mới trừ cược.
+        match = BjAgainButton.__discord_ui_compiled_template__.fullmatch(
+            "inky_bj:again:777:1000")
+        again = await BjAgainButton.from_custom_id(None, None, match)
+        bot.get_cog = lambda name: games if name == "Games" else None
+        inter = interaction(888)
+        await again.callback(inter)
+        assert store.user(777)["gold"] == 4000
+        inter = interaction(777)
+        await again.callback(inter)
+        assert store.user(777)["gold"] == 3000
+        assert store.get("bj_games", "31337") is not None
+        # Chơi lại cược lớn hơn số dư: ephemeral container, không trừ.
+        match = BjAgainButton.__discord_ui_compiled_template__.fullmatch(
+            "inky_bj:again:777:99999")
+        again = await BjAgainButton.from_custom_id(None, None, match)
+        inter = interaction(777)
+        await again.callback(inter)
+        assert store.user(777)["gold"] == 3000
+        follow = next(e for e in inter.events if e[0] == "followup")
+        assert "Không đủ Gold" in _board_text(follow[2]["view"])
+        for task in games._tasks.values():
+            task.cancel()
+    try:
+        _a.run(scenario())
+    finally:
+        gl.bj_new = real_new
+
+    # Blackjack tự nhiên: chốt ngay một tin, nhận x2.5, không record.
+    async def natural():
+        u = store.user(777)
+        u["gold"] = 4000  # đã giữ cược 1000 từ 5000
+        store.save_user(u)
+        game = {"bet": 1000, "deck": [], "player": ["A♠", "K♥"],
+                "dealer": ["9♣", "7♠"], "done": False, "outcome": None}
+        gl.bj_new = lambda bet, **kw: dict(game)
+        try:
+            async def send(view, file):
+                sent.append((view, file))
+                return FakeMsg()
+            await games._bj_open(FakeChannel(), author, 1000, b"", send)
+        finally:
+            gl.bj_new = real_new
+        view, _file = sent[-1]
+        assert [b.label for b in view.items] == ["Chơi lại 1,000",
+                                                 "Số dư của tôi"]
+        assert "Blackjack!" in _board_text(view)
+        assert store.user(777)["gold"] == 6500
+    _a.run(natural())
+
+    # Lệnh bj thiếu Gold: container đỏ rõ số dư, không trừ tiền.
+    async def broke():
+        ctx_sent = []
+
+        async def ctx_send(**kw):
+            ctx_sent.append(kw)
+        ctx = SimpleNamespace(
+            author=SimpleNamespace(id=777, display_name="Zi_K"),
+            guild=None, channel=FakeChannel(), interaction=None,
+            send=ctx_send)
+        await games.bj.callback(games, ctx, 99999)
+        text = _board_text(ctx_sent[-1]["view"])
+        assert "Không đủ Gold" in text and "6,500" in text
+        assert store.user(777)["gold"] == 6500
+    _a.run(broke())

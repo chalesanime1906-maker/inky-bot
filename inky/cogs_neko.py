@@ -50,7 +50,7 @@ EMOJI_FALLBACK.update({
     "yan23_dealer": "🎩", "yan23_table": "🎲",
     "yan23_chip": "🪙", "yan23_chipstack": "🪙",
     "yan24_cage": "🎱", "yan24_ticket": "🎟️",
-    "yan24_box": "🗳️"})
+    "yan24_box": "🗳️", "yan26_hand": ""})
 ANIMATED_EMOJI = {"yan8_gold", "yan12_loading", "yan13_dice", "yan14_baucua_roll", "yan15_coin_spin", "yan12_cua", "yan12_ga",
                   "yan10_tick", "yan10_cross", "yan5_coin",
                   "yan16_bc", "yan16_bc1",

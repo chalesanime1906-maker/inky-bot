@@ -297,3 +297,332 @@ def render_bingo_card(card, drawn=(), win_line=None, player_name="",
         tuple(sorted(int(n) for n in drawn)),
         tuple(tuple(p) for p in (win_line or [])),
         str(player_name or ""), int(ticket or 0), int(pot or 0))
+
+
+# -- Bàn Blackjack ---------------------------------------------------------
+# Phong cách riêng Inky: nỉ tím đậm viền hồng, lá bài vẽ thật bo góc,
+# badge tổng [x+?] khi dealer úp, banner kết quả. Cảm hứng OwO ở độ
+# rõ lá/tổng/sửa tại chỗ, không copy embed/reaction/footer của OwO.
+_BJ_W, _BJ_H = 760, 632
+_BJ_CARD_W, _BJ_CARD_H = 116, 162
+_BJ_RED = (214, 40, 80)
+_BJ_BLACK = (43, 32, 64)
+_BJ_GOLD = (252, 211, 77)
+_BJ_PINK = (244, 114, 182)
+_BJ_PIPS = {
+    "2": [(0, 0), (0, 4)],
+    "3": [(0, 0), (0, 2), (0, 4)],
+    "4": [(-1, 0), (1, 0), (-1, 4), (1, 4)],
+    "5": [(-1, 0), (1, 0), (0, 2), (-1, 4), (1, 4)],
+    "6": [(-1, 0), (1, 0), (-1, 2), (1, 2), (-1, 4), (1, 4)],
+    "7": [(-1, 0), (1, 0), (0, 1), (-1, 2), (1, 2), (-1, 4), (1, 4)],
+    "8": [(-1, 0), (1, 0), (0, 1), (-1, 2), (1, 2), (0, 3),
+          (-1, 4), (1, 4)],
+    "9": [(-1, 0), (1, 0), (-1, 1), (1, 1), (0, 2), (-1, 3),
+          (1, 3), (-1, 4), (1, 4)],
+    "10": [(-1, 0), (1, 0), (0, 0.5), (-1, 1), (1, 1), (-1, 3),
+           (1, 3), (0, 3.5), (-1, 4), (1, 4)],
+}
+
+
+def _bj_value(hand):
+    total, aces = 0, 0
+    for card in hand:
+        rank = card[:-1]
+        if rank == "A":
+            aces += 1
+            total += 11
+        elif rank in ("J", "Q", "K"):
+            total += 10
+        else:
+            total += int(rank)
+    soft = aces > 0
+    while total > 21 and aces:
+        total -= 10
+        aces -= 1
+        soft = aces > 0
+    return total, soft and total < 21
+
+
+def _bj_badge(hand):
+    total, soft = _bj_value(hand)
+    return f"{total - 10}/{total}" if soft else str(total)
+
+
+def _suit_shape(d, cx, cy, r, suit, color, s=2):
+    """Vẽ chất bài bằng hình học (font không có glyph ♠♥♦♣)."""
+    cx, cy, r = cx * s, cy * s, r * s
+    if suit == "♦":
+        d.polygon([(cx, cy - r), (cx + r * 0.72, cy), (cx, cy + r),
+                   (cx - r * 0.72, cy)], fill=color)
+    elif suit == "♣":
+        for dx, dy in ((0, -0.48), (-0.52, 0.28), (0.52, 0.28)):
+            rr = r * 0.58
+            d.ellipse([cx + dx * r - rr, cy + dy * r - rr,
+                       cx + dx * r + rr, cy + dy * r + rr], fill=color)
+        d.polygon([(cx - r * 0.16, cy + r * 0.35),
+                   (cx + r * 0.16, cy + r * 0.35),
+                   (cx + r * 0.34, cy + r),
+                   (cx - r * 0.34, cy + r)], fill=color)
+    else:  # ♥ tim, ♠ tim ngược + cuống
+        flip = 1 if suit == "♥" else -1
+        pts = []
+        for i in range(41):
+            t = 2 * math.pi * i / 40
+            x = 16 * math.sin(t) ** 3
+            y = (13 * math.cos(t) - 5 * math.cos(2 * t)
+                 - 2 * math.cos(3 * t) - math.cos(4 * t))
+            pts.append((cx + x / 17 * r, cy - flip * y / 17 * r))
+        d.polygon(pts, fill=color)
+        if suit == "♠":
+            d.polygon([(cx - r * 0.14, cy + r * 0.45),
+                       (cx + r * 0.14, cy + r * 0.45),
+                       (cx + r * 0.36, cy + r),
+                       (cx - r * 0.36, cy + r)], fill=color)
+
+
+def _bj_card(img, x, y, card, highlight=False, s=2):
+    """Một lá bài mặt ngửa: góc hạng+chất, pip/tranh JQK/A giữa."""
+    d = ImageDraw.Draw(img, "RGBA")
+    w, h = _BJ_CARD_W, _BJ_CARD_H
+    if highlight:
+        y -= 8
+        for grow, alpha in ((10, 60), (6, 90)):
+            d.rounded_rectangle(
+                [(x - grow) * s, (y - grow) * s,
+                 (x + w + grow) * s, (y + h + grow) * s],
+                radius=16 * s, outline=_BJ_GOLD + (alpha,), width=5 * s)
+    d.rounded_rectangle([(x + 3) * s, (y + 6) * s, (x + w + 3) * s,
+                         (y + h + 6) * s], radius=14 * s,
+                        fill=(10, 4, 20, 130))
+    d.rounded_rectangle([x * s, y * s, (x + w) * s, (y + h) * s],
+                        radius=14 * s, fill=(252, 250, 255),
+                        outline=_BJ_GOLD if highlight else (203, 190, 220),
+                        width=(4 if highlight else 2) * s)
+    rank, suit = card[:-1], card[-1]
+    color = _BJ_RED if suit in "♥♦" else _BJ_BLACK
+    # Chỉ số góc trên-trái + dưới-phải xoay ngược.
+    corner = Image.new("RGBA", (44 * s, 58 * s), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(corner)
+    _center_text(cd, 22 * s, 17 * s, rank, _font(30 * s, True), color)
+    _suit_shape(cd, 22, 44, 10, suit, color, s)
+    img.alpha_composite(corner, (int((x + 4) * s), int((y + 5) * s)))
+    img.alpha_composite(corner.rotate(180),
+                        (int((x + w - 48) * s), int((y + h - 63) * s)))
+    d = ImageDraw.Draw(img, "RGBA")
+    cx, cy = x + w / 2, y + h / 2
+    if rank == "A":
+        d.ellipse([(cx - 46) * s, (cy - 46) * s, (cx + 46) * s,
+                   (cy + 46) * s], outline=color + (70,), width=3 * s)
+        _suit_shape(d, cx, cy, 40, suit, color, s)
+    elif rank in ("J", "Q", "K"):
+        d.rounded_rectangle([(x + 20) * s, (y + 18) * s,
+                             (x + w - 20) * s, (y + h - 18) * s],
+                            radius=10 * s, fill=(250, 240, 248),
+                            outline=_BJ_GOLD, width=3 * s)
+        d.rounded_rectangle([(x + 26) * s, (y + 24) * s,
+                             (x + w - 26) * s, (y + h - 24) * s],
+                            radius=8 * s, outline=_BJ_PINK, width=2 * s)
+        if rank in ("Q", "K"):  # vương miện nhỏ trên chữ
+            top = y + 34
+            d.polygon([((cx - 22) * s, (top + 14) * s),
+                       ((cx - 22) * s, top * s),
+                       ((cx - 11) * s, (top + 9) * s),
+                       (cx * s, (top - 4) * s),
+                       ((cx + 11) * s, (top + 9) * s),
+                       ((cx + 22) * s, top * s),
+                       ((cx + 22) * s, (top + 14) * s)],
+                      fill=_BJ_GOLD, outline=(180, 130, 20))
+        else:
+            _star(d, cx * s, (y + 42) * s, 11 * s, _BJ_GOLD)
+        _center_text(d, cx * s, (cy - 6) * s, rank, _font(62 * s, True),
+                     color)
+        _suit_shape(d, cx, cy + 42, 17, suit, color, s)
+    else:
+        for col, row in _BJ_PIPS[rank]:
+            px = cx + col * 27
+            py = y + 40 + row * (h - 80) / 4
+            _suit_shape(d, px, py, 11.5, suit, color, s)
+
+
+def _bj_card_back(img, x, y, highlight=False, s=2):
+    """Lá úp mặt sau hoa văn hồng/tím Inky, tim giữa."""
+    w, h = _BJ_CARD_W, _BJ_CARD_H
+    if highlight:
+        y -= 8
+    layer = Image.new("RGBA", (w * s, h * s), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    for yy in range(h * s):
+        t = yy / (h * s - 1)
+        ld.line([(0, yy), (w * s, yy)], fill=(
+            int(124 + 90 * t), int(58 - 20 * t), int(237 - 90 * t), 255))
+    # Lưới thoi mờ + khung trong + huy hiệu tim vẽ trên layer,
+    # paste theo mask bo góc để lưới không tràn ra ngoài lá.
+    for i in range(-h, w, 18):
+        ld.line([i * s, 0, (i + h) * s, h * s],
+                fill=(255, 255, 255, 36), width=2 * s)
+        ld.line([(i + h) * s, 0, i * s, h * s],
+                fill=(255, 255, 255, 36), width=2 * s)
+    ld.rounded_rectangle([9 * s, 9 * s, (w - 9) * s, (h - 9) * s],
+                         radius=10 * s, outline=(255, 255, 255, 210),
+                         width=3 * s)
+    ld.ellipse([(w / 2 - 34) * s, (h / 2 - 34) * s,
+                (w / 2 + 34) * s, (h / 2 + 34) * s],
+               fill=(38, 16, 58, 235), outline=_BJ_GOLD, width=3 * s)
+    _suit_shape(ld, w / 2, h / 2 + 2, 22, "♥", _BJ_PINK, s)
+    mask = Image.new("L", (w * s, h * s), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, w * s - 1, h * s - 1], radius=14 * s, fill=255)
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rounded_rectangle([(x + 3) * s, (y + 6) * s, (x + w + 3) * s,
+                         (y + h + 6) * s], radius=14 * s,
+                        fill=(10, 4, 20, 130))
+    img.paste(layer, (int(x * s), int(y * s)), mask)
+    d = ImageDraw.Draw(img, "RGBA")
+    if highlight:
+        d.rounded_rectangle([(x - 5) * s, (y - 5) * s,
+                             (x + w + 5) * s, (y + h + 5) * s],
+                            radius=16 * s, outline=_BJ_GOLD + (200,),
+                            width=4 * s)
+
+
+def _bj_row(img, hand, y, hide_first=False, highlight_last=False, s=2):
+    n = len(hand)
+    span = _BJ_W - 120
+    step = _BJ_CARD_W + 14 if n <= 4 else max(
+        52, (span - _BJ_CARD_W) / max(1, n - 1))
+    total_w = _BJ_CARD_W + step * (n - 1)
+    x = (_BJ_W - total_w) / 2
+    for i, card in enumerate(hand):
+        hl = highlight_last and i == n - 1
+        if hide_first and i == 0:
+            _bj_card_back(img, x + i * step, y, hl, s)
+        else:
+            _bj_card(img, x + i * step, y, card, hl, s)
+
+
+def _bj_pill(d, x, cy, text, fill, ink=(255, 255, 255), s=2):
+    font = _font(27 * s, True)
+    w = _text_w(d, text, font) / s + 30
+    d.rounded_rectangle([x * s, (cy - 21) * s, (x + w) * s,
+                         (cy + 21) * s], radius=21 * s, fill=fill)
+    _center_text(d, (x + w / 2) * s, cy * s, text, font, ink)
+    return x + w
+
+
+@functools.lru_cache(maxsize=96)
+def _render_bj_cached(dealer_key, player_key, name, reveal, outcome,
+                      highlight, avatar) -> bytes:
+    s = 2
+    dealer, player = list(dealer_key), list(player_key)
+    img = Image.new("RGBA", (_BJ_W * s, _BJ_H * s), (24, 12, 38, 255))
+    d = ImageDraw.Draw(img, "RGBA")
+    for yy in range(_BJ_H * s):
+        t = yy / (_BJ_H * s - 1)
+        d.line([(0, yy), (_BJ_W * s, yy)], fill=(
+            int(24 + 30 * t), int(12 + 8 * t), int(38 + 26 * t), 255))
+    # Nỉ bàn tím + viền hồng + vệt sáng giữa + sao bụi xác định.
+    d.rounded_rectangle([16 * s, 14 * s, (_BJ_W - 16) * s,
+                         (_BJ_H - 14) * s], radius=34 * s,
+                        fill=(58, 30, 82, 255), outline=_BJ_PINK,
+                        width=3 * s)
+    d.ellipse([90 * s, 60 * s, (_BJ_W - 90) * s, (_BJ_H - 90) * s],
+              fill=(84, 42, 112, 70))
+    seed = 7
+    for _ in range(70):
+        seed = (seed * 1103515245 + 12345) % (2 ** 31)
+        px, py = 40 + seed % (_BJ_W - 80), 30 + (seed >> 8) % (_BJ_H - 60)
+        r = 1.6 if seed % 3 else 2.6
+        d.ellipse([(px - r) * s, (py - r) * s, (px + r) * s,
+                   (py + r) * s], fill=(255, 220, 240, 90))
+    # Hàng Dealer: nhãn + badge tổng ([x+?] khi còn lá úp).
+    d.text((38 * s, 30 * s), "DEALER", font=_font(29 * s, True),
+           fill=(255, 240, 248))
+    if reveal:
+        d_total, _ = _bj_value(dealer)
+        badge, fill = _bj_badge(dealer), (
+            (190, 30, 55) if d_total > 21 else
+            (180, 130, 20) if d_total == 21 else (38, 20, 58))
+    else:
+        visible = dealer[1][:-1] if len(dealer) > 1 else "?"
+        badge, fill = f"{visible}+?", (38, 20, 58)
+    _bj_pill(d, 168, 48, badge, fill, s=s)
+    _bj_row(img, dealer, 82, hide_first=not reveal,
+            highlight_last=highlight == "dealer", s=s)
+    # Đường chia + chồng chip giữa bàn.
+    d = ImageDraw.Draw(img, "RGBA")
+    d.line([52 * s, 272 * s, (_BJ_W - 52) * s, 272 * s],
+           fill=(244, 114, 182, 120), width=2 * s)
+    for i, color in enumerate(((124, 58, 237), _BJ_PINK, _BJ_GOLD)):
+        cy = 284 - i * 9
+        d.ellipse([(_BJ_W / 2 - 30) * s, (cy - 11) * s,
+                   (_BJ_W / 2 + 30) * s, (cy + 11) * s], fill=color,
+                  outline=(255, 255, 255), width=2 * s)
+        for dx in (-18, 0, 18):
+            d.line([(_BJ_W / 2 + dx) * s, (cy - 10) * s,
+                    (_BJ_W / 2 + dx) * s, (cy + 10) * s],
+                   fill=(255, 255, 255, 200), width=3 * s)
+    # Hàng người chơi: avatar tròn + tên co chữ + badge tổng.
+    ax, ay, ar = 38, 300, 23
+    face = None
+    if avatar:
+        try:
+            face = Image.open(io.BytesIO(avatar)).convert("RGBA")
+        except Exception:
+            face = None
+    if face is not None:
+        face = face.resize((ar * 2 * s, ar * 2 * s))
+        mask = Image.new("L", face.size, 0)
+        ImageDraw.Draw(mask).ellipse([0, 0, face.width, face.height],
+                                     fill=255)
+        img.paste(face, (ax * s, ay * s), mask)
+    else:
+        d.ellipse([ax * s, ay * s, (ax + ar * 2) * s,
+                   (ay + ar * 2) * s], fill=(190, 24, 93))
+        _center_text(d, (ax + ar) * s, (ay + ar) * s,
+                     (name[:1] or "?").upper(), _font(30 * s, True),
+                     (255, 255, 255))
+    d.ellipse([ax * s, ay * s, (ax + ar * 2) * s, (ay + ar * 2) * s],
+              outline=_BJ_PINK, width=3 * s)
+    shown, name_font = _fit_line(d, name or "Người chơi", 400 * s,
+                                 30 * s, 20 * s, bold=True)
+    d.text(((ax + ar * 2 + 14) * s, (ay + 6) * s), shown,
+           font=name_font, fill=(255, 240, 248))
+    p_total, _ = _bj_value(player)
+    badge_x = ax + ar * 2 + 14 + _text_w(d, shown, name_font) / s + 16
+    _bj_pill(d, min(badge_x, _BJ_W - 130), ay + ar, _bj_badge(player),
+             (190, 30, 55) if p_total > 21 else
+             (180, 130, 20) if p_total == 21 else (38, 20, 58), s=s)
+    _bj_row(img, player, 360, highlight_last=highlight == "player", s=s)
+    # Banner dưới: đang chơi = luật trả gọn; xong = kết quả to rõ.
+    d = ImageDraw.Draw(img, "RGBA")
+    banners = {
+        "blackjack": ("BLACKJACK!", _BJ_GOLD, (70, 45, 0)),
+        "win": ("THẮNG!", (34, 160, 90), (255, 255, 255)),
+        "push": ("HÒA", (100, 116, 139), (255, 255, 255)),
+        "lose": ("QUẮC! THUA" if p_total > 21 else "THUA",
+                 (190, 30, 55), (255, 255, 255)),
+    }
+    if outcome in banners:
+        text, fill, ink = banners[outcome]
+        d.rounded_rectangle([150 * s, 540 * s, (_BJ_W - 150) * s,
+                             604 * s], radius=32 * s, fill=fill)
+        _center_text(d, _BJ_W / 2 * s, 572 * s, text,
+                     _font(40 * s, True), ink)
+    else:
+        _center_text(d, _BJ_W / 2 * s, 572 * s,
+                     "Thắng x2  •  Blackjack x2.5  •  Hòa hoàn cược",
+                     _font(26 * s, True), (216, 190, 230))
+    return _png(img.resize((_BJ_W, _BJ_H), Image.LANCZOS))
+
+
+def render_blackjack_table(dealer, player, player_name="", *,
+                           reveal=False, outcome=None, highlight=None,
+                           avatar=None) -> bytes:
+    """Ảnh PNG bàn Blackjack 760x632: dealer trên (lá úp hoa văn hồng
+    + badge [x+?] khi chưa mở), người chơi dưới avatar/tên/badge
+    tổng, banner kết quả. Cache theo bài/tên/avatar."""
+    return _render_bj_cached(
+        tuple(dealer), tuple(player), str(player_name or ""),
+        bool(reveal), outcome or "", highlight or "",
+        bytes(avatar or b""))
