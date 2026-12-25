@@ -288,15 +288,16 @@ class CasinoBalButton(
         template=r"inky_casino_bal"):
     """Nút Số dư của tôi dưới tổng kết: ai bấm xem số dư của mình."""
 
-    def __init__(self, emoji=None):
+    def __init__(self, emoji=None, label="Số dư của tôi"):
         super().__init__(discord.ui.Button(
-            label="Số dư của tôi",
+            label=label,
             style=discord.ButtonStyle.secondary,
             emoji=_btn_emoji(emoji), custom_id="inky_casino_bal"))
 
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
-        return cls()
+        return cls(label=item.label if item is not None and item.label
+                   else "Số dư của tôi")
 
     async def callback(self, interaction):
         await ack_interaction(interaction, ephemeral=True)

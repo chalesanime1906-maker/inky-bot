@@ -304,7 +304,7 @@ def render_bingo_card(card, drawn=(), win_line=None, player_name="",
 # badge tổng [x+?] khi dealer úp, banner kết quả. Cảm hứng OwO ở độ
 # rõ lá/tổng/sửa tại chỗ, không copy embed/reaction/footer của OwO.
 _BJ_W, _BJ_H = 760, 632
-_BJ_CARD_W, _BJ_CARD_H = 116, 162
+_BJ_CARD_W, _BJ_CARD_H = 124, 172
 _BJ_RED = (214, 40, 80)
 _BJ_BLACK = (43, 32, 64)
 _BJ_GOLD = (252, 211, 77)
@@ -401,48 +401,57 @@ def _bj_card(img, x, y, card, highlight=False, s=2):
                         width=(4 if highlight else 2) * s)
     rank, suit = card[:-1], card[-1]
     color = _BJ_RED if suit in "♥♦" else _BJ_BLACK
-    # Chỉ số góc trên-trái + dưới-phải xoay ngược.
-    corner = Image.new("RGBA", (44 * s, 58 * s), (0, 0, 0, 0))
+    # Chỉ số góc trên-trái + dưới-phải xoay ngược 180. Vùng góc chỉ
+    # 32x43 ở sát mép: số Be Vietnam Pro Bold, chất nhỏ nằm dưới số
+    # với khoảng hở rõ, không chạm pip/khung giữa (bản cũ chất góc
+    # đè chân số thành vệt sét, pip tràn lên góc).
+    corner = Image.new("RGBA", (32 * s, 43 * s), (0, 0, 0, 0))
     cd = ImageDraw.Draw(corner)
-    _center_text(cd, 22 * s, 17 * s, rank, _font(30 * s, True), color)
-    _suit_shape(cd, 22, 44, 10, suit, color, s)
-    img.alpha_composite(corner, (int((x + 4) * s), int((y + 5) * s)))
+    _center_text(cd, 16 * s, 13 * s, rank,
+                 _font((22 if len(rank) > 1 else 25) * s, True), color)
+    _suit_shape(cd, 16, 34, 6.8, suit, color, s)
+    img.alpha_composite(corner, (int((x + 2) * s), int((y + 3) * s)))
     img.alpha_composite(corner.rotate(180),
-                        (int((x + w - 48) * s), int((y + h - 63) * s)))
+                        (int((x + w - 34) * s), int((y + h - 46) * s)))
     d = ImageDraw.Draw(img, "RGBA")
     cx, cy = x + w / 2, y + h / 2
     if rank == "A":
-        d.ellipse([(cx - 46) * s, (cy - 46) * s, (cx + 46) * s,
-                   (cy + 46) * s], outline=color + (70,), width=3 * s)
-        _suit_shape(d, cx, cy, 40, suit, color, s)
+        d.ellipse([(cx - 40) * s, (cy - 40) * s, (cx + 40) * s,
+                   (cy + 40) * s], outline=color + (70,), width=3 * s)
+        _suit_shape(d, cx, cy, 34, suit, color, s)
     elif rank in ("J", "Q", "K"):
-        d.rounded_rectangle([(x + 20) * s, (y + 18) * s,
-                             (x + w - 20) * s, (y + h - 18) * s],
+        # Khung tranh lùi vào trong, không đè chỉ số hai góc.
+        d.rounded_rectangle([(x + 36) * s, (y + 28) * s,
+                             (x + w - 36) * s, (y + h - 28) * s],
                             radius=10 * s, fill=(250, 240, 248),
                             outline=_BJ_GOLD, width=3 * s)
-        d.rounded_rectangle([(x + 26) * s, (y + 24) * s,
-                             (x + w - 26) * s, (y + h - 24) * s],
+        d.rounded_rectangle([(x + 41) * s, (y + 33) * s,
+                             (x + w - 41) * s, (y + h - 33) * s],
                             radius=8 * s, outline=_BJ_PINK, width=2 * s)
         if rank in ("Q", "K"):  # vương miện nhỏ trên chữ
-            top = y + 34
-            d.polygon([((cx - 22) * s, (top + 14) * s),
-                       ((cx - 22) * s, top * s),
-                       ((cx - 11) * s, (top + 9) * s),
+            top = y + 42
+            d.polygon([((cx - 18) * s, (top + 12) * s),
+                       ((cx - 18) * s, top * s),
+                       ((cx - 9) * s, (top + 8) * s),
                        (cx * s, (top - 4) * s),
-                       ((cx + 11) * s, (top + 9) * s),
-                       ((cx + 22) * s, top * s),
-                       ((cx + 22) * s, (top + 14) * s)],
+                       ((cx + 9) * s, (top + 8) * s),
+                       ((cx + 18) * s, top * s),
+                       ((cx + 18) * s, (top + 12) * s)],
                       fill=_BJ_GOLD, outline=(180, 130, 20))
         else:
-            _star(d, cx * s, (y + 42) * s, 11 * s, _BJ_GOLD)
-        _center_text(d, cx * s, (cy - 6) * s, rank, _font(62 * s, True),
+            _star(d, cx * s, (y + 48) * s, 10 * s, _BJ_GOLD)
+        _center_text(d, cx * s, (cy - 2) * s, rank, _font(56 * s, True),
                      color)
-        _suit_shape(d, cx, cy + 42, 17, suit, color, s)
+        _suit_shape(d, cx, cy + 42, 15, suit, color, s)
     else:
+        # Pip nằm trong khung trong inset an toàn: cột cách tâm 27,
+        # hàng 53..115 — cách vùng góc trên (kết thúc ~46) và góc
+        # dưới (bắt đầu ~126) đều có khoảng hở, pip không chạm số
+        # và không dính nhau ở lá 8/10 nhiều pip.
         for col, row in _BJ_PIPS[rank]:
             px = cx + col * 27
-            py = y + 40 + row * (h - 80) / 4
-            _suit_shape(d, px, py, 11.5, suit, color, s)
+            py = y + 53 + row * 15.5
+            _suit_shape(d, px, py, 7.6, suit, color, s)
 
 
 def _bj_card_back(img, x, y, highlight=False, s=2):

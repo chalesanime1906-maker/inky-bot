@@ -1049,7 +1049,7 @@ def test_meono_board_blackjack_spy_views():
     # Blackjack: bàn ảnh PNG + nút một hàng emoji custom, không unicode.
     game = gl.bj_new(1000, deck=["5♠", "9♥", "6♦", "7♣", "10♠", "2♥"])
     bj_labels = [b.label for b in BlackjackView(games, 1, game).items]
-    assert bj_labels == ["Rút thêm", "Dằn bài", "Số dư của tôi"]
+    assert bj_labels == ["Rút", "Dằn", "Số dư"]
     board, file = games._bj_board(1, "Zi_K", game)
     comps = board.to_components()[0]["components"]
     kinds = [c["type"] for c in comps]
@@ -1066,8 +1066,7 @@ def test_meono_board_blackjack_spy_views():
     # Xong ván: Chơi lại cùng cược + Số dư, accent theo kết quả.
     done, _f = games._bj_board(1, "Zi_K", game, reveal=True,
                                outcome="win", payout=2000, balance=3000)
-    assert [b.label for b in done.items] == ["Chơi lại 1,000",
-                                             "Số dư của tôi"]
+    assert [b.label for b in done.items] == ["Chơi lại 1,000", "Số dư"]
     assert done.items[0].custom_id == "inky_bj:again:1:1000"
     # Render 4 trạng thái + cache trả cùng bytes.
     from inky.cards import render_blackjack_table
@@ -1758,7 +1757,7 @@ def test_container_buttons_countdown_dice_outside_neko_style():
         "<a:yan16_bc:2> <a:yan16_bc1:3> <a:yan16_bc:2>"
     assert games._baucua_shake(None, 1) == \
         "<a:yan16_bc1:3> <a:yan16_bc:2> <a:yan16_bc1:3>"
-    # Blackjack: lá úp vẽ trong ảnh bàn, nút Dằn bài icon tay custom
+    # Blackjack: lá úp vẽ trong ảnh bàn, nút Dằn icon tay custom
     # yan26_hand đăng ký sẵn; board không emoji unicode mặc định.
     from inky import games_logic as gl
     assert "yan26_hand" in EMOJI_FALLBACK
@@ -3203,7 +3202,7 @@ def test_blackjack_board_flow():
         await games._bj_open(FakeChannel(), author, 1000, b"", send)
         view, file = sent[-1]
         assert [b.label for b in view.items] == [
-            "Rút thêm", "Dằn bài", "Số dư của tôi"]
+            "Rút", "Dằn", "Số dư"]
         assert file.filename == "blackjack.png"
         assert store.get("bj_games", "31337")["name"] == "Zi_K"
         assert store.user(777)["gold"] == 4000
@@ -3258,7 +3257,7 @@ def test_blackjack_board_flow():
         assert store.user(777)["gold"] == 4000
         edit_kw = next(e[1] for e in inter.events if e[0] == "edit")
         labels = [b.label for b in edit_kw["view"].items]
-        assert labels == ["Chơi lại 1,000", "Số dư của tôi"]
+        assert labels == ["Chơi lại 1,000", "Số dư"]
         inter = interaction(777)
         await stand.callback(inter)
         assert store.user(777)["gold"] == 4000
@@ -3306,8 +3305,7 @@ def test_blackjack_board_flow():
         finally:
             gl.bj_new = real_new
         view, _file = sent[-1]
-        assert [b.label for b in view.items] == ["Chơi lại 1,000",
-                                                 "Số dư của tôi"]
+        assert [b.label for b in view.items] == ["Chơi lại 1,000", "Số dư"]
         assert "Blackjack!" in _board_text(view)
         assert store.user(777)["gold"] == 6500
     _a.run(natural())

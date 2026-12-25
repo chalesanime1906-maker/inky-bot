@@ -1438,7 +1438,7 @@ class Games(commands.Cog):
         """(view, file ảnh bàn) — chữ container chỉ tiêu đề + 1 dòng,
         bài/tổng/banner nằm trong ảnh, không lặp hai nơi."""
         gold = self.gold(guild)
-        dealer_emoji = self._bj_em("yan23_dealer", guild)
+        dealer_emoji = self._bj_em("yan18_cards", guild)
         bet = game["bet"]
         if outcome == "blackjack":
             line = (f"<@{owner}> **Blackjack!** Nhận **{payout:,}** "
@@ -4207,7 +4207,7 @@ class BjAgainButton(discord.ui.DynamicItem[discord.ui.Button],
 
 class BlackjackView(BoardView):
     """Bàn Blackjack container: ảnh bàn bài + nút MỘT HÀNG emoji
-    custom (Rút thêm bài xòe / Dằn bài bàn tay / Số dư túi; xong ván
+    custom (Rút bài xòe / Dằn bàn tay / Số dư túi; xong ván
     Chơi lại VS / Số dư). Persistent: ván lưu store theo message_id,
     cog hẹn 60s tự Stand. Instance đăng ký lúc khởi động (owner=0)
     chỉ chứa Hit/Stand để không dispatch đôi nút DynamicItem."""
@@ -4220,13 +4220,13 @@ class BlackjackView(BoardView):
         self.message = None
         if done and game is not None:
             btns = [BjAgainButton(owner, game["bet"], vs_emoji),
-                    CasinoBalButton(emoji=bag_emoji)]
+                    CasinoBalButton(emoji=bag_emoji, label="Số dư")]
         else:
             btns = []
             for label, style, action, emoji in (
-                    ("Rút thêm", discord.ButtonStyle.success, "hit",
+                    ("Rút", discord.ButtonStyle.success, "hit",
                      hit_emoji),
-                    ("Dằn bài", discord.ButtonStyle.primary, "stand",
+                    ("Dằn", discord.ButtonStyle.primary, "stand",
                      stand_emoji)):
                 button = discord.ui.Button(
                     label=label, style=style, emoji=_btn_emoji(emoji),
@@ -4234,7 +4234,8 @@ class BlackjackView(BoardView):
                 button.callback = self._make(action)
                 btns.append(button)
             if owner:
-                btns.append(CasinoBalButton(emoji=bag_emoji))
+                btns.append(CasinoBalButton(emoji=bag_emoji,
+                                        label="Số dư"))
         self.set_board(text="## Blackjack Inky", accent=PURPLE,
                        rows=[btns])
 
