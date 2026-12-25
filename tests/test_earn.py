@@ -60,7 +60,7 @@ def run(coro):
 def test_earn_roll_ranges_and_rates():
     rng = random.Random(7)
     for _ in range(500):
-        assert 600 <= ce.roll_work(rng)["amount"] <= 2000
+        assert 500 <= ce.roll_work(rng)["amount"] <= 1750
         c = ce.roll_crime(rng, 300)
         assert 1500 <= c["amount"] <= 5000 if c["ok"] \
             else -300 <= c["amount"] <= 0
@@ -88,38 +88,75 @@ def test_earn_roll_ranges_and_rates():
     assert 600 < ev < 750  # ~670/12 giờ, không phá kinh tế
 
 
+class FakeInteraction:
+    def __init__(self, uid=111):
+        self.user = SimpleNamespace(id=uid, bot=False,
+                                    mention=f"<@{uid}>",
+                                    display_name="Tester")
+        self.guild = None
+        self.channel_id = 555
+        self.edits = []
+        self.response = SimpleNamespace(
+            is_done=lambda: True)
+    async def edit_original_response(self, **kwargs):
+        self.edits.append(kwargs)
+    async def followup_send(self, *a, **k):
+        pass
+
+
 def test_earn_work_pays_once_then_cooldown_persistent():
     cog, store = make_cog()
     ctx = FakeCtx()
     run(cog.work.callback(cog, ctx))
+    board = board_text(ctx.sent[0][1])
+    assert "Pha trà sữa" in board and "Code thuê" in board
+    assert nk.gold_of(store.user(111)) == 0  # chưa chọn việc chưa trả
+    inter = FakeInteraction()
+    run(cog._choose_job(inter, "coder"))
     user = store.user(111)
-    assert 600 <= nk.gold_of(user) <= 2000
+    assert user["work"]["pending"]["job"] == "coder"
     assert user["earn_cd_work"] > 0
-    # Bảng đầu + animation sửa + bảng cuối có chip Nhận/Số dư/Hồi chiêu,
-    # nút số dư trong khung custom_id persistent.
-    _c, view, msg = ctx.sent[0]
-    assert len(msg.edits) >= 6
-    final = board_text(msg.edits[-1])
-    assert "Nhận:" in final and "Số dư mới:" in final
-    assert "Hồi chiêu: `1 giờ`" in final
-    buttons = msg.edits[-1].items
-    assert buttons[0].custom_id == "inky_earn_bal:111"
-    # Lần hai ngay: bảng cooldown, tiền không đổi.
-    before = nk.gold_of(user)
+    assert "Tăng ca" in board_text(inter.edits[-1]["view"])
+    run(cog._resolve_work_event(inter, "rest"))
+    paid = nk.gold_of(store.user(111))
+    assert 900 <= paid <= 2100
+    final = board_text(inter.edits[-1]["view"])
+    assert "Thẻ Lương" in final and "Nhận:" in final
+    assert "`" not in final.split("Nhận:")[1].split("\n")[0]
+    # Chốt lần hai không trả đôi (pending đã xóa, restart cũng vậy)
+    cog2, _ = make_cog(store)
+    run(cog2._resolve_work_event(FakeInteraction(), "overtime"))
+    assert nk.gold_of(store.user(111)) == paid
+    assert ce.cooldown_left(store.user(111), "work") > 3500
+    # Board khi hồi chiêu ghi giờ mở lại
     ctx2 = FakeCtx()
     run(cog.work.callback(cog, ctx2))
-    assert nk.gold_of(store.user(111)) == before
-    assert "chưa đi làm tiếp được" in board_text(ctx2.sent[0][1])
-    assert "Còn lại:" in board_text(ctx2.sent[0][1])
-    # Cog mới cùng store (restart): cooldown vẫn còn.
-    cog2, _ = make_cog(store)
-    assert ce.cooldown_left(store.user(111), "work") > 3500
-    # Hết cooldown thì làm tiếp được.
-    user = store.user(111)
-    user["earn_cd_work"] = time.time() - ce.COOLDOWNS["work"] - 1
-    store.save_user(user)
-    run(cog2.work.callback(cog2, FakeCtx()))
-    assert nk.gold_of(store.user(111)) > before
+    assert "mở lại" in board_text(ctx2.sent[0][1])
+
+
+def test_earn_wheel_image_and_spin_once():
+    cog, store = make_cog(seed=9)
+    ctx = FakeCtx(444)
+    run(cog.wheel.callback(cog, ctx))
+    assert "Quay lại" in board_text(ctx.sent[0][1])
+    assert nk.gold_of(store.user(444)) == 0
+    inter = FakeInteraction(444)
+    run(cog._spin_wheel(inter))
+    prize = nk.gold_of(store.user(444))
+    assert prize in {p for p, _ in ce.WHEEL_PRIZES}
+    assert len(inter.edits) >= 5  # animation chậm dần + chốt
+    assert all(e.get("attachments") for e in inter.edits)
+    final = board_text(inter.edits[-1]["view"])
+    assert "Số dư mới:" in final and "`" not in final
+    # Quay lại ngay: cooldown, tiền không đổi
+    run(cog._spin_wheel(FakeInteraction(444)))
+    assert nk.gold_of(store.user(444)) == prize
+    # Góc cuối đưa ô trúng lên kim
+    for i in range(len(ce.WHEEL_PRIZES)):
+        angle = ce.wheel_final_angle(i) % 360
+        seg = 360 / len(ce.WHEEL_PRIZES)
+        assert min((angle + i * seg + seg / 2) % 360, 360 - (angle + i * seg + seg / 2) % 360) < 1e-6
+    assert ce.wheel_image(0)[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 def test_earn_crime_fine_never_negative_balance():
@@ -157,30 +194,20 @@ def test_earn_rob_blocks_and_transfers():
     assert store.user(111)["earn_cd_rob"] > 0
     final = board_text(ctx.sent[0][2].edits[-1])
     assert "<@222>" in final  # nạn nhân được báo trong bảng
-    assert "Hồi chiêu: `4 giờ`" in final
+    assert "Hồi chiêu: **4 giờ**" in final
 
 
 def test_earn_hunt_dig_wheel_boards_and_cooldowns():
     cog, store = make_cog(seed=5)
-    for name, cd in (("hunt", "30 phút"), ("dig", "45 phút"),
-                     ("wheel", "12 giờ")):
+    for name, cd in (("hunt", "30 phút"), ("dig", "45 phút")):
         ctx = FakeCtx()
         run(getattr(cog, name).callback(cog, ctx))
         _c, _v, msg = ctx.sent[0]
         assert len(msg.edits) >= 3  # animation sửa bảng nhiều nhịp
         final = board_text(msg.edits[-1])
-        assert f"Hồi chiêu: `{cd}`" in final
+        assert f"Hồi chiêu: **{cd}**" in final
         assert "Số dư mới:" in final
         assert store.user(111)[f"earn_cd_{name}"] > 0
-    # Wheel: ô chạy dừng đúng ô trúng trong bảng cuối.
-    ctx = FakeCtx(444)
-    cog2, store2 = make_cog(seed=9)
-    run(cog2.wheel.callback(cog2, ctx))
-    final = board_text(ctx.sent[0][2].edits[-1])
-    prize = nk.gold_of(store2.user(444))
-    assert f"【{prize:,}】" in final or (prize == 0 and "【0】" in final)
-
-
 def test_earn_yan19_emoji_registered_and_files_exist():
     from inky.cogs_neko import ANIMATED_EMOJI, EMOJI_FALLBACK
     names = ["yan19_work", "yan19_thief", "yan19_police",

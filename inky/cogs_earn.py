@@ -9,15 +9,20 @@ Cân bằng quanh nối từ +300/từ: thưởng vừa, cooldown dài dần the
 mức thưởng, wheel EV ~670 Gold/12 giờ.
 """
 import asyncio
+import io
+import math
 import random
 import re
 import time
+from datetime import datetime, timedelta, timezone
+
+from PIL import Image, ImageDraw, ImageFont
 
 import discord
 from discord.ext import commands
 
-from . import neko_logic as nk
-from .common import BoardView, ack_interaction, board_kwargs
+from . import earn_data as ed, neko_logic as nk
+from .common import BoardView, _btn_emoji, ack_interaction, board_kwargs
 
 GREEN = discord.Color.from_rgb(46, 204, 113)
 RED = discord.Color.from_rgb(231, 76, 60)
@@ -33,16 +38,8 @@ COOLDOWNS = {"work": 3600, "crime": 7200, "rob": 14400,
 LABELS = {"work": "đi làm", "crime": "làm phi vụ", "rob": "cướp",
           "hunt": "săn thú", "dig": "đào đất", "wheel": "quay vòng quay"}
 
-JOBS = [
-    ("🍵", "Pha trà sữa", "pha từng ly trà sữa, trân châu dai vừa tới"),
-    ("🛵", "Giao hàng", "phi xe giao đơn khắp phố, không trễ phút nào"),
-    ("🔧", "Sửa xe", "vặn từng con ốc, máy nổ êm ru"),
-    ("🎙️", "Streamer", "live chém gió, khán giả donate lia lịa"),
-    ("👨‍🍳", "Đầu bếp", "đứng bếp xào nấu, khách khen nức nở"),
-    ("🎨", "Vẽ commission", "cày tranh đặt hàng, nét nào ra nét đó"),
-    ("🧋", "Bán nước vỉa hè", "pha chế mỏi tay, khách xếp hàng dài"),
-    ("💻", "Code thuê", "fix bug xuyên đêm, khách trả tiền tươi"),
-]
+JOBS = [(f"yan31_{icon}", label, desc)
+        for _k, label, icon, _lo, _hi, desc in ed.JOBS]
 CRIMES = [
     "lẻn vào kho lấy trộm thùng hàng",
     "hack máy bán nước tự động nhả xu",
@@ -102,9 +99,96 @@ def _pick_weighted(rng, rows):
     return rows[-1]
 
 
-def roll_work(rng):
-    job = rng.choice(JOBS)
-    return {"job": job, "amount": rng.randint(600, 2000)}
+def roll_work(rng, job_key=None):
+    job = ed.JOB[job_key] if job_key in ed.JOB else rng.choice(ed.JOBS)
+    return {"job": (f"yan31_{job[2]}", job[1], job[5]),
+            "job_key": job[0],
+            "amount": rng.randint(job[3], job[4])}
+
+
+def work_final_amount(base, level, streak, choice, rng):
+    """Lương cuối: cấp nghề + chuỗi ngày (có trần) rồi sự kiện.
+    Nghỉ ngơi +15% chắc chắn; tăng ca 60% +50%, 40% +10% (mệt
+    nhưng không bao giờ bị trừ tiền)."""
+    amount = base * (1 + ed.level_bonus(level))
+    amount += min(ed.STREAK_BONUS_CAP,
+                  ed.STREAK_BONUS_PER_DAY * max(0, streak - 1))
+    if choice == "overtime":
+        ok = rng.random() < 0.60
+        return int(round(amount * (1.50 if ok else 1.10))), ok
+    return int(round(amount * 1.15)), True
+
+
+_WHEEL_COLORS = [(148, 163, 184), (56, 189, 248), (45, 212, 191),
+                 (167, 139, 250), (244, 114, 182), (251, 146, 60),
+                 (250, 204, 21)]
+
+
+def _font(size, bold=True):
+    for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+                 if bold else
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(path, size)
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+
+def wheel_image(angle_deg: float, highlight: int | None = None) -> bytes:
+    """Ảnh vòng quay PIL 640px: 7 ô màu theo giải, kim chỉ trên cùng.
+    angle_deg là góc quay của bánh; ô i chiếm [i*360/7,(i+1)*360/7)
+    tính từ kim theo chiều kim đồng hồ khi angle=0."""
+    size, center, radius = 640, 320, 272
+    img = Image.new("RGB", (size, size), (24, 28, 42))
+    d = ImageDraw.Draw(img)
+    n = len(WHEEL_PRIZES)
+    seg = 360 / n
+    for i, (prize, _w) in enumerate(WHEEL_PRIZES):
+        start = -90 + angle_deg + i * seg
+        color = _WHEEL_COLORS[i]
+        if highlight is not None and i != highlight:
+            color = tuple(int(c * 0.55) for c in color)
+        d.pieslice([center - radius, center - radius,
+                    center + radius, center + radius],
+                   start, start + seg, fill=color,
+                   outline=(24, 28, 42), width=5)
+        mid = math.radians(start + seg / 2)
+        label = f"{prize:,}" if prize else "0"
+        for dist, fsize in ((radius * 0.72, 34),):
+            x = center + dist * math.cos(mid)
+            y = center + dist * math.sin(mid)
+            d.text((x, y), label, font=_font(fsize), anchor="mm",
+                   fill=(15, 23, 42),
+                   stroke_width=2, stroke_fill=(255, 255, 255))
+    d.ellipse([center - 78, center - 78, center + 78, center + 78],
+              fill=(35, 40, 58), outline=(250, 204, 21), width=6)
+    d.text((center, center - 16), "INKY", font=_font(34),
+           anchor="mm", fill=(250, 204, 21))
+    d.text((center, center + 26), "MAY MẮN", font=_font(22),
+           anchor="mm", fill=(255, 255, 255))
+    # Kim chỉ + viền ngoài + bóng đèn quanh bánh
+    d.polygon([(center - 26, 8), (center + 26, 8), (center, 74)],
+              fill=(239, 68, 68), outline=(255, 255, 255))
+    d.ellipse([center - radius - 14, center - radius - 14,
+               center + radius + 14, center + radius + 14],
+              outline=(250, 204, 21), width=8)
+    for i in range(28):
+        a = math.radians(i * 360 / 28)
+        x = center + (radius + 14) * math.cos(a)
+        y = center + (radius + 14) * math.sin(a)
+        d.ellipse([x - 7, y - 7, x + 7, y + 7],
+                  fill=(255, 240, 170) if i % 2 else (244, 114, 182))
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
+def wheel_final_angle(prize_index: int, turns: int = 3) -> float:
+    """Góc cuối để tâm ô trúng nằm đúng dưới kim (trên cùng)."""
+    seg = 360 / len(WHEEL_PRIZES)
+    return turns * 360 - (prize_index * seg + seg / 2)
 
 
 def roll_crime(rng, balance: int):
@@ -154,9 +238,9 @@ class EarnBalButton(discord.ui.DynamicItem[discord.ui.Button],
                     template=r"inky_earn_bal:(?P<uid>[0-9]+)"):
     """Nút xem số dư trong bảng kiếm tiền, sống qua restart."""
 
-    def __init__(self, uid: int):
+    def __init__(self, uid: int, emoji=None):
         super().__init__(discord.ui.Button(
-            label="Số dư của tôi", emoji="💰",
+            label="Số dư của tôi", emoji=_btn_emoji(emoji),
             style=discord.ButtonStyle.secondary,
             custom_id=f"inky_earn_bal:{uid}"))
         self.uid = uid
@@ -172,12 +256,41 @@ class EarnBalButton(discord.ui.DynamicItem[discord.ui.Button],
         await ack_interaction(interaction, ephemeral=True)
         user = cog._user(interaction.user.id)
         gold = cog.gold(interaction.guild)
+        bag = cog.em("yan31_bag", interaction.guild)
         await interaction.followup.send(
-            f"💰 {interaction.user.mention} đang có "
+            f"{bag} {interaction.user.mention} đang có "
             f"**{nk.gold_of(user):,}** {gold}.", ephemeral=True)
 
 
-EARN_DYNAMIC_ITEMS = (EarnBalButton,)
+class EarnActionButton(discord.ui.DynamicItem[discord.ui.Button],
+                       template=r"inky_earn:(?P<uid>[0-9]+):"
+                                r"(?P<action>[a-z]+):(?P<arg>[a-z0-9_-]*)"):
+    """Nút work (chọn việc/sự kiện) + wheel (quay lại), persistent.
+    Chỉ chủ board bấm được; trạng thái pending nằm trong user record
+    nên restart giữa chừng vẫn chốt đúng một lần."""
+
+    def __init__(self, uid, action, label, arg="", emoji=None,
+                 style=None, disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, emoji=_btn_emoji(emoji),
+            style=style or discord.ButtonStyle.secondary,
+            custom_id=f"inky_earn:{uid}:{action}:{arg}",
+            disabled=disabled))
+        self.uid, self.action, self.arg = int(uid), action, arg
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["uid"]), match["action"], item.label,
+                   match["arg"], style=item.style)
+
+    async def callback(self, interaction):
+        cog = _earn_cog(interaction)
+        if cog:
+            await cog.earn_action(interaction, self.uid, self.action,
+                                  self.arg)
+
+
+EARN_DYNAMIC_ITEMS = (EarnBalButton, EarnActionButton)
 
 
 class Earn(commands.Cog):
@@ -193,16 +306,11 @@ class Earn(commands.Cog):
 
     def em(self, name, guild=None):
         if name.startswith("yan"):
-            got = self.emoji.get(name, guild) if self.emoji else ""
-            return got or {"yan19_work": "👨‍🍳", "yan19_thief": "🥷",
-                           "yan19_police": "🚨", "yan19_ninja": "🥷",
-                           "yan19_deer": "🦌", "yan19_rabbit": "🐇",
-                           "yan19_pickaxe": "⛏️", "yan19_chest": "🧰",
-                           "yan19_wheel": "🎡"}.get(name, "")
+            return self.emoji.get(name, guild) if self.emoji else ""
         return name
 
     def gold(self, guild=None):
-        return self.em("yan8_gold", guild) or "💸"
+        return self.em("yan8_gold", guild)
 
     def _user(self, uid):
         return self.store.user(uid)
@@ -210,9 +318,13 @@ class Earn(commands.Cog):
     def _save(self, user):
         self.store.save_user(user)
 
-    def _board(self, uid, text, accent):
-        return BoardView().set_board(
-            text=text, accent=accent, rows=[[EarnBalButton(uid)]])
+    def _board(self, uid, text, accent, guild=None, rows=None,
+               image=None):
+        if rows is None:
+            rows = [[EarnBalButton(
+                uid, self.em("yan31_bag", guild))]]
+        return BoardView(timeout=None).set_board(
+            text=text, accent=accent, rows=rows, image=image)
 
     def _chips(self, guild, *, delta=None, balance=None, kind=None):
         gold = self.gold(guild)
@@ -220,13 +332,13 @@ class Earn(commands.Cog):
         if delta is not None:
             label = "Nhận" if delta > 0 else "Phạt" if delta < 0 \
                 else "Nhận"
-            parts.append(f"{label}: `{abs(delta):,}` {gold}")
+            parts.append(f"{label}: **{abs(delta):,}** {gold}")
         if balance is not None:
-            parts.append(f"Số dư mới: `{balance:,}` {gold}")
+            parts.append(f"Số dư mới: **{balance:,}** {gold}")
         if kind:
             parts.append(
-                f"Hồi chiêu: `{fmt_left(COOLDOWNS[kind])}`")
-        return "  ".join(parts)
+                f"Hồi chiêu: **{fmt_left(COOLDOWNS[kind])}**")
+        return " • ".join(parts)
 
     async def _cooldown_board(self, ctx, kind, left, user):
         icon = {"work": "yan19_work", "crime": "yan19_thief",
@@ -279,26 +391,195 @@ class Earn(commands.Cog):
         return user, 0.0
 
     # -- work ---------------------------------------------------------------
-    @commands.hybrid_command(
-        name="work", description="Đi làm kiếm 600-2.000 Gold (hồi 1 giờ)")
-    async def work(self, ctx):
-        user, left = self._claim(ctx, "work")
-        if left:
-            return await self._cooldown_board(ctx, "work", left, user)
-        result = roll_work(self.rng)
-        icon, job, doing = result["job"]
-        amount = result["amount"]
-        balance = nk.add_gold(user, amount)
+    def _work_state(self, user):
+        return user.setdefault("work", {"xp": {}, "streak": 0,
+                                        "last_day": "", "pending": None})
+
+    def work_board(self, member, guild=None, note=""):
+        user = self._user(member.id)
+        state = self._work_state(user)
+        left = cooldown_left(user, "work")
+        lines = [
+            f"# {self.em('yan31_briefcase', guild)} Đi Làm Kiếm Gold",
+            f"{member.mention} chọn 1 việc nhé — lương rõ ràng, "
+            f"không bao giờ bị phạt tiền.",
+            f"Chuỗi ngày làm: **{state.get('streak', 0)} ngày** "
+            f"(thưởng chuỗi tối đa +250) • Số dư "
+            f"**{nk.gold_of(user):,}** {self.gold(guild)}",
+        ]
+        if left > 0:
+            reopen = int(time.time() + left)
+            lines.append(
+                f"{self.em('yan31_clock', guild)} Đang hồi chiêu, "
+                f"mở lại <t:{reopen}:R> (<t:{reopen}:t>).")
+        for key, label, icon, lo, hi, desc in ed.JOBS:
+            level, _x, _n = ed.job_level(
+                int((state.get("xp") or {}).get(key, 0)))
+            bonus = int(ed.level_bonus(level) * 100)
+            lines.append(
+                f"{self.em(f'yan31_{icon}', guild)} **{label}** "
+                f"cấp nghề {level} (+{bonus}%) — lương "
+                f"**{lo:,}-{hi:,}** • {desc}")
+        lines.append("Làm xong có sự kiện: **Tăng ca** 60% lương "
+                     "x1.5 / 40% x1.1, hoặc **Nghỉ ngơi** x1.15 chắc "
+                     "chắn.")
+        if note:
+            lines.append(note)
+        uid = member.id
+        rows = []
+        for chunk in (ed.JOBS[:4], ed.JOBS[4:]):
+            rows.append([
+                EarnActionButton(
+                    uid, "job", label, key,
+                    self.em(f"yan31_{icon}", guild),
+                    discord.ButtonStyle.primary, disabled=left > 0)
+                for key, label, icon, _lo, _hi, _d in chunk])
+        rows.append([EarnBalButton(uid, self.em("yan31_bag", guild))])
+        return self._board(uid, "\n".join(lines), BLUE, guild, rows)
+
+    def _work_event_board(self, member, guild, pending):
+        job = ed.JOB[pending["job"]]
+        text = (
+            f"# {self.em(f'yan31_{job[2]}', guild)} {job[1]} — "
+            f"sắp xong ca!\n"
+            f"{member.mention} lương gốc ca này khoảng "
+            f"**{pending['base']:,}** {self.gold(guild)} "
+            f"(cấp nghề {pending['level']}, chuỗi "
+            f"{pending['streak']} ngày).\n"
+            f"Sếp hỏi: tăng ca thêm chút không?\n"
+            f"**Tăng ca:** 60% lương x1.5, 40% mệt nên x1.1 "
+            f"(không bị trừ tiền).\n"
+            f"**Nghỉ ngơi:** lương x1.15 chắc chắn, khỏe người.")
+        uid = member.id
+        rows = [[
+            EarnActionButton(uid, "workevent", "Tăng ca", "overtime",
+                             self.em("yan31_fire", guild),
+                             discord.ButtonStyle.danger),
+            EarnActionButton(uid, "workevent", "Nghỉ ngơi", "rest",
+                             self.em("yan31_moon", guild),
+                             discord.ButtonStyle.success),
+            EarnBalButton(uid, self.em("yan31_bag", guild)),
+        ]]
+        return self._board(uid, text, ORANGE, guild, rows)
+
+    async def _choose_job(self, interaction, job_key):
+        member, guild = interaction.user, interaction.guild
+        user = self._user(member.id)
+        state = self._work_state(user)
+        if state.get("pending"):
+            return await interaction.edit_original_response(
+                **board_kwargs(self._work_event_board(
+                    member, guild, state["pending"])))
+        left = cooldown_left(user, "work")
+        if left > 0:
+            return await interaction.edit_original_response(
+                **board_kwargs(self.work_board(member, guild)))
+        user["earn_cd_work"] = time.time()
+        result = roll_work(self.rng, job_key)
+        vn = datetime.now(timezone(timedelta(hours=7))).date()
+        last_day = state.get("last_day") or ""
+        if last_day == (vn - timedelta(days=1)).isoformat():
+            state["streak"] = int(state.get("streak", 0)) + 1
+        elif last_day != vn.isoformat():
+            state["streak"] = 1
+        state["last_day"] = vn.isoformat()
+        level = ed.job_level(
+            int((state.get("xp") or {}).get(job_key, 0)))[0]
+        pending = {"job": job_key, "base": result["amount"],
+                   "level": level, "streak": int(state["streak"]),
+                   "at": time.time()}
+        state["pending"] = pending
         self._save(user)
-        head = (f"**{self.em('yan19_work', ctx.guild)} "
-                f"{ctx.author.mention} đi làm: {icon} {job}**")
-        frames = [f"{head}\n{doing}...\n{self._bar(i)} "
-                  f"`{i * 100 // 6}%`" for i in range(1, 7)]
-        final = (f"{head}\n✅ Xong ca! {doing}, sếp trả lương liền tay.\n"
-                 + self._chips(ctx.guild, delta=amount,
-                               balance=balance, kind="work"))
-        await self._animate(ctx, ctx.author.id, frames, final, GREEN,
-                            frame_accent=BLUE)
+        job = ed.JOB[job_key]
+        head = (f"# {self.em(f'yan31_{job[2]}', guild)} {job[1]}\n"
+                f"{member.mention} {job[5]}...")
+        for i in (1, 2, 3):
+            await interaction.edit_original_response(**board_kwargs(
+                self._board(member.id,
+                            f"{head}\n{self._bar(i * 2)} "
+                            f"**{i * 33}%** ca làm",
+                            BLUE, guild, rows=[])))
+            await asyncio.sleep(0.6)
+        await interaction.edit_original_response(**board_kwargs(
+            self._work_event_board(member, guild, pending)))
+
+    async def _resolve_work_event(self, interaction, choice):
+        member, guild = interaction.user, interaction.guild
+        user = self._user(member.id)
+        state = self._work_state(user)
+        pending = state.get("pending")
+        if not pending:
+            return await interaction.edit_original_response(
+                **board_kwargs(self.work_board(
+                    member, guild,
+                    "Ca này chốt lương rồi, không nhận đôi được.")))
+        # Chốt + lưu trước animation: bấm đôi/restart không trả đôi.
+        state["pending"] = None
+        amount, ok = work_final_amount(
+            pending["base"], pending["level"], pending["streak"],
+            choice, self.rng)
+        balance = nk.add_gold(user, amount)
+        xp = state.setdefault("xp", {})
+        xp[pending["job"]] = int(xp.get(pending["job"], 0)) \
+            + ed.XP_PER_SHIFT
+        level, xp_in, xp_need = ed.job_level(xp[pending["job"]])
+        self._save(user)
+        job = ed.JOB[pending["job"]]
+        reopen = int(time.time() + COOLDOWNS["work"])
+        if choice == "overtime" and ok:
+            event_text = "Tăng ca thành công, sếp thưởng đậm!"
+        elif choice == "overtime":
+            event_text = "Tăng ca hơi mệt nhưng vẫn có thêm lương."
+        else:
+            event_text = "Nghỉ ngơi khỏe người, lương vẫn tăng nhẹ."
+        text = (
+            f"# {self.em('yan31_check', guild)} Thẻ Lương — {job[1]}\n"
+            f"{member.mention} xong ca! {event_text}\n"
+            f"{self.em(f'yan31_{job[2]}', guild)} Cấp nghề "
+            f"**{level}** ({xp_in}/{xp_need} XP, lương "
+            f"+{int(ed.level_bonus(level) * 100)}%) • Chuỗi "
+            f"**{pending['streak']} ngày**\n"
+            + self._chips(guild, delta=amount, balance=balance)
+            + f"\n{self.em('yan31_clock', guild)} Ca tiếp theo mở "
+              f"<t:{reopen}:R> (<t:{reopen}:t>).")
+        rows = [[
+            EarnActionButton(member.id, "workboard", "Chọn việc khác",
+                             "", self.em("yan31_briefcase", guild),
+                             discord.ButtonStyle.primary),
+            EarnBalButton(member.id, self.em("yan31_bag", guild)),
+        ]]
+        await interaction.edit_original_response(**board_kwargs(
+            self._board(member.id, text, GREEN, guild, rows)))
+
+    async def earn_action(self, interaction, uid, action, arg):
+        if interaction.user.id != uid:
+            return await interaction.response.send_message(
+                "Board này của người khác nhé.", ephemeral=True)
+        await ack_interaction(interaction)
+        if action == "job" and arg in ed.JOB:
+            return await self._choose_job(interaction, arg)
+        if action == "workevent" and arg in ("overtime", "rest"):
+            return await self._resolve_work_event(interaction, arg)
+        if action == "workboard":
+            return await interaction.edit_original_response(
+                **board_kwargs(self.work_board(interaction.user,
+                                               interaction.guild)))
+        if action == "wheel":
+            return await self._spin_wheel(interaction)
+        return await interaction.edit_original_response(
+            **board_kwargs(self.work_board(interaction.user,
+                                           interaction.guild)))
+
+    @commands.hybrid_command(
+        name="work",
+        description="Chọn 1 trong 8 việc kiếm Gold (hồi 1 giờ)")
+    async def work(self, ctx):
+        user = self._user(ctx.author.id)
+        state = self._work_state(user)
+        if state.get("pending"):
+            return await ctx.send(view=self._work_event_board(
+                ctx.author, ctx.guild, state["pending"]))
+        await ctx.send(view=self.work_board(ctx.author, ctx.guild))
 
     # -- crime --------------------------------------------------------------
     @commands.hybrid_command(
@@ -467,51 +748,99 @@ class Earn(commands.Cog):
                             frame_accent=ORANGE, delay=0.5)
 
     # -- wheel --------------------------------------------------------------
+    def _wheel_board(self, member, guild, text, accent, image_bytes,
+                     spin_disabled=False):
+        uid = member.id
+        rows = [[
+            EarnActionButton(uid, "wheel", "Quay lại", "",
+                             self.em("yan31_wheel", guild),
+                             discord.ButtonStyle.success,
+                             disabled=spin_disabled),
+            EarnBalButton(uid, self.em("yan31_bag", guild)),
+        ]]
+        view = self._board(uid, text, accent, guild, rows,
+                           image="wheel.png")
+        return view, discord.File(io.BytesIO(image_bytes),
+                                  filename="wheel.png")
+
+    async def _spin_wheel(self, interaction):
+        member, guild = interaction.user, interaction.guild
+        user = self._user(member.id)
+        left = cooldown_left(user, "wheel")
+        head = (f"# {self.em('yan31_wheel', guild)} "
+                f"Vòng Quay May Mắn")
+        if left > 0:
+            reopen = int(time.time() + left)
+            text = (f"{head}\n{member.mention} quay rồi, vòng quay "
+                    f"mở lại <t:{reopen}:R> (<t:{reopen}:t>).\n"
+                    f"Số dư **{nk.gold_of(user):,}** "
+                    f"{self.gold(guild)}")
+            view, file = self._wheel_board(
+                member, guild, text, GREY, wheel_image(0),
+                spin_disabled=True)
+            return await interaction.edit_original_response(
+                **board_kwargs(view, files=[file]))
+        # Chốt giải + tiền + cooldown trước animation.
+        user["earn_cd_wheel"] = time.time()
+        prize = roll_wheel(self.rng)
+        balance = nk.add_gold(user, prize)
+        self._save(user)
+        index = [p for p, _w in WHEEL_PRIZES].index(prize)
+        final_angle = wheel_final_angle(index)
+        # Chậm dần: các mốc góc theo easing, tổng ~2,8 giây.
+        for frac, delay in ((0.35, 0.45), (0.62, 0.5), (0.82, 0.55),
+                            (0.94, 0.6)):
+            text = (f"{head}\n{member.mention} đang quay... "
+                    f"kim sắp dừng rồi!")
+            view, file = self._wheel_board(
+                member, guild, text, PINK,
+                wheel_image(final_angle * frac), spin_disabled=True)
+            await interaction.edit_original_response(
+                **board_kwargs(view, files=[file]))
+            await asyncio.sleep(delay)
+        reopen = int(time.time() + COOLDOWNS["wheel"])
+        if prize:
+            banner = (f"{self.em('yan31_party', guild)} "
+                      f"**TRÚNG {prize:,}** {self.gold(guild)} "
+                      f"{self.em('yan31_sparkles', guild)}")
+            accent = YELLOW if prize >= 5000 else GREEN
+        else:
+            banner = ("Ô **0** rồi, chúc may mắn lần quay sau nhé!")
+            accent = GREY
+        text = (f"{head}\n{member.mention} {banner}\n"
+                + self._chips(guild, delta=prize, balance=balance)
+                + f" • {self.em('yan31_clock', guild)} Quay tiếp "
+                  f"<t:{reopen}:R>")
+        view, file = self._wheel_board(
+            member, guild, text, accent,
+            wheel_image(final_angle, highlight=index),
+            spin_disabled=True)
+        await interaction.edit_original_response(
+            **board_kwargs(view, files=[file]))
+
     @commands.hybrid_command(
         name="wheel",
         description="Vòng quay may mắn miễn phí, trúng tới 10.000 Gold (hồi 12 giờ)")
     async def wheel(self, ctx):
-        user, left = self._claim(ctx, "wheel")
-        if left:
-            return await self._cooldown_board(ctx, "wheel", left, user)
-        prize = roll_wheel(self.rng)
-        balance = nk.add_gold(user, prize)
-        self._save(user)
-        wheel = self.em("yan19_wheel", ctx.guild)
-        head = (f"**{wheel} {ctx.author.mention} quay "
-                f"vòng quay may mắn!**")
-        slots = [p for p, _w in WHEEL_PRIZES]
-        # Ô chạy chậm dần rồi dừng đúng ô trúng: dãy chỉ số kết thúc
-        # tại vị trí giải, bước nhảy thu hẹp dần.
-        target = slots.index(prize)
-        seq = []
-        idx = self.rng.randrange(len(slots))
-        for step in (5, 4, 3, 2, 1, 1):
-            idx = (idx + step) % len(slots)
-            seq.append(idx)
-        # Dịch cả dãy để ô cuối là giải trúng, giữ nhịp chậm dần.
-        shift = (target - seq[-1]) % len(slots)
-        seq = [(i + shift) % len(slots) for i in seq]
-        frames = []
-        for n, i in enumerate(seq):
-            cells = []
-            for j, p in enumerate(slots):
-                label = f"{p:,}" if p else "0"
-                cells.append(f"**【{label}】**" if j == i else label)
-            frames.append(
-                f"{head}\n{' │ '.join(cells)}\n"
-                f"{wheel} {'Quay quay quay...' if n < 3 else 'Chậm dần...'}")
-        if prize:
-            final = (f"{head}\n{frames[-1].splitlines()[1]}\n"
-                     f"🎉 Trúng **{prize:,}** {self.gold(ctx.guild)}!\n"
-                     + self._chips(ctx.guild, delta=prize,
-                                   balance=balance, kind="wheel"))
-            accent = YELLOW if prize >= 5000 else GREEN
-        else:
-            final = (f"{head}\n{frames[-1].splitlines()[1]}\n"
-                     f"🍂 Ô 0 rồi, chúc may mắn lần quay sau!\n"
-                     + self._chips(ctx.guild, delta=0,
-                                   balance=balance, kind="wheel"))
-            accent = GREY
-        await self._animate(ctx, ctx.author.id, frames, final, accent,
-                            frame_accent=PINK, delay=0.6)
+        user = self._user(ctx.author.id)
+        left = cooldown_left(user, "wheel")
+        head = (f"# {self.em('yan31_wheel', ctx.guild)} "
+                f"Vòng Quay May Mắn")
+        if left > 0:
+            reopen = int(time.time() + left)
+            text = (f"{head}\n{ctx.author.mention} quay rồi, vòng "
+                    f"quay mở lại <t:{reopen}:R> (<t:{reopen}:t>).\n"
+                    f"Giải: 0 / 200 / 500 / 1,000 / 2,000 / 5,000 / "
+                    f"10,000 {self.gold(ctx.guild)} • Số dư "
+                    f"**{nk.gold_of(user):,}** {self.gold(ctx.guild)}")
+            view, file = self._wheel_board(
+                ctx.author, ctx.guild, text, GREY, wheel_image(0),
+                spin_disabled=True)
+            return await ctx.send(view=view, file=file)
+        text = (f"{head}\n{ctx.author.mention} bấm **Quay lại** "
+                f"để quay miễn phí nhé!\n"
+                f"Giải: 0 / 200 / 500 / 1,000 / 2,000 / 5,000 / "
+                f"10,000 {self.gold(ctx.guild)} • Hồi chiêu 12 giờ")
+        view, file = self._wheel_board(
+            ctx.author, ctx.guild, text, PINK, wheel_image(0))
+        await ctx.send(view=view, file=file)

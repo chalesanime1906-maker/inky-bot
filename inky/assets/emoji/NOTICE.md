@@ -212,3 +212,11 @@ từ emoji gốc của họ đó (không tự vẽ hình mới, không unicode):
   glow squid 962545. Rương kho báu dùng lại yan19_chest.
 Ứng viên sai chủ thể/tiny/chữ (goldfish nền đen, catfish chữ,
 clownfish Minecraft...) đã loại khi image-check contact sheet.
+
+## Việc làm / vòng quay / đại gia yan31_* (24 icon)
+Microsoft Fluent Emoji 3D (MIT): Cup with straw, Motor scooter,
+Wrench, Studio microphone, Cooking, Artist palette, Bubble tea,
+Laptop, Ferris wheel, Trophy, 1st/2nd/3rd place medal, Money bag,
+Alarm clock, Calendar, Star, Sparkles, Party popper, Briefcase,
+Crescent moon, Fire, Check mark button, Counterclockwise arrows.
+Resize 128px, image-check qua contact sheet icon việc làm.

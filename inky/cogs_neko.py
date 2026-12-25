@@ -19,7 +19,8 @@ from discord.ext import commands
 
 from . import (cards, config, fishing_data, gacha_data,
                neko_logic as nk, noi_tu, util)
-from .common import (BoardView, ack_interaction, board_kwargs,
+from .common import (BoardView, _btn_emoji, ack_interaction,
+                     board_kwargs,
                      casino_rows, casino_summary_embed,
                      casino_summary_view, embed, find_channel,
                      send_room_summary, text_board)
@@ -93,11 +94,11 @@ except Exception:
     pass
 try:
     from . import earn_data as _earn_data
-    EMOJI_FALLBACK.update({f"yan30_{n}": "" for n in _earn_data.ICONS})
+    EMOJI_FALLBACK.update({f"yan31_{n}": "" for n in _earn_data.ICONS})
 except Exception:
     pass
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
-_BULK_PREFIXES = ("yan28_", "yan29_", "yan30_")
+_BULK_PREFIXES = ("yan28_", "yan29_", "yan30_", "yan31_")
 BLUE = discord.Color.from_rgb(125, 211, 252)   # sky pastel
 PINK = discord.Color.from_rgb(244, 114, 182)   # sakura pastel
 
@@ -153,7 +154,7 @@ class Emoji:
                             sp["variant"], name)
             return (1, 0, 0, 0, name)
         todo = sorted(paths, key=priority)
-        print(f"[inky] Gắn nền {len(todo)} emoji yan28/29/30 "
+        print(f"[inky] Gắn nền {len(todo)} emoji yan28/29/30/31 "
               f"(đang có {len(self.app)} application emoji)...")
         done = 0
         for path in todo:
@@ -348,6 +349,97 @@ class TaiXiuView(BoardView):
             await interaction.response.send_modal(
                 BetModal(self.cog, room["_id"], choice))
         return callback
+
+
+class GoldTopButton(discord.ui.DynamicItem[discord.ui.Button],
+                    template=r"inky_goldtop:(?P<uid>[0-9]+):"
+                             r"(?P<action>prev|next|refresh|bal):"
+                             r"(?P<page>[0-9]+)"):
+    """Nút phân trang/làm mới/số dư bảng Đại gia Gold, persistent."""
+
+    def __init__(self, uid, action, page, label, emoji=None,
+                 disabled=False):
+        super().__init__(discord.ui.Button(
+            label=label, emoji=_btn_emoji(emoji),
+            style=discord.ButtonStyle.secondary,
+            custom_id=f"inky_goldtop:{uid}:{action}:{page}",
+            disabled=disabled))
+        self.uid, self.action, self.page = int(uid), action, int(page)
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["uid"]), match["action"],
+                   int(match["page"]), item.label)
+
+    async def callback(self, interaction):
+        cog = interaction.client.get_cog("Neko")
+        if cog:
+            await cog.goldtop_action(interaction, self.uid,
+                                     self.action, self.page)
+
+
+NEKO_DYNAMIC_ITEMS = (GoldTopButton,)
+
+
+def _podium_image(top3):
+    """Ảnh podium top3 PIL: avatar tròn + huy chương yan31_medal* +
+    tên/Gold. top3 = [(tên, gold, avatar_bytes|None)]."""
+    import io as _io
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new("RGB", (900, 500), (24, 28, 42))
+    d = ImageDraw.Draw(img)
+    def font(size):
+        try:
+            return ImageFont.truetype(
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                size)
+        except Exception:
+            return ImageFont.load_default()
+    order = [(1, 210, 150), (0, 450, 105), (2, 690, 185)]
+    colors = {0: (250, 204, 21), 1: (203, 213, 225),
+              2: (217, 119, 6)}
+    for rank, cx, top_y in order:
+        if rank >= len(top3):
+            continue
+        name, gold, avatar = top3[rank]
+        if avatar:
+            try:
+                av = Image.open(_io.BytesIO(avatar)).convert("RGBA")
+                av = av.resize((110, 110))
+                mask = Image.new("L", (110, 110), 0)
+                ImageDraw.Draw(mask).ellipse([0, 0, 110, 110],
+                                             fill=255)
+                img.paste(av, (cx - 55, top_y), mask)
+                d.ellipse([cx - 55, top_y, cx + 55, top_y + 110],
+                          outline=colors[rank], width=5)
+            except Exception:
+                d.ellipse([cx - 55, top_y, cx + 55, top_y + 110],
+                          fill=(35, 40, 58), outline=colors[rank],
+                          width=5)
+        else:
+            d.ellipse([cx - 55, top_y, cx + 55, top_y + 110],
+                      fill=(35, 40, 58), outline=colors[rank], width=5)
+            d.text((cx, top_y + 55), name[:1].upper(), font=font(44),
+                   anchor="mm", fill=colors[rank])
+        medal_path = _EMOJI_DIR / f"yan31_medal{rank + 1}.png"
+        if medal_path.exists():
+            medal = Image.open(medal_path).convert("RGBA")
+            medal.thumbnail((54, 54))
+            img.paste(medal, (cx + 28, top_y + 72), medal)
+        label = name if len(name) <= 16 else name[:15] + "…"
+        d.text((cx, top_y + 138), label, font=font(25),
+               anchor="mm", fill=(255, 255, 255))
+        d.text((cx, top_y + 168), f"{gold:,} Gold", font=font(23),
+               anchor="mm", fill=colors[rank])
+        box_top = top_y + 195
+        d.rounded_rectangle([cx - 105, box_top, cx + 105, 488], 14,
+                            fill=(35, 40, 58),
+                            outline=colors[rank], width=4)
+        d.text((cx, (box_top + 488) // 2), str(rank + 1),
+               font=font(52), anchor="mm", fill=colors[rank])
+    buf = _io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    return buf.getvalue()
 
 
 class Neko(commands.Cog):
@@ -559,20 +651,130 @@ class Neko(commands.Cog):
                 guild_id=ctx.guild.id,
                 exclude_ids=_actual_bot_ids(ctx, self))))
 
-    @commands.hybrid_command(name="goldtop", description="Bảng xếp hạng Gold")
+    def _gold_rows(self):
+        """Bảng Gold TOÀN CỤC (mọi server chung một kho user):
+        loại bot + record rác/ID không hợp lệ/số dư <= 0."""
+        bot_ids = set()
+        if getattr(self.bot, "user", None):
+            bot_ids.add(self.bot.user.id)
+        rows = []
+        for u in self.store.list_all("users"):
+            try:
+                uid = int(u["_id"])
+            except (TypeError, ValueError):
+                continue
+            gold = nk.gold_of(u)
+            if uid in bot_ids or gold <= 0 or uid < 10**15:
+                continue
+            rows.append((uid, gold))
+        rows.sort(key=lambda r: -r[1])
+        return rows
+
+    async def _resolve_name(self, uid, guild):
+        """Nickname server hiện tại > user toàn cục > fetch > rút gọn.
+        Không bao giờ hiện raw ID dài."""
+        if guild:
+            member = guild.get_member(uid)
+            if member:
+                return member.display_name, member
+        user = self.bot.get_user(uid)
+        if user:
+            return user.display_name, user
+        try:
+            user = await self.bot.fetch_user(uid)
+            return user.display_name, user
+        except Exception:
+            return f"Người chơi #{str(uid)[-4:]}", None
+
+    async def goldtop_view(self, member, guild=None, page=0):
+        rows = self._gold_rows()[:50]
+        pages = max(1, (len(rows) + 9) // 10)
+        page = max(0, min(page, pages - 1))
+        gold_em = self._gold(guild)
+        lines = [f"# {self.emoji.get('yan31_trophy', guild)} "
+                 f"Đại Gia Gold (toàn cục)"]
+        top3 = []
+        for uid, gold in rows[:3]:
+            name, obj = await self._resolve_name(uid, guild)
+            avatar = None
+            if obj is not None:
+                try:
+                    avatar = await obj.display_avatar.read()
+                except Exception:
+                    avatar = None
+            top3.append((name, gold, avatar))
+        chunk = rows[page * 10:(page + 1) * 10]
+        medals = ["yan31_medal1", "yan31_medal2", "yan31_medal3"]
+        for i, (uid, gold) in enumerate(chunk, page * 10 + 1):
+            name, _obj = await self._resolve_name(uid, guild)
+            mark = (self.emoji.get(medals[i - 1], guild)
+                    if i <= 3 else f"**{i}.**")
+            lines.append(f"{mark} **{name}** — **{gold:,}** {gold_em}")
+        if not rows:
+            lines.append("Chưa ai có Gold. Kiếm Gold bằng nối từ, "
+                         "`iywork`, `iyfish` nhé.")
+        own_gold = nk.gold_of(self._user(member.id))
+        own_rank = next((i for i, (uid, _g) in enumerate(rows, 1)
+                         if uid == member.id), None)
+        if own_rank:
+            lines.append(f"Bạn hạng **{own_rank}** • "
+                         f"**{own_gold:,}** {gold_em}")
+        else:
+            all_rows = self._gold_rows()
+            rank_all = next((i for i, (uid, _g)
+                             in enumerate(all_rows, 1)
+                             if uid == member.id), None)
+            lines.append(
+                f"Bạn hạng **{rank_all}** • **{own_gold:,}** {gold_em}"
+                if rank_all else
+                f"Bạn chưa có hạng • **{own_gold:,}** {gold_em}")
+        lines.append(f"Trang {page + 1}/{pages} • Top 50 toàn cục, "
+                     f"không tính bot.")
+        uid = member.id
+        rows_btn = [[
+            GoldTopButton(uid, "prev", page - 1, "Trước",
+                          disabled=page <= 0),
+            GoldTopButton(uid, "next", page + 1, "Sau",
+                          disabled=page >= pages - 1),
+            GoldTopButton(uid, "refresh", page, "Làm mới",
+                          self.emoji.get("yan31_refresh", guild)),
+            GoldTopButton(uid, "bal", page, "Số dư",
+                          self.emoji.get("yan31_bag", guild)),
+        ]]
+        view = BoardView(timeout=None).set_board(
+            text="\n".join(lines),
+            accent=discord.Color.from_rgb(250, 204, 21),
+            rows=rows_btn, image="podium.png" if top3 else None)
+        file = (discord.File(io.BytesIO(_podium_image(top3)),
+                             filename="podium.png") if top3 else None)
+        return view, file
+
+    async def goldtop_action(self, interaction, uid, action, page):
+        if action == "bal":
+            await ack_interaction(interaction, ephemeral=True)
+            user = self._user(interaction.user.id)
+            return await interaction.followup.send(
+                f"{self.emoji.get('yan31_bag', interaction.guild)} "
+                f"{interaction.user.mention} đang có "
+                f"**{nk.gold_of(user):,}** "
+                f"{self._gold(interaction.guild)}.", ephemeral=True)
+        await ack_interaction(interaction)
+        view, file = await self.goldtop_view(
+            interaction.user, interaction.guild, page)
+        await interaction.edit_original_response(
+            **board_kwargs(view, files=[file] if file else []))
+
+    @commands.hybrid_command(
+        name="goldtop",
+        description="Bảng xếp hạng Gold toàn cục, podium top 3")
     async def goldtop(self, ctx):
-        rows = sorted((u for u in self.store.list_all("users")
-                       if nk.gold_of(u) > 0),
-                      key=nk.gold_of, reverse=True)[:10]
-        lines = []
-        for i, u in enumerate(rows, 1):
-            member = ctx.guild.get_member(int(u["_id"]))
-            name = member.display_name if member else u["_id"]
-            lines.append(f"**{i}.** {name} — {nk.gold_of(u):,} "
-                         f"{self._gold(ctx.guild)}")
-        await ctx.send(embed=embed(
-            f"{self.emoji.get('yan5_trophy', ctx.guild)} Đại gia Gold",
-            "\n".join(lines) or "Chưa ai có Gold."))
+        if ctx.interaction:
+            await ctx.defer()
+        view, file = await self.goldtop_view(ctx.author, ctx.guild)
+        if file:
+            await ctx.send(view=view, file=file)
+        else:
+            await ctx.send(view=view)
 
     # -- Tài xỉu: phòng cược 20 nút, đếm ngược 45s ---------------------------
     def _active_casino_room(self, channel_id):

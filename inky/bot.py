@@ -20,7 +20,7 @@ from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
                          LixiView, LobbyView, MinesView,
                          SpyView, XuxiView)
 from .cogs_minigames import MINI_DYNAMIC_ITEMS, Minigames, XocDiaView
-from .cogs_neko import Neko, RankView, TaiXiuView
+from .cogs_neko import NEKO_DYNAMIC_ITEMS, Neko, RankView, TaiXiuView
 from .cogs_stats import Stats
 from .common import (CASINO_DYNAMIC_ITEMS, BoardView, InkyContext,
                      ack_interaction, board_kwargs)
@@ -304,7 +304,8 @@ class InkyBot(commands.Bot):
                                *BINGO_DYNAMIC_ITEMS,
                                *GACHA_DYNAMIC_ITEMS,
                                *PROFILE_DYNAMIC_ITEMS,
-                               *FISHING_DYNAMIC_ITEMS)
+                               *FISHING_DYNAMIC_ITEMS,
+                               *NEKO_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
