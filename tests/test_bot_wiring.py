@@ -1762,11 +1762,34 @@ def test_container_buttons_countdown_dice_outside_neko_style():
     from inky import games_logic as gl
     assert "yan26_hand" in EMOJI_FALLBACK
     assert _P("inky/assets/emoji/yan26_hand.png").exists()
+    # Nút Rút icon yan27_hit lá trắng tương phản trên xanh (thay
+    # yan18_cards bài hồng mờ); tiêu đề bàn vẫn yan18_cards.
+    assert "yan27_hit" in EMOJI_FALLBACK
+    assert _P("inky/assets/emoji/yan27_hit.png").exists()
+    # Bộ bài thật nguyên một bộ English pattern CC0: đủ 52 lá +
+    # mặt sau tím cùng style/kích thước, không thiếu/lẫn file.
+    for suit in "SHDC":
+        for rank in ("A", "2", "3", "4", "5", "6", "7", "8", "9",
+                     "10", "J", "Q", "K"):
+            im = _Im.open(_P(f"inky/assets/cards/{rank}{suit}.png"))
+            assert im.size == (230, 345), f"{rank}{suit}"
+    assert _Im.open(_P("inky/assets/cards/back.png")).size == (230, 345)
+    assert _P("inky/assets/cards/NOTICE.md").exists()
+    neko.emoji.app.update({"yan27_hit": "<:yan27_hit:1585611121740615027>",
+                           "yan18_cards": "<a:yan18_cards:1585611121740615018>"})
     game = gl.bj_new(1000, deck=["5♠", "9♥", "6♦", "7♣"])
     board, _file = games._bj_board(1, "Zi_K", game)
     bj_text = "\n".join(c.get("content", "")
                          for c in board.to_components()[0]["components"])
     assert "🂠" not in bj_text and "🎩" not in bj_text
+    # Payload: tiêu đề yan18_cards, nút Rút (xanh success) yan27_hit.
+    assert "<a:yan18_cards:1585611121740615018>" in bj_text
+    bj_btns = [c for c in board.to_components()[0]["components"]
+               if c["type"] == 1][0]["components"]
+    assert [b["label"] for b in bj_btns] == ["Rút", "Dằn", "Số dư"]
+    assert bj_btns[0]["style"] == 3  # success xanh lá
+    assert bj_btns[0]["emoji"]["name"] == "yan27_hit"
+    assert bj_btns[0]["emoji"]["id"] == 1585611121740615027
     # Bảng container: nút trong khung, không field đếm ngược
     room = {"deadline": _t.time() + 45, "bets": []}
     assert all("Đếm ngược" not in f.name

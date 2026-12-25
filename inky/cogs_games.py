@@ -1464,7 +1464,7 @@ class Games(commands.Cog):
             accent = PURPLE
         view = BlackjackView(
             self, owner, game, done=outcome is not None,
-            hit_emoji=self._bj_em("yan18_cards", guild),
+            hit_emoji=self._bj_em("yan27_hit", guild),
             stand_emoji=self._bj_em("yan26_hand", guild),
             bag_emoji=self._bj_em("yan12_bag", guild),
             vs_emoji=self._bj_em("yan22_vs", guild))
@@ -4207,7 +4207,8 @@ class BjAgainButton(discord.ui.DynamicItem[discord.ui.Button],
 
 class BlackjackView(BoardView):
     """Bàn Blackjack container: ảnh bàn bài + nút MỘT HÀNG emoji
-    custom (Rút bài xòe / Dằn bàn tay / Số dư túi; xong ván
+    custom (Rút lá Joker trắng yan27_hit tương phản trên xanh /
+    Dằn bàn tay / Số dư túi; xong ván
     Chơi lại VS / Số dư). Persistent: ván lưu store theo message_id,
     cog hẹn 60s tự Stand. Instance đăng ký lúc khởi động (owner=0)
     chỉ chứa Hit/Stand để không dispatch đôi nút DynamicItem."""

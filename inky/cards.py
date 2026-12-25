@@ -300,11 +300,13 @@ def render_bingo_card(card, drawn=(), win_line=None, player_name="",
 
 
 # -- Bàn Blackjack ---------------------------------------------------------
-# Phong cách riêng Inky: nỉ tím đậm viền hồng, lá bài vẽ thật bo góc,
+# Phong cách riêng Inky: nỉ tím đậm viền hồng, lá bài thật nguyên bộ
+# English pattern CC0 (assets/cards/, xem NOTICE.md) cùng style 52 lá
+# + mặt sau tím cùng bộ,
 # badge tổng [x+?] khi dealer úp, banner kết quả. Cảm hứng OwO ở độ
 # rõ lá/tổng/sửa tại chỗ, không copy embed/reaction/footer của OwO.
 _BJ_W, _BJ_H = 760, 632
-_BJ_CARD_W, _BJ_CARD_H = 124, 172
+_BJ_CARD_W, _BJ_CARD_H = 115, 172  # tỉ lệ 2:3 đúng lá bài thật
 _BJ_RED = (214, 40, 80)
 _BJ_BLACK = (43, 32, 64)
 _BJ_GOLD = (252, 211, 77)
@@ -381,7 +383,7 @@ def _suit_shape(d, cx, cy, r, suit, color, s=2):
                        (cx - r * 0.36, cy + r)], fill=color)
 
 
-def _bj_card(img, x, y, card, highlight=False, s=2):
+def _bj_card_drawn(img, x, y, card, highlight=False, s=2):
     """Một lá bài mặt ngửa: góc hạng+chất, pip/tranh JQK/A giữa."""
     d = ImageDraw.Draw(img, "RGBA")
     w, h = _BJ_CARD_W, _BJ_CARD_H
@@ -454,7 +456,7 @@ def _bj_card(img, x, y, card, highlight=False, s=2):
             _suit_shape(d, px, py, 7.6, suit, color, s)
 
 
-def _bj_card_back(img, x, y, highlight=False, s=2):
+def _bj_card_back_drawn(img, x, y, highlight=False, s=2):
     """Lá úp mặt sau hoa văn hồng/tím Inky, tim giữa."""
     w, h = _BJ_CARD_W, _BJ_CARD_H
     if highlight:
@@ -493,6 +495,64 @@ def _bj_card_back(img, x, y, highlight=False, s=2):
                              (x + w + 5) * s, (y + h + 5) * s],
                             radius=16 * s, outline=_BJ_GOLD + (200,),
                             width=4 * s)
+
+
+_BJ_CARDS_DIR = Path(__file__).parent / "assets" / "cards"
+_BJ_SUIT_FILE = {"♠": "S", "♥": "H", "♦": "D", "♣": "C"}
+
+
+@functools.lru_cache(maxsize=64)
+def _bj_card_asset(name, s=2):
+    """Ảnh lá bài thật nguyên bộ English pattern CC0 (52 lá + mặt
+    sau tím cùng bộ, assets/cards/<rank><suit>.png, back.png).
+    Thiếu/hỏng file -> None để rơi về lá vẽ PIL cũ."""
+    try:
+        im = Image.open(_BJ_CARDS_DIR / f"{name}.png").convert("RGBA")
+    except Exception:
+        return None
+    return im.resize((_BJ_CARD_W * s, _BJ_CARD_H * s), Image.LANCZOS)
+
+
+def _bj_paste_asset(img, x, y, asset, highlight=False, s=2):
+    """Dán ảnh lá thật: bóng đổ, mask bo góc (bỏ góc xanh của sheet
+    gốc), viền vàng phát sáng khi lá mới rút/lật."""
+    w, h = _BJ_CARD_W, _BJ_CARD_H
+    if highlight:
+        y -= 8
+    d = ImageDraw.Draw(img, "RGBA")
+    if highlight:
+        for grow, alpha in ((10, 60), (6, 90)):
+            d.rounded_rectangle(
+                [(x - grow) * s, (y - grow) * s,
+                 (x + w + grow) * s, (y + h + grow) * s],
+                radius=14 * s, outline=_BJ_GOLD + (alpha,), width=5 * s)
+    d.rounded_rectangle([(x + 3) * s, (y + 6) * s, (x + w + 3) * s,
+                         (y + h + 6) * s], radius=12 * s,
+                        fill=(10, 4, 20, 130))
+    mask = Image.new("L", asset.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, asset.width - 1, asset.height - 1], radius=7 * s,
+        fill=255)
+    img.paste(asset, (int(x * s), int(y * s)), mask)
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rounded_rectangle([x * s, y * s, (x + w) * s, (y + h) * s],
+                        radius=7 * s,
+                        outline=_BJ_GOLD if highlight else (203, 190, 220),
+                        width=(4 if highlight else 2) * s)
+
+
+def _bj_card(img, x, y, card, highlight=False, s=2):
+    asset = _bj_card_asset(f"{card[:-1]}{_BJ_SUIT_FILE.get(card[-1], '')}", s)
+    if asset is None:
+        return _bj_card_drawn(img, x, y, card, highlight, s)
+    _bj_paste_asset(img, x, y, asset, highlight, s)
+
+
+def _bj_card_back(img, x, y, highlight=False, s=2):
+    asset = _bj_card_asset("back", s)
+    if asset is None:
+        return _bj_card_back_drawn(img, x, y, highlight, s)
+    _bj_paste_asset(img, x, y, asset, highlight, s)
 
 
 def _bj_row(img, hand, y, hide_first=False, highlight_last=False, s=2):
@@ -551,10 +611,10 @@ def _render_bj_cached(dealer_key, player_key, name, reveal, outcome,
         d_total, _ = _bj_value(dealer)
         badge, fill = _bj_badge(dealer), (
             (190, 30, 55) if d_total > 21 else
-            (180, 130, 20) if d_total == 21 else (38, 20, 58))
+            (180, 130, 20) if d_total == 21 else (96, 48, 140))
     else:
         visible = dealer[1][:-1] if len(dealer) > 1 else "?"
-        badge, fill = f"{visible}+?", (38, 20, 58)
+        badge, fill = f"{visible}+?", (96, 48, 140)
     _bj_pill(d, 168, 48, badge, fill, s=s)
     _bj_row(img, dealer, 82, hide_first=not reveal,
             highlight_last=highlight == "dealer", s=s)
@@ -601,7 +661,7 @@ def _render_bj_cached(dealer_key, player_key, name, reveal, outcome,
     badge_x = ax + ar * 2 + 14 + _text_w(d, shown, name_font) / s + 16
     _bj_pill(d, min(badge_x, _BJ_W - 130), ay + ar, _bj_badge(player),
              (190, 30, 55) if p_total > 21 else
-             (180, 130, 20) if p_total == 21 else (38, 20, 58), s=s)
+             (180, 130, 20) if p_total == 21 else (96, 48, 140), s=s)
     _bj_row(img, player, 360, highlight_last=highlight == "player", s=s)
     # Banner dưới: đang chơi = luật trả gọn; xong = kết quả to rõ.
     d = ImageDraw.Draw(img, "RGBA")
@@ -622,7 +682,11 @@ def _render_bj_cached(dealer_key, player_key, name, reveal, outcome,
         _center_text(d, _BJ_W / 2 * s, 572 * s,
                      "Thắng x2  •  Blackjack x2.5  •  Hòa hoàn cược",
                      _font(26 * s, True), (216, 190, 230))
-    return _png(img.resize((_BJ_W, _BJ_H), Image.LANCZOS))
+    # Chốt nền tím đậm đặc: các lớp alpha (ellipse nỉ, bóng, sao)
+    # composite lên nền thay vì để PNG trong suốt bạc màu trên nền sáng.
+    flat = Image.new("RGBA", img.size, (24, 12, 38, 255))
+    flat.alpha_composite(img)
+    return _png(flat.convert("RGB").resize((_BJ_W, _BJ_H), Image.LANCZOS))
 
 
 def render_blackjack_table(dealer, player, player_name="", *,

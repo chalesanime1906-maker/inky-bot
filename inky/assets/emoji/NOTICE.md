@@ -190,3 +190,6 @@ Giữ nguyên artwork gốc, chỉ resize file lớn xuống tối đa 128px cho
 
 ## yan26_* — Blackjack (tải 2026-12-25, đã xem ảnh + size nút 32px)
 - `yan26_hand.png`: Fluent Emoji 3D "Hand with fingers splayed" của Microsoft (MIT, github.com/microsoft/fluentui-emoji), resize 128 — nút Dằn bài Blackjack. Loại bỏ: Palm down hand nhìn như tay quặp ở size nhỏ, Leftwards pushing hand dính tay áo tím.
+
+## yan27_* — Blackjack nút Rút (tải 2026-12-25, đã xem ảnh trên nền xanh Discord #248046 cỡ nút)
+- `yan27_hit.png`: Fluent Emoji 3D "Joker" của Microsoft (MIT, github.com/microsoft/fluentui-emoji commit 1ffb34c, assets/Joker/3D/joker_3d.png), crop sát + resize 128 — nút Rút Blackjack. Lá trắng viền rõ + hề nhiều màu tương phản cao trên nút xanh lá; thay `yan18_cards` bài hồng mờ trên xanh (tiêu đề bàn vẫn `yan18_cards`).
