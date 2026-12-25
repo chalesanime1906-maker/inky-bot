@@ -47,7 +47,8 @@ def test_bot_builds_with_all_commands():
     assert EXPECTED_COMMANDS <= names, EXPECTED_COMMANDS - names
     assert set(bot.cogs) == {"Moderation", "Community", "Stats",
                              "Neko", "Games", "Extra", "Minigames", "Earn",
-                             "Banker", "Bingo", "Gacha", "Profile", "Fishing", "Hunt"}
+                             "Banker", "Bingo", "Gacha", "Profile", "Fishing", "Hunt",
+                             "PetLife", "CopyGames"}
     assert not (REMOVED_COMMANDS & names)
     # Slash toàn cục: mọi server dùng được, không còn bản riêng guild (tránh trùng)
     import discord
@@ -1129,7 +1130,8 @@ def test_help_board_neko_style():
         "Săn thú 180 loài", "Chơi nối từ",
         "Vua Tiếng Việt",
         "Nối từ tiếng anh", "Kiếm Đô", "Game Bầu Cua", "Game Xù xi",
-        "Tính năng khác", "Thông tin BOT"]
+        "Tính năng khác", "Pet, kết hôn, shop",
+        "Bài, Wordle, Boss, Casino mới", "Thông tin BOT"]
     assert all(o.emoji is None and o.description for o in select.options)
     bodies = {k: help_category_embed(k).description
               for k, _l, _d, _b in HELP_CATEGORIES}
@@ -1147,6 +1149,8 @@ def test_help_board_neko_style():
         "baucua": "# 🔮 Game Bầu Cua",
         "xuxi": "# 🔮 Game Xù xi",
         "khac": "# 🔮 Tính năng khác",
+        "pet": "# 🔮 Pet, Kết Hôn & Shop",
+        "copygame": "# 🔮 Bài, Wordle, Boss & Casino Mới",
         "bot": "# 🔮 Thông tin BOT"}
     assert all("Hướng dẫn sử dụng BOT" not in b for b in bodies.values())
     assert "+300 $" in bodies["noitu"] and "1.600" in bodies["noitu"]
