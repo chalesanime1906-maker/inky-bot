@@ -246,3 +246,14 @@ mới rồng/phượng/kỳ lân thần). Sao biển từ emoji.gg 594957.
 Asset animation trứng/hộp quà/sao/pháo: Fluent Egg/Wrapped gift/
 Sparkles/Star/Party popper (MIT) trong assets/gacha/, ghép PIL
 rung/nứt phát sáng/reveal, không watermark.
+
+## Kết hôn yan32_* — nhẫn/quà đúng chủ thể (2026-12-25)
+Microsoft Fluent Emoji 3D (MIT, github.com/microsoft/fluentui-emoji):
+Ring, Rose, Chocolate bar, Teddy bear. Ba nhẫn cùng gốc Ring
+recolor theo vùng vòng/đá: `yan32_ring_silver` vòng bạc đá nhạt,
+`yan32_ring_gold` vòng vàng đá hổ phách, `yan32_ring_diamond`
+vòng bạch kim tím đá cyan + ghép sparkles `yan31_sparkles` hai góc.
+`yan32_rose/chocolate/teddy` resize 128. Image-check contact sheet
+64px + 20px trên nền tối: hình nhẫn/hoa/socola/gấu rõ, 3 bậc phân
+biệt màu. Thay icon sai chủ thể sparkles/crown/gem ở dòng nhẫn và
+party/tea/rabbit ở quà.

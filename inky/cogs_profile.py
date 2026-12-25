@@ -199,8 +199,10 @@ class Profile(commands.Cog):
                 f"**{pet_state.get('name') or ANIMAL[pet_state['slug']][0]}** "
                 f"Lv{cl.pet_level(pet_state.get('xp', 0))}")
         if marry:
+            ring_icon = cl.ITEMS.get(
+                marry.get("ring"), ("", 0, "yan32_ring_silver"))[2]
             life_line += (
-                f" • {self.em('yan5_heart', guild)} Đã cưới "
+                f" • {self.em(ring_icon, guild)} Đã cưới "
                 f"<@{marry['partner']}> {cl.marry_days(marry)} ngày")
         return (
             f"# {self.em('yan21_crown', guild)} {name}\n"

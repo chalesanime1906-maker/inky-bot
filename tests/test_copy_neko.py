@@ -127,6 +127,38 @@ def test_marry_gift_milestone_divorce():
     assert "iymarry" in text
 
 
+def test_ring_gift_emoji_dung_chu_the():
+    expect = {"nhan_bac": "yan32_ring_silver",
+              "nhan_vang": "yan32_ring_gold",
+              "nhan_kimcuong": "yan32_ring_diamond",
+              "hoa": "yan32_rose", "socola": "yan32_chocolate",
+              "gauteddy": "yan32_teddy"}
+    emoji_dir = Path(__file__).parent.parent / "inky/assets/emoji"
+    for key, icon in expect.items():
+        assert cl.ITEMS[key][2] == icon
+        assert (emoji_dir / f"{icon}.png").is_file()
+    cog, store = make(PetLife)
+    text = assert_board(cog.couple_view(MEMBER))
+    for bad in ("✨", "👑", "💎"):
+        assert bad not in text
+    ring_lines = [ln for ln in text.splitlines() if "Nhẫn" in ln]
+    assert len(ring_lines) == 3  # mỗi nhẫn một dòng, không wrap lẻ
+    assert "5,000 $" in ring_lines[0]
+    assert "25,000 $" in ring_lines[1]
+    assert "100,000 $" in ring_lines[2]
+    shop = text_of(cog.shop_view(MEMBER, page="vatpham2"))
+    for bad in ("✨", "👑", "💎"):
+        assert bad not in shop
+    assert sum("Nhẫn" in ln for ln in shop.splitlines()) == 3
+    user = store.user(7)
+    for key in expect:
+        cl.inv_add(user, key)
+    store.save_user(user)
+    inv = text_of(cog.inv_view(MEMBER))
+    for bad in ("✨", "👑", "💎"):
+        assert bad not in inv
+
+
 # -- Shop / kho ----------------------------------------------------------------
 def test_shop_buy_title_frame_item_limits():
     user = {"_id": "7", "gold": 10_000}

@@ -117,6 +117,12 @@ except Exception:
 _EMOJI_DIR = Path(__file__).parent / "assets" / "emoji"
 # Icon tiền/túi dùng khắp board: fallback tạm khi chưa attach,
 # custom gắn xong tự thay, không để trống cạnh số $.
+# Nhẫn/quà kết hôn yan32_*: emoji nhẫn thật 3 bậc + hoa/socola/
+# teddy; fallback rỗng (gắn ngay lúc load, không bulk) để dòng
+# nhẫn không lọt unicode ✨👑💎 sai chủ thể.
+EMOJI_FALLBACK.update({name: "" for name in (
+    "yan32_ring_silver", "yan32_ring_gold", "yan32_ring_diamond",
+    "yan32_rose", "yan32_chocolate", "yan32_teddy")})
 EMOJI_FALLBACK.update({"yan8_gold": "💸", "yan12_bag": "🎒",
                        "yan12_ticket": "🎟️"})
 _BULK_PREFIXES = ("yan28_", "yan29_", "yan30_", "yan31_")

@@ -334,12 +334,16 @@ class PetLife(commands.Cog):
         marry = cl.marry_state(user)
         uid = member.id
         if not marry:
+            ring_lines = "\n".join(
+                f"{self.em(cl.ITEMS[k][2], guild)} "
+                f"**{cl.ITEMS[k][0]}** {cl.ITEMS[k][1]:,} $"
+                for k in cl.RINGS)
             text = (f"# {self.em('yan5_heart', guild)} Kết hôn\n"
                     "Cầu hôn: `iymarry @người [nhan_bac/nhan_vang/"
-                    "nhan_kimcuong]` — nhẫn bạc 5,000 $, vàng "
-                    "25,000 $, kim cương 100,000 $.\n"
-                    "Người kia bấm Đồng ý mới trừ tiền nhẫn; "
-                    "tặng quà bằng `iygift hoa/socola/gauteddy`.")
+                    "nhan_kimcuong]`\n"
+                    f"{ring_lines}\n"
+                    "Đồng ý mới trừ tiền nhẫn; tặng quà "
+                    "`iygift hoa/socola/gauteddy`.")
             rows = [[self._btn(uid, "shop", "Shop nhẫn/quà", guild,
                                "yan20_shop",
                                style=discord.ButtonStyle.success)]]
@@ -347,7 +351,9 @@ class PetLife(commands.Cog):
                 text=text, accent=PINK, rows=rows)
         partner_id = int(marry["partner"])
         days = cl.marry_days(marry)
-        ring = cl.ITEMS.get(marry.get("ring"), ("Nhẫn",))[0]
+        ring_item = cl.ITEMS.get(marry.get("ring"),
+                                 ("Nhẫn", 0, "yan32_ring_silver"))
+        ring = (f"{self.em(ring_item[2], guild)} {ring_item[0]}")
         due = cl.marry_milestone_due(marry)
         lines = [
             f"# {self.em('yan5_heart', guild)} Cặp đôi",
@@ -359,7 +365,7 @@ class PetLife(commands.Cog):
         if note:
             lines.append(note)
         rows = [[
-            self._btn(uid, "gift", "Tặng hoa", guild, "yan31_party",
+            self._btn(uid, "gift", "Tặng hoa", guild, "yan32_rose",
                       arg="hoa", style=discord.ButtonStyle.success),
             self._btn(uid, "shop", "Shop quà", guild, "yan20_shop"),
             self._btn(uid, "milestone", "Nhận kỷ niệm", guild,
@@ -406,7 +412,9 @@ class PetLife(commands.Cog):
         arg = f"{ctx.author.id}_{nguoi.id}_{nhan}_{int(time.time())}"
         text = (f"# {self.em('yan5_heart', guild)} Cầu hôn\n"
                 f"{ctx.author.mention} cầu hôn {nguoi.mention} "
-                f"bằng **{cl.ITEMS[nhan][0]}**.\n"
+                f"bằng {self.em(cl.ITEMS[nhan][2], guild)} "
+                f"**{cl.ITEMS[nhan][0]}** "
+                f"({cl.ITEMS[nhan][1]:,} $).\n"
                 "Đồng ý thì hai người thành cặp đôi, tiền nhẫn "
                 "mới bị trừ. Hết hạn 5 phút.")
         rows = [[
@@ -472,7 +480,8 @@ class PetLife(commands.Cog):
                            "Mua ở `iyshop` mục Vật phẩm nhé.")
         marry["intimacy"] = int(marry.get("intimacy", 0)) \
             + cl.GIFTS[mon]
-        return True, (f"Tặng **{cl.ITEMS[mon][0]}** cho bạn đời: "
+        return True, (f"Tặng {self.em(cl.ITEMS[mon][2])} "
+                      f"**{cl.ITEMS[mon][0]}** cho bạn đời: "
                       f"+{cl.GIFTS[mon]} thân mật "
                       f"(tổng {marry['intimacy']}).")
 
@@ -1369,7 +1378,9 @@ class PetLife(commands.Cog):
             text = (f"# {self.em('yan21_confetti', guild)} "
                     f"Chúc mừng cưới!\n<@{proposer_id}> "
                     f"{self.em('yan5_heart', guild)} <@{target_id}> "
-                    f"đã thành cặp đôi với **{cl.ITEMS[ring][0]}**.\n"
+                    f"đã thành cặp đôi với "
+                    f"{self.em(cl.ITEMS[ring][2], guild)} "
+                    f"**{cl.ITEMS[ring][0]}**.\n"
                     "Tặng quà `iygift`, xem cặp đôi `iycouple`, "
                     "kỷ niệm 7 ngày nhận thưởng $.")
             return await interaction.edit_original_response(
