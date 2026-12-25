@@ -127,6 +127,25 @@ EMOJI_FALLBACK.update({name: "" for name in (
     # Tù và gọi boss: Fluent Postal horn đúng hình kèn/tù và,
     # thay yan31_fire lửa sai chủ thể; gắn ngay lúc load.
     "yan33_bosshorn")})
+# Cần/mồi/bẫy từng bậc yan34_*: icon riêng theo bậc (cần tre xanh,
+# carbon đen, vàng, pha lê, thần biển tím; mồi tôm/mật ong/thịt/
+# linh chi đúng chủ thể), gắn ngay lúc load; fallback unicode đúng
+# chủ thể trong lúc chờ attach.
+EMOJI_FALLBACK.update(
+    {r["emoji"]: "🎣" for r in fishing_data.RODS.values()})
+EMOJI_FALLBACK.update(
+    {b["emoji"]: "🦐" if "tom" in b["emoji"] else "🪱"
+     for b in fishing_data.BAITS.values()})
+try:
+    EMOJI_FALLBACK.update(
+        {t["emoji"]: "🪤" for t in _hunt_data.TRAPS.values()})
+    EMOJI_FALLBACK.update(
+        {b["emoji"]: {"la_thom": "🍃", "mat_ong": "🍯",
+                      "thit_tuoi": "🥩",
+                      "linh_chi": "🍄"}[k]
+         for k, b in _hunt_data.BAITS.items()})
+except Exception:
+    pass
 EMOJI_FALLBACK.update({"yan8_gold": "💸", "yan12_bag": "🎒",
                        "yan12_ticket": "🎟️"})
 _BULK_PREFIXES = ("yan28_", "yan29_", "yan30_", "yan31_")
@@ -1414,17 +1433,30 @@ class Neko(commands.Cog):
         if not syllable or " " in syllable \
                 or not syllable.replace("-", "").isalpha():
             return None, None, "syntax"
-        word = noi_tu.suggest(syllable)
-        if not word:
-            return None, None, "noword"
         today = today or datetime.now(util.TZ).date().isoformat()
         user = self._user(uid)
         state = user.get("goiy")
         if not isinstance(state, dict) or state.get("date") != today:
-            state = {"date": today, "count": 0}
+            state = {"date": today, "count": 0, "seen": {}}
+        seen_map = state.get("seen")
+        if not isinstance(seen_map, dict):
+            seen_map = {}
+        seen = [w for w in seen_map.get(syllable, [])
+                if isinstance(w, str)]
+        # Ưu tiên từ chưa gợi ý hôm nay cho cùng người + âm; hết
+        # từ mới mới cho lặp lại từ cũ.
+        word = noi_tu.suggest(syllable, used=set(seen))
+        if not word and seen:
+            word = noi_tu.suggest(syllable)
+        if not word:
+            return None, None, "noword"
         if int(state.get("count", 0)) >= self.GOIY_DAILY_LIMIT:
             return None, 0, "limit"
         state["count"] = int(state.get("count", 0)) + 1
+        if word not in seen:
+            seen.append(word)
+        seen_map[syllable] = seen[-50:]
+        state["seen"] = seen_map
         user["goiy"] = state
         self._save(user)
         return word, self.GOIY_DAILY_LIMIT - state["count"], None

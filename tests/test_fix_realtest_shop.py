@@ -351,7 +351,12 @@ def test_fish_hunt_shop_sections_and_work_grid():
     assert values[0].startswith("rod:") and "bait:moi_thuong" in values
     assert values[-1] == "free:"
     for opt in selects[0].options:
-        assert "$" in opt.description and len(opt.description) <= 100
+        # Giá một lần: chưa có hiện giá, đang dùng/đã có hiện
+        # trạng thái thay giá, không lặp '2,000 $ • 2,000 $'.
+        assert opt.description.count("$") <= 1
+        assert ("$" in opt.description or "đang dùng" in
+                opt.description or "đã có" in opt.description)
+        assert len(opt.description) <= 100
     assert labels_of(view) == ["Về board câu"]
 
     hunt, _s, _b = make(Hunt)
@@ -365,7 +370,10 @@ def test_fish_hunt_shop_sections_and_work_grid():
     assert values[0].startswith("trap:") and "bait:la_thom" in values
     assert values[-1] == "free:"
     for opt in selects[0].options:
-        assert "$" in opt.description and len(opt.description) <= 100
+        assert opt.description.count("$") <= 1
+        assert ("$" in opt.description or "đang dùng" in
+                opt.description or "đã có" in opt.description)
+        assert len(opt.description) <= 100
     assert labels_of(view) == ["Về board săn"]
 
     earn, _s, _b = make(Earn)

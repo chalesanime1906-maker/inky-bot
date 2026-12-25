@@ -145,7 +145,9 @@ class Fishing(commands.Cog):
             f"Cấp **{level}** • Album "
             f"**{len(data['collection'])}/320** • Túi "
             f"**{len(data['bag_items'])}/{fd.BAG_MAX}**",
-            f"{rod['label']} • {bait['label']} x{bait_qty} • "
+            f"{self.em(rod['emoji'], guild)} {rod['label']} • "
+            f"{self.em(bait['emoji'], guild)} {bait['label']} "
+            f"x{bait_qty} • "
             f"**{nk.gold_of(user):,} $** {self.gold(guild)}",
             f"Pity Siêu hiếm+ còn "
             f"**{max(0, fd.PITY_RARE - data['pity_rare'])}** lần • "
@@ -394,31 +396,34 @@ class Fishing(commands.Cog):
             state = ("đang dùng" if data["rod"] == key else
                      "đã có" if key in data["rods"] else
                      f"{rod['price']:,} $")
-            lines.append(f"{self.em('yan28_ui_rod', guild)} "
+            lines.append(f"{self.em(rod['emoji'], guild)} "
                          f"**{rod['label']}** — {state} • hiếm "
                          f"x{rod['rare']} • chờ {rod['cd']}s")
-            desc = (f"{state} • {rod['price']:,} $ • hiếm "
-                    f"x{rod['rare']} • chờ {rod['cd']}s")
+            # Giá chỉ một lần: chưa có thì state đã là giá, đã có/
+            # đang dùng thì state là trạng thái, không lặp giá.
+            desc = (f"{state} • hiếm x{rod['rare']} • "
+                    f"chờ {rod['cd']}s")
             options.append(discord.SelectOption(
                 label=rod["label"][:100], value=f"rod:{key}",
-                emoji=_btn_emoji(self.em("yan28_ui_rod", guild)),
+                emoji=_btn_emoji(self.em(rod["emoji"], guild)),
                 description=f"Cần câu • {desc}"[:100]))
         lines.append("**Mồi câu** — mua x10, dùng luôn:")
         for key, bait in fd.BAITS.items():
             qty = int(data["baits"].get(key, 0))
-            lines.append(f"{self.em('yan28_ui_bait', guild)} "
+            lines.append(f"{self.em(bait['emoji'], guild)} "
                          f"**{bait['label']}** x{qty} — "
                          f"{bait['price']} $/cái • hiếm x{bait['rare']}")
             options.append(discord.SelectOption(
                 label=f"{bait['label']} x10"[:100],
                 value=f"bait:{key}",
-                emoji=_btn_emoji(self.em("yan28_ui_bait", guild)),
+                emoji=_btn_emoji(self.em(bait["emoji"], guild)),
                 description=f"Mồi câu • {bait['price'] * 10:,} $ "
                             f"• kho x{qty} • hiếm x{bait['rare']}"
                             [:100]))
         options.append(discord.SelectOption(
             label="Mồi miễn phí", value="free:",
-            emoji=_btn_emoji(self.em("yan28_ui_bait", guild)),
+            emoji=_btn_emoji(self.em(
+                fd.BAITS[fd.FREE_BAIT]["emoji"], guild)),
             description=f"Mồi câu • 0 $ • nhận "
                         f"{fd.FREE_BAIT_QTY} mồi thường, hồi "
                         f"{fd.FREE_BAIT_CD // 3600} giờ"[:100]))
@@ -446,7 +451,7 @@ class Fishing(commands.Cog):
             owned = key in data["rods"]
             using = data["rod"] == key
             price = 0 if owned else rod["price"]
-            lines = [f"# {self.em('yan28_ui_rod', guild)} "
+            lines = [f"# {self.em(rod['emoji'], guild)} "
                      f"{rod['label']}",
                      f"Giá **{price:,} $** {self.gold(guild)} • "
                      f"số dư **{balance:,} $**"
@@ -458,14 +463,14 @@ class Fishing(commands.Cog):
                      "Dùng cần này" if owned else
                      f"Mua ngay • {price:,} $")
             main = self._btn(uid, "buyrod", label, guild,
-                             "yan28_ui_rod", arg=key,
+                             rod["emoji"], arg=key,
                              style=discord.ButtonStyle.success,
                              disabled=using or balance < price)
         elif kind == "bait":
             bait = fd.BAITS[key]
             price = bait["price"] * 10
             qty = int(data["baits"].get(key, 0))
-            lines = [f"# {self.em('yan28_ui_bait', guild)} "
+            lines = [f"# {self.em(bait['emoji'], guild)} "
                      f"{bait['label']} x10",
                      f"Giá **{price:,} $** {self.gold(guild)} • "
                      f"số dư **{balance:,} $** • kho x{qty}",
@@ -473,17 +478,17 @@ class Fishing(commands.Cog):
                      "Mua xong dùng luôn."]
             main = self._btn(uid, "buybait",
                              f"Mua ngay • {price:,} $", guild,
-                             "yan28_ui_bait", arg=key,
+                             bait["emoji"], arg=key,
                              style=discord.ButtonStyle.success,
                              disabled=balance < price)
         else:
             price = 0
-            lines = [f"# {self.em('yan28_ui_bait', guild)} "
+            lines = [f"# {self.em(fd.BAITS[fd.FREE_BAIT]['emoji'], guild)} "
                      "Mồi miễn phí",
                      f"Nhận **{fd.FREE_BAIT_QTY} mồi thường** • "
                      f"0 $ • hồi {fd.FREE_BAIT_CD // 3600} giờ/lần"]
             main = self._btn(uid, "freebaitshop", "Nhận mồi", guild,
-                             "yan28_ui_bait",
+                             fd.BAITS[fd.FREE_BAIT]["emoji"],
                              style=discord.ButtonStyle.success)
         if price and balance < price:
             lines.append(f"Thiếu **{price - balance:,} $** nữa mới "

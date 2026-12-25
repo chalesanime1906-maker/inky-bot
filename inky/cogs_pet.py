@@ -198,7 +198,9 @@ class PetLife(commands.Cog):
             img.paste(animal, (380 - animal.width // 2,
                                215 - animal.height // 2), animal)
         display = pet.get("name") or name
-        _pill(d, 380, 418, f"{display} • Lv{level} [{rarity}]",
+        _pill(d, 380, 418,
+              f"{display} • Lv{level} • XP "
+              f"{int(pet.get('xp', 0)) % 100}/100 [{rarity}]",
               (255, 255, 255), size=36)
         # Thanh chip màu riêng từng chỉ số + % trong thẻ, thay ô
         # unicode 🟩⬛ trên board: No cam, Vui hồng, Khỏe xanh.
@@ -241,7 +243,8 @@ class PetLife(commands.Cog):
                 cur = pet.get("name") or ANIMAL[pet["slug"]][0]
                 text = (f"# {self.em('yan24_cage', guild)} Đổi pet\n"
                         f"Đang nuôi **{cur}** "
-                        f"Lv{cl.pet_level(pet.get('xp', 0))}. "
+                        f"Lv{cl.pet_level(pet.get('xp', 0))} • XP "
+                        f"{int(pet.get('xp', 0)) % 100}/100. "
                         "Mỗi loài giữ riêng tên/XP/No/Vui/Khỏe/"
                         "thắng-thua, đổi qua lại không mất stats.")
             else:
@@ -264,6 +267,7 @@ class PetLife(commands.Cog):
                     if saved:
                         desc = (f"Bậc {rarity} • đã nuôi "
                                 f"Lv{cl.pet_level(saved.get('xp', 0))} "
+                                f"XP {int(saved.get('xp', 0)) % 100}/100 "
                                 f"• thắng {saved.get('wins', 0)}/"
                                 f"thua {saved.get('losses', 0)}")
                         if pet and pet["slug"] == slug:
@@ -299,7 +303,8 @@ class PetLife(commands.Cog):
         display = pet.get("name") or name
         lines = [
             f"# {self.em('yan24_cage', guild)} {display} "
-            f"[{rarity}] Lv{level}",
+            f"[{rarity}] Lv{level} • XP "
+            f"{int(pet.get('xp', 0)) % 100}/100",
             f"Sức mạnh **{power}** • {cl.RARITY_SKILL[rarity]} • "
             f"{evo_label}",
             f"{self.em('yan20_carot', guild)} No "

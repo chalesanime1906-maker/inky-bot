@@ -148,7 +148,9 @@ class Hunt(commands.Cog):
             f"Cấp **{level}** • Album "
             f"**{len(data['collection'])}/180** • Đã bắt "
             f"**{data['caught']}** con",
-            f"{trap['label']} • {bait['label']} x{bait_qty} • "
+            f"{self.em(trap['emoji'], guild)} {trap['label']} • "
+            f"{self.em(bait['emoji'], guild)} {bait['label']} "
+            f"x{bait_qty} • "
             f"**{nk.gold_of(user):,} $** {self.gold(guild)}",
             (f"Hồi chiêu, mở lại <t:{int(time.time() + left)}:R> • "
              if left > 0 else "Sẵn sàng đi săn • ")
@@ -393,31 +395,33 @@ class Hunt(commands.Cog):
             state = ("đang dùng" if data["trap"] == key else
                      "đã có" if key in data["traps"] else
                      f"{trap['price']:,} $")
-            lines.append(f"{self.em('yan29_ui_trap', guild)} "
+            lines.append(f"{self.em(trap['emoji'], guild)} "
                          f"**{trap['label']}** — {state} • bắt "
                          f"+{trap['catch']}% • hiếm x{trap['rare']}")
-            desc = (f"{state} • {trap['price']:,} $ • bắt "
-                    f"+{trap['catch']}% • hiếm x{trap['rare']}")
+            # Giá một lần: chưa có state đã là giá.
+            desc = (f"{state} • bắt +{trap['catch']}% • "
+                    f"hiếm x{trap['rare']}")
             options.append(discord.SelectOption(
                 label=trap["label"][:100], value=f"trap:{key}",
-                emoji=_btn_emoji(self.em("yan29_ui_trap", guild)),
+                emoji=_btn_emoji(self.em(trap["emoji"], guild)),
                 description=f"Bẫy săn • {desc}"[:100]))
         lines.append("**Mồi săn** — mua x10, dùng luôn:")
         for key, bait in hd.BAITS.items():
             qty = int(data["baits"].get(key, 0))
-            lines.append(f"{self.em('yan29_ui_bait', guild)} "
+            lines.append(f"{self.em(bait['emoji'], guild)} "
                          f"**{bait['label']}** x{qty} — "
                          f"{bait['price']} $/cái • hiếm x{bait['rare']}")
             options.append(discord.SelectOption(
                 label=f"{bait['label']} x10"[:100],
                 value=f"bait:{key}",
-                emoji=_btn_emoji(self.em("yan29_ui_bait", guild)),
+                emoji=_btn_emoji(self.em(bait["emoji"], guild)),
                 description=f"Mồi săn • {bait['price'] * 10:,} $ "
                             f"• kho x{qty} • hiếm x{bait['rare']}"
                             [:100]))
         options.append(discord.SelectOption(
             label="Mồi miễn phí", value="free:",
-            emoji=_btn_emoji(self.em("yan29_ui_bait", guild)),
+            emoji=_btn_emoji(self.em(
+                hd.BAITS[hd.FREE_BAIT]["emoji"], guild)),
             description=f"Mồi săn • 0 $ • nhận "
                         f"{hd.FREE_BAIT_QTY} lá thơm, hồi "
                         f"{hd.FREE_BAIT_CD // 3600} giờ"[:100]))
@@ -445,7 +449,7 @@ class Hunt(commands.Cog):
             owned = key in data["traps"]
             using = data["trap"] == key
             price = 0 if owned else trap["price"]
-            lines = [f"# {self.em('yan29_ui_trap', guild)} "
+            lines = [f"# {self.em(trap['emoji'], guild)} "
                      f"{trap['label']}",
                      f"Giá **{price:,} $** {self.gold(guild)} • "
                      f"số dư **{balance:,} $**"
@@ -457,14 +461,14 @@ class Hunt(commands.Cog):
                      "Dùng bẫy này" if owned else
                      f"Mua ngay • {price:,} $")
             main = self._btn(uid, "buytrap", label, guild,
-                             "yan29_ui_trap", arg=key,
+                             trap["emoji"], arg=key,
                              style=discord.ButtonStyle.success,
                              disabled=using or balance < price)
         elif kind == "bait":
             bait = hd.BAITS[key]
             price = bait["price"] * 10
             qty = int(data["baits"].get(key, 0))
-            lines = [f"# {self.em('yan29_ui_bait', guild)} "
+            lines = [f"# {self.em(bait['emoji'], guild)} "
                      f"{bait['label']} x10",
                      f"Giá **{price:,} $** {self.gold(guild)} • "
                      f"số dư **{balance:,} $** • kho x{qty}",
@@ -472,17 +476,17 @@ class Hunt(commands.Cog):
                      "Mua xong dùng luôn."]
             main = self._btn(uid, "buybait",
                              f"Mua ngay • {price:,} $", guild,
-                             "yan29_ui_bait", arg=key,
+                             bait["emoji"], arg=key,
                              style=discord.ButtonStyle.success,
                              disabled=balance < price)
         else:
             price = 0
-            lines = [f"# {self.em('yan29_ui_bait', guild)} "
+            lines = [f"# {self.em(hd.BAITS[hd.FREE_BAIT]['emoji'], guild)} "
                      "Mồi miễn phí",
                      f"Nhận **{hd.FREE_BAIT_QTY} lá thơm** • 0 $ • "
                      f"hồi {hd.FREE_BAIT_CD // 3600} giờ/lần"]
             main = self._btn(uid, "freebaitshop", "Nhận mồi", guild,
-                             "yan29_ui_bait",
+                             hd.BAITS[hd.FREE_BAIT]["emoji"],
                              style=discord.ButtonStyle.success)
         if price and balance < price:
             lines.append(f"Thiếu **{price - balance:,} $** nữa mới "

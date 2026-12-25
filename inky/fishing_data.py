@@ -168,31 +168,31 @@ for _key, _sp in SPECIES.items():
         FAMILY_FALLBACK.setdefault(_sp["family"], _sp["emoji"])
 
 RODS = {
-    "tre": {"label": "Cần tre", "price": 0, "rare": 1.0, "cd": 30,
+    "tre": {"label": "Cần tre", "emoji": "yan34_rod_tre", "price": 0, "rare": 1.0, "cd": 30,
             "desc": "Cần khởi đầu miễn phí, ai cũng câu được."},
-    "go": {"label": "Cần gỗ lim", "price": 2000, "rare": 1.5, "cd": 26,
+    "go": {"label": "Cần gỗ lim", "emoji": "yan34_rod_go", "price": 2000, "rare": 1.5, "cd": 26,
            "desc": "Cá hiếm dễ cắn hơn x1.5, chờ ngắn hơn."},
-    "carbon": {"label": "Cần carbon", "price": 10000, "rare": 2.2,
+    "carbon": {"label": "Cần carbon", "emoji": "yan34_rod_carbon", "price": 10000, "rare": 2.2,
                "cd": 20, "desc": "Nhẹ và nhạy: cá hiếm x2.2."},
-    "vang": {"label": "Cần vàng", "price": 50000, "rare": 3.5, "cd": 15,
+    "vang": {"label": "Cần vàng", "emoji": "yan34_rod_vang", "price": 50000, "rare": 3.5, "cd": 15,
              "desc": "Cần xịn cho biển sâu: cá hiếm x3.5."},
-    "pha_le": {"label": "Cần pha lê", "price": 150000, "rare": 5.0,
+    "pha_le": {"label": "Cần pha lê", "emoji": "yan34_rod_pha_le", "price": 150000, "rare": 5.0,
                "cd": 12, "desc": "Lấp lánh dưới trăng: cá hiếm x5."},
-    "than_bien": {"label": "Cần thần biển", "price": 500000, "rare": 8.0,
+    "than_bien": {"label": "Cần thần biển", "emoji": "yan34_rod_than_bien", "price": 500000, "rare": 8.0,
                   "cd": 8, "desc": "Huyền thoại của đảo sương: cá hiếm x8."},
 }
 
 BAITS = {
-    "moi_thuong": {"label": "Mồi thường", "price": 5, "rare": 1.0,
+    "moi_thuong": {"label": "Mồi thường", "emoji": "yan34_bait_moi_thuong", "price": 5, "rare": 1.0,
                    "shiny": 1.0, "desc": "Rẻ, hợp tập câu ao làng."},
-    "moi_giun": {"label": "Mồi giun đất", "price": 15, "rare": 1.4,
+    "moi_giun": {"label": "Mồi giun đất", "emoji": "yan34_bait_moi_giun", "price": 15, "rare": 1.4,
                  "shiny": 1.2, "desc": "Cá sông mê mùi giun: hiếm x1.4."},
-    "moi_tom": {"label": "Mồi tôm tươi", "price": 40, "rare": 2.0,
+    "moi_tom": {"label": "Mồi tôm tươi", "emoji": "yan34_bait_moi_tom", "price": 40, "rare": 2.0,
                 "shiny": 1.6, "desc": "Cá biển khó cưỡng: hiếm x2."},
-    "moi_phat_sang": {"label": "Mồi phát sáng", "price": 120,
+    "moi_phat_sang": {"label": "Mồi phát sáng", "emoji": "yan34_bait_moi_phat_sang", "price": 120,
                       "rare": 3.2, "shiny": 3.0,
                       "desc": "Sáng dưới biển sâu: hiếm x3.2, shiny x3."},
-    "moi_than": {"label": "Mồi thần thoại", "price": 400, "rare": 5.0,
+    "moi_than": {"label": "Mồi thần thoại", "emoji": "yan34_bait_moi_than", "price": 400, "rare": 5.0,
                  "shiny": 5.0, "desc": "Thơm mùi sương đảo: hiếm x5."},
 }
 FREE_BAIT = "moi_thuong"

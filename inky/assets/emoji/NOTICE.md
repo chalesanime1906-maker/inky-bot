@@ -263,3 +263,16 @@ Microsoft Fluent Emoji 3D (MIT, github.com/microsoft/fluentui-emoji):
 Postal horn, resize 128 — icon `yan33_bosshorn` tù và/kèn vàng đúng
 hình, thay `yan31_fire` lửa sai chủ thể ở shop/tab Boss/nút mua.
 Image-check: kèn vòng vàng tua hồng rõ ở 64px/20px.
+
+## Cần/mồi/bẫy từng bậc yan34_* (2026-12-25)
+Recolor từ icon gốc sẵn có: cần `yan28_ui_rod` chỉ đổi màu vòng
+cần (tre xanh, gỗ lim nâu đậm, carbon đen, vàng, pha lê cyan,
+thần biển tím + sparkles), bẫy `yan29_ui_trap` đổi màu giỏ (gỗ,
+sắt xám, thép slate, vàng, pha lê cyan + sparkles), mồi giun
+`yan28_ui_bait` đổi màu (thường hồng, giun đất nâu, phát sáng
+cyan + sparkles, thần thoại tím + sparkles), lá thơm giữ nguyên.
+Đúng chủ thể tải Microsoft Fluent Emoji 3D (MIT): Shrimp ->
+`yan34_bait_moi_tom`, Honey pot -> `yan34_hbait_mat_ong`,
+Cut of meat -> `yan34_hbait_thit_tuoi`, Mushroom recolor hồng tím
++ sparkles -> `yan34_hbait_linh_chi`. Image-check contact sheet
+64px nền tối: 20 icon phân biệt rõ từng bậc/món.

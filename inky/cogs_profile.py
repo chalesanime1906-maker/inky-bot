@@ -480,8 +480,8 @@ class Profile(commands.Cog):
             f"**{self.em('yan20_sprout', guild)} Nông trại**\n"
             f"Đang trồng **{len(plots)}/{int(farm.get('land', 3))}** "
             f"ô • Sẵn sàng thu **{ready}** cây"
-            + (f" {self.em('yan31_sparkles', guild)}"
-               if ready and self.em('yan31_sparkles', guild)
+            + (f" {self.em('yan20_ripe', guild)}"
+               if ready and self.em('yan20_ripe', guild)
                .startswith("<") else "")
             + f"\n**{self.em('yan24_cage', guild)} Bộ sưu tập "
               f"động vật**\n"

@@ -318,8 +318,11 @@ def test_goiy_limit_5_per_day_errors_free_reset():
     # Lần 6 chặn, đếm persistent trong user doc.
     assert cog._goiy_use(7, "cá", today="2026-12-25") == \
         (None, 0, "limit")
-    assert store.user(7)["goiy"] == {"date": "2026-12-25",
-                                     "count": 5}
+    state = store.user(7)["goiy"]
+    assert state["date"] == "2026-12-25" and state["count"] == 5
+    # 5 lượt cùng âm cá: nhớ đủ 5 từ đã gợi ý, không lặp.
+    assert len(state["seen"]["cá"]) == 5
+    assert len(set(state["seen"]["cá"])) == 5
     # Người khác không chung lượt; qua ngày reset.
     assert cog._goiy_use(8, "cá", today="2026-12-25")[1] == 4
     assert cog._goiy_use(7, "cá", today="2026-12-26")[1] == 4
@@ -417,3 +420,116 @@ def test_profile_detail_dollar_order_no_unicode_bar():
     assert "$ **5,095**" not in detail
     for block in ("▓", "░", "✨"):
         assert block not in detail
+
+
+# -- Shop cá/săn: giá một lần + icon riêng từng bậc -------------------
+def test_fish_hunt_shop_price_once_distinct_icons():
+    from inky import fishing_data as fd
+    from inky import hunt_data as hd
+    app = {name: f"<:{name}:1>" for name in
+           [r["emoji"] for r in fd.RODS.values()]
+           + [b["emoji"] for b in fd.BAITS.values()]
+           + [t["emoji"] for t in hd.TRAPS.values()]
+           + [b["emoji"] for b in hd.BAITS.values()]}
+    # Asset yan34 đủ file cho mọi cần/mồi/bẫy.
+    from pathlib import Path
+    emoji_dir = Path("inky/assets/emoji")
+    for name in app:
+        assert (emoji_dir / f"{name}.png").is_file(), name
+
+    fish, _ = make(Fishing, emoji_app=app)
+    opts = selects_of(fish.shop_view(MEMBER))[0].options
+    descs = {o.value: o.description for o in opts}
+    # Giá lặp kiểu '2,000 $ • 2,000 $' đã hết: mỗi desc 1 lần $.
+    for value, desc in descs.items():
+        assert desc.count("$") <= 1, (value, desc)
+    assert descs["rod:go"].startswith("Cần câu • 2,000 $ • hiếm")
+    icons = {o.value: str(o.emoji) for o in opts}
+    rod_icons = [icons[f"rod:{k}"] for k in fd.RODS]
+    bait_icons = [icons[f"bait:{k}"] for k in fd.BAITS]
+    assert len(set(rod_icons)) == len(fd.RODS)
+    assert len(set(bait_icons)) == len(fd.BAITS)
+    assert icons["rod:vang"] == "<:yan34_rod_vang:1>"
+    assert icons["bait:moi_tom"] == "<:yan34_bait_moi_tom:1>"
+    # List + xác nhận dùng icon riêng của món.
+    assert "<:yan34_rod_carbon:1>" in text_of(fish.shop_view(MEMBER))
+    confirm = fish.shop_confirm_view(MEMBER, None, "rod", "vang")
+    assert "<:yan34_rod_vang:1>" in text_of(confirm)
+    assert str(buttons_of(confirm)[0].emoji) == \
+        "<:yan34_rod_vang:1>"
+
+    hunt, _ = make(Hunt, emoji_app=app)
+    opts = selects_of(hunt.shop_view(MEMBER))[0].options
+    descs = {o.value: o.description for o in opts}
+    for value, desc in descs.items():
+        assert desc.count("$") <= 1, (value, desc)
+    assert descs["trap:sat"].startswith("Bẫy săn • 3,000 $ • bắt")
+    icons = {o.value: str(o.emoji) for o in opts}
+    trap_icons = [icons[f"trap:{k}"] for k in hd.TRAPS]
+    hbait_icons = [icons[f"bait:{k}"] for k in hd.BAITS]
+    assert len(set(trap_icons)) == len(hd.TRAPS)
+    assert len(set(hbait_icons)) == len(hd.BAITS)
+    assert icons["bait:mat_ong"] == "<:yan34_hbait_mat_ong:1>"
+    assert "<:yan34_trap_pha_le:1>" in text_of(hunt.shop_view(MEMBER))
+    confirm = hunt.shop_confirm_view(MEMBER, None, "bait", "linh_chi")
+    assert "<:yan34_hbait_linh_chi:1>" in text_of(confirm)
+
+
+# -- Goiy cùng người/âm/ngày không lặp từ ------------------------------
+def test_goiy_same_syllable_no_repeat_words():
+    cog, store = make(Neko)
+    words = []
+    for _ in range(3):
+        word, left, error = cog._goiy_use(7, "cá",
+                                           today="2026-12-25")
+        assert error is None and word
+        words.append(word)
+    # 3 lượt cùng âm cá ra 3 từ khác nhau, vẫn trừ đủ 3 lượt.
+    assert len(set(words)) == 3, words
+    assert left == 2
+    assert store.user(7)["goiy"]["seen"]["cá"] == words
+    # Âm khác không bị seen của âm cá chặn; người khác riêng seen.
+    word2, _l, error = cog._goiy_use(7, "bánh", today="2026-12-25")
+    assert error is None and word2.startswith("bánh")
+    word3, _l, error = cog._goiy_use(8, "cá", today="2026-12-25")
+    assert error is None and word3
+    # Qua ngày seen reset theo state mới.
+    cog._goiy_use(7, "cá", today="2026-12-26")
+    assert len(store.user(7)["goiy"]["seen"]["cá"]) == 1
+
+
+# -- iyme Chi tiết nông trại chín: icon cây chín, không ✨ -------------
+def test_profile_detail_ripe_farm_no_sparkles():
+    import time
+    from inky.cogs_profile import Profile
+    cog, store = make(
+        Profile, emoji_app={"yan20_ripe": "<a:yan20_ripe:1>",
+                            "yan31_sparkles": "<:yan31_sparkles:2>"})
+    user = store.user(7)
+    user["farm"] = {"land": 3, "plots": [
+        {"crop": "lua", "ready": time.time() - 60}]}
+    store.save_user(user)
+    detail = cog.profile_text(MEMBER, guild=None)
+    assert "Sẵn sàng thu **1** cây" in detail
+    assert "<a:yan20_ripe:1>" in detail
+    assert "✨" not in detail
+    assert "yan31_sparkles" not in detail
+
+
+# -- Pet board/picker hiện XP số rõ ------------------------------------
+def test_pet_board_shows_xp_numbers():
+    cog, store = make(PetLife)
+    user = store.user(7)
+    user["gacha"] = {"collection": {"meo": 1}, "featured": "meo"}
+    user["pet"] = {"slug": "meo", "name": "Miu", "xp": 15,
+                   "hunger": 80, "happy": 80, "health": 100,
+                   "last_ts": 9999999999, "wins": 0, "losses": 0,
+                   "last_play": 0, "food_date": "", "food_claimed": 0}
+    store.save_user(user)
+    view, _file = cog.pet_view(MEMBER)
+    assert "Lv1 • XP 15/100" in text_of(view)
+    view, _file = cog.pet_view(MEMBER, picker=True)
+    assert "Lv1 • XP 15/100" in text_of(view)
+    descs = {o.value: o.description
+             for o in selects_of(view)[0].options}
+    assert "XP 15/100" in descs["meo"]
