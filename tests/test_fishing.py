@@ -734,3 +734,54 @@ def test_wait_recovery_expired_state_cleared():
     assert len(ids) == len(set(ids))
     assert all(len(i) <= 100 for i in ids)
     assert "Cá cắn câu" in text and "Giật cần!" in labels
+
+
+def test_fish_cards_attached_and_fallback_text():
+    # Làm lại giao diện: board chính/túi/album/shop/chờ cắn có thẻ
+    # ảnh đính kèm, chữ rút gọn; render lỗi thì rơi về chữ đầy đủ.
+    import time as _time
+    from types import SimpleNamespace
+    from inky import fish_image as fimg
+    cog = _fishing_cog()
+    member = SimpleNamespace(id=41, mention="<@41>")
+    user = cog._user(41)
+    data = gl.fish_of(user)
+    data["bag_items"] = [{"kind": "ca_chep", "cm": 40.0,
+                          "value": 90, "shiny": False}]
+    data["collection"] = {"ca_chep": 2}
+    cog._save(user)
+    for view in (cog.home_view(member), cog.bag_view(member),
+                 cog.album_view(member), cog.shop_view(member),
+                 cog.wait_view(member),
+                 cog._waiting_view(member, None,
+                                   {"token": "x"}, bite=True),
+                 cog._escaped_view(member, None)):
+        file = getattr(view, "fish_file", None)
+        assert file is not None and file.filename == "fish.jpg"
+        assert cog._files(view) == [file]
+        labels, ids, _text = _board_parts(view)
+        assert len(ids) == len(set(ids))
+        assert all(len(i) <= 100 for i in ids)
+    # Nút cũ board chính giữ nguyên nhãn/thứ tự sau khi thêm thẻ
+    labels, _ids, _t = _board_parts(cog.home_view(member))
+    assert labels[:4] == ["Câu ngay", "Đổi khu", "Túi cá", "Album"]
+    # Thẻ render nhanh + nhẹ (cache nền/sprite)
+    start = _time.time()
+    for _ in range(5):
+        raw = fimg.home_card(
+            "ao_lang", "Ao Làng", "Nước lặng", 3, 10, 2, 60,
+            "Cần tre", "yan35_rod_tre", "Mồi thường", 9, 5000,
+            12, 1, "", ["yan28_ca_chep"])
+    assert (_time.time() - start) / 5 < 0.35
+    assert 10_000 < len(raw) < 260_000
+    # Fallback: render vỡ -> board chữ đầy đủ, không file
+    orig = fimg.home_card
+    fimg.home_card = lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("boom"))
+    try:
+        view = cog.home_view(member)
+    finally:
+        fimg.home_card = orig
+    assert getattr(view, "fish_file", None) is None
+    _l, _i, text = _board_parts(view)
+    assert "Pity Siêu hiếm+" in text and "Album" in text

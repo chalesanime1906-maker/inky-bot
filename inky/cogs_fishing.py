@@ -5,6 +5,7 @@ người dùng chống bấm đôi. Sự kiện cá vàng theo kênh lưu store
 ``fish_events`` (hết hạn 10 phút, người câu đầu nhận bonus).
 """
 import asyncio
+import io
 import random
 import time
 import unicodedata
@@ -12,6 +13,7 @@ import unicodedata
 import discord
 from discord.ext import commands
 
+from . import fish_image as fimg
 from . import fishing_data as fd, games_logic as gl, neko_logic as nk
 from .common import BoardView, _btn_emoji, ack_interaction, board_kwargs
 
@@ -153,6 +155,40 @@ class Fishing(commands.Cog):
                           self.em(icon, guild) if icon else None,
                           arg, disabled)
 
+    # -- thẻ ảnh ---------------------------------------------------------
+    def _card(self, fn, *args, **kwargs):
+        """Render thẻ ảnh; lỗi/thiếu asset thì None -> board chữ
+        thuần như cũ, không bao giờ vỡ board vì ảnh."""
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            return None
+
+    def _board(self, lines, accent, rows, card=None, short=None):
+        """Board có thẻ ảnh: chữ rút gọn (tiêu đề + dòng phụ),
+        ảnh qua MediaGallery + file đính kèm gắn trên view để mọi
+        đường edit/send mang theo. Không thẻ: chữ đầy đủ như cũ."""
+        if card:
+            view = BoardView(timeout=None).set_board(
+                text="\n".join(short or lines[:2]), accent=accent,
+                rows=rows, image="fish.jpg")
+            view.fish_file = discord.File(io.BytesIO(card),
+                                          filename="fish.jpg")
+            return view
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=accent, rows=rows)
+
+    @staticmethod
+    def _files(view):
+        file = getattr(view, "fish_file", None)
+        return [file] if file else []
+
+    async def _send(self, ctx, view):
+        file = getattr(view, "fish_file", None)
+        if file:
+            return await ctx.send(view=view, file=file)
+        return await ctx.send(view=view)
+
     # -- board chính -----------------------------------------------------
     def home_view(self, member, guild=None, note=""):
         """Board chính gọn: tiêu đề + 3 dòng + nút icon. Cơ hội/EV/
@@ -207,10 +243,34 @@ class Fishing(commands.Cog):
              self._btn(uid, "more", "Thêm: nâng cấp, giải tuần",
                        guild, "yan28_ui_gem"),
              self._btn(uid, "wait", "Câu chờ cắn", guild,
-                       "yan28_ui_hook")],
+                       "yan28_ui_hook",
+                       style=discord.ButtonStyle.primary)],
         ]
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=BLUE, rows=rows)
+        reps = [fd.SPECIES[k]["emoji"]
+                for k in fd.zone_species(data["zone"])
+                if fd.SPECIES[k]["variant"] == 0][:3]
+        featured = data.get("featured")
+        if featured in fd.SPECIES:
+            reps = [fd.SPECIES[featured]["emoji"]] + reps[:2]
+        card = self._card(
+            fimg.home_card, data["zone"], zone["label"],
+            zone["desc"], level, len(data["collection"]),
+            len(data["bag_items"]), gl.fish_bag_max(data),
+            rod["label"], rod["emoji"], bait["label"], bait_qty,
+            nk.gold_of(user), max(0, fd.PITY_RARE - data["pity_rare"]),
+            data["combo"], title, reps)
+        short = [lines[0],
+                 f"{self.em(rod['emoji'], guild)} {rod['label']} • "
+                 f"{self.em(bait['emoji'], guild)} {bait['label']} "
+                 f"x{bait_qty}",
+                 f"Số dư **{nk.gold_of(user):,} $** "
+                 f"{self.gold(guild)} • Pity Siêu hiếm+ còn "
+                 f"**{max(0, fd.PITY_RARE - data['pity_rare'])}** "
+                 f"lần • Chuỗi x{data['combo']}"]
+        short += [note] if note else [
+            "Bấm **Câu ngay** để thả câu, **Câu chờ cắn** để "
+            "canh phao."]
+        return self._board(lines, BLUE, rows, card, short)
 
     def detail_view(self, member, guild=None):
         """Chi tiết ephemeral: cơ hội/EV/thời tiết/còn thiếu/hướng dẫn."""
@@ -378,8 +438,24 @@ class Fishing(commands.Cog):
              self._btn(uid, "release", "Thả cá lấy vảy ngọc", guild,
                        "yan28_ui_gem")],
         ]
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=TEAL, rows=rows)
+        cells = []
+        for item in items[:8]:
+            sp = fd.SPECIES[item["kind"]]
+            badge = ("SHINY" if item.get("shiny") else
+                     "Đột biến" if item.get("mutation") else
+                     "Đã khóa" if item["kind"] in data["locked"]
+                     else "")
+            cells.append({
+                "emoji": sp["emoji"], "name": sp["label"],
+                "sub": f"{item['cm']:.0f}cm • {item['value']:,} $",
+                "badge": badge})
+        card = self._card(fimg.bag_card, data["zone"], cells,
+                          total, int(data.get("scales", 0)),
+                          gl.fish_bag_max(data))
+        short = [lines[0], lines[-2] if note else lines[-1]]
+        if note:
+            short.append(note)
+        return self._board(lines, TEAL, rows, card, short)
 
     # -- tính năng mới: board phụ (không đụng nút/board cũ) -------------
     def _upgrade_effect(self, key, level):
@@ -720,8 +796,24 @@ class Fishing(commands.Cog):
                       disabled=page >= pages - 1),
             self._btn(uid, "home", "Về board câu", guild,
                       self._rod_icon(data))])
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=PURPLE, rows=rows)
+        cells = []
+        for k in chunk:
+            sp = fd.SPECIES[k]
+            got = int(data["collection"].get(k, 0))
+            cells.append({
+                "emoji": sp["emoji"], "name": sp["label"],
+                "sub": (f"{fd.RARITY_LABEL[sp['rarity']]} • "
+                        f"~{sp['sell']:,} $ • x{got}"
+                        if got else
+                        f"{fd.RARITY_LABEL[sp['rarity']]} • "
+                        f"~{sp['sell']:,} $ • chưa có"),
+                "dim": not got})
+        card = self._card(fimg.album_card, data["zone"],
+                          len(data["collection"]), cells,
+                          page + 1, pages)
+        short = [lines[0], f"Trang {page + 1}/{pages} — lọc bậc "
+                           "hoặc chọn cá trưng bày ở menu dưới."]
+        return self._board(lines, PURPLE, rows, card, short)
 
     def shop_view(self, member, guild=None, note=""):
         """Shop cần/mồi: list gọn để nhìn + 1 select kiểu help
@@ -780,8 +872,30 @@ class Fishing(commands.Cog):
                 [self._btn(uid, "home", "Về board câu", guild,
                            self._rod_icon(data),
                            style=discord.ButtonStyle.primary)]]
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=GOLD, rows=rows)
+        cells = []
+        for key, rod in fd.RODS.items():
+            price_text = f"{rod['price']:,} $" + (
+                f" + {rod['scales']} vảy" if rod.get("scales")
+                else "")
+            cells.append({
+                "emoji": rod["emoji"], "name": rod["label"],
+                "sub": ("đang dùng" if data["rod"] == key else
+                        "đã có" if key in data["rods"]
+                        else price_text),
+                "badge": "Đang dùng" if data["rod"] == key else ""})
+        card = self._card(fimg.shop_card, data["zone"],
+                          nk.gold_of(user), cells)
+        bait_line = " • ".join(
+            f"{b['label']} x{int(data['baits'].get(k, 0))}"
+            for k, b in fd.BAITS.items())
+        short = [lines[0],
+                 f"Số dư **{nk.gold_of(user):,} $** "
+                 f"{self.gold(guild)} — **Cần câu** xem trong "
+                 "thẻ trên, chọn món ở menu dưới để mua/dùng.",
+                 f"**Mồi câu** trong kho: {bait_line}"]
+        if note:
+            short.append(note)
+        return self._board(lines, GOLD, rows, card, short)
 
     def shop_confirm_view(self, member, guild, kind, key):
         """Xác nhận mua cần/mồi: giá + số dư, Mua ngay/Hủy.
@@ -979,12 +1093,14 @@ class Fishing(commands.Cog):
              self._btn(uid, "waittoggle",
                        "Tắt câu liên tục" if cont
                        else "Bật câu liên tục", guild,
-                       "yan28_ui_wave")],
+                       "yan28_ui_wave",
+                       style=discord.ButtonStyle.primary)],
             [self._btn(uid, "home", "Về board câu", guild,
                        "yan28_ui_wave")],
         ]
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=TEAL, rows=rows)
+        card = self._card(fimg.wait_card, data["zone"], "waiting",
+                          cont)
+        return self._board(lines, TEAL, rows, card, lines[:2])
 
     def _waiting_view(self, member, guild, state, bite=False,
                       note=""):
@@ -1015,9 +1131,11 @@ class Fishing(commands.Cog):
                       style=discord.ButtonStyle.danger),
             self._btn(uid, "waitstop", "Dừng câu", guild,
                       "yan10_cross")]]
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=GOLD if bite else BLUE,
-            rows=rows)
+        card = self._card(fimg.wait_card, data["zone"],
+                          "bite" if bite else "waiting",
+                          bool(state.get("continuous")))
+        return self._board(lines, GOLD if bite else BLUE, rows,
+                           card, lines[:2])
 
     def _escaped_view(self, member, guild, note=""):
         user = self._user(member.id)
@@ -1032,8 +1150,8 @@ class Fishing(commands.Cog):
                       style=discord.ButtonStyle.success),
             self._btn(uid, "home", "Về board câu", guild,
                       "yan28_ui_wave")]]
-        return BoardView(timeout=None).set_board(
-            text="\n".join(lines), accent=GREY, rows=rows)
+        card = self._card(fimg.wait_card, data["zone"], "escaped")
+        return self._board(lines, GREY, rows, card, lines[:2])
 
     def _wait_stop_reason(self, data):
         """Lý do không thả câu được nữa (hết mồi/túi đầy), '' nếu
@@ -1093,7 +1211,8 @@ class Fishing(commands.Cog):
         try:
             message = await channel.fetch_message(
                 int(state["message_id"]))
-            await message.edit(**board_kwargs(view))
+            await message.edit(**board_kwargs(
+                view, self._files(view)))
             return True
         except Exception:
             return False
@@ -1384,8 +1503,26 @@ class Fishing(commands.Cog):
                 "yan10_cross", style=discord.ButtonStyle.danger))
         if second:
             rows.append(second)
-        return BoardView(timeout=None).set_board(
-            text=text, accent=RARITY_COLOR[sp["rarity"]], rows=rows)
+        import re as _re
+        clean = [_re.sub(r"<[^>]+>|\*\*", "", e).strip()
+                 for e in extras
+                 if "Giật cần" not in e]
+        card = self._card(
+            fimg.result_card, result["zone"], sp["emoji"],
+            sp["label"], sp["rarity"],
+            fd.RARITY_LABEL[sp["rarity"]], result["cm"],
+            result["value"], result["sold"], nk.gold_of(user),
+            result["xp"], result["combo"], shiny=result["shiny"],
+            mutation_label=(f"Đột biến {fd.MUTATIONS[mut][0]} "
+                            f"x{fd.MUTATIONS[mut][1]}"
+                            if mut in fd.MUTATIONS else ""),
+            extras=clean)
+        short = [f"# {self.fish_em(result['kind'], guild)} "
+                 f"{sp['label']} — {sold_text}"]
+        short += extras
+        return self._board(text.split("\n"),
+                           RARITY_COLOR[sp["rarity"]], rows, card,
+                           short)
 
     async def _cast(self, interaction, member, guild, edit):
         lock = self._locks.setdefault(member.id, asyncio.Lock())
@@ -1409,9 +1546,12 @@ class Fishing(commands.Cog):
                 f"{self.em('yan28_ui_sparkles', guild)} "
                 f"Có gì đó cắn mồi rồi…",
             ]
-            for frame in frames:
-                await edit(BoardView(timeout=None).set_board(
-                    text=frame, accent=BLUE, rows=[]))
+            for i, frame in enumerate(frames):
+                card = self._card(
+                    fimg.wait_card, result["zone"],
+                    "waiting" if i == 0 else "bite")
+                await edit(self._board(frame.split("\n"), BLUE,
+                                       [], card, [frame]))
                 await asyncio.sleep(0.85)
             await edit(self._result_view(
                 member, guild, user, result,
@@ -1428,7 +1568,7 @@ class Fishing(commands.Cog):
 
         async def edit(view):
             await interaction.edit_original_response(
-                **board_kwargs(view))
+                **board_kwargs(view, self._files(view)))
 
         user = self._user(uid)
         data = gl.fish_of(user)
@@ -1727,38 +1867,41 @@ class Fishing(commands.Cog):
             self._save(user)
             view = self.album_view(member, guild)
             await interaction.edit_original_response(
-                **board_kwargs(view))
+                **board_kwargs(view, self._files(view)))
             return await interaction.followup.send(
                 f"{self.fish_em(value, guild)} Đã trưng bày "
                 f"**{fd.SPECIES[value]['label']}** lên `iyme`.",
                 ephemeral=True)
         else:
             view = self.home_view(member, guild)
-        await interaction.edit_original_response(**board_kwargs(view))
+        await interaction.edit_original_response(
+            **board_kwargs(view, self._files(view)))
 
     # -- lệnh ---------------------------------------------------------------
     @commands.hybrid_group(
         name="fish", description="Câu cá 320 loài kiếm $",
         invoke_without_command=True, aliases=["cauca"])
     async def fish(self, ctx):
-        await ctx.send(view=self.home_view(ctx.author, ctx.guild))
+        await self._send(ctx, self.home_view(ctx.author,
+                                            ctx.guild))
 
     @fish.command(name="bag", aliases=["inv"], description="Túi cá")
     async def fish_bag(self, ctx):
-        await ctx.send(view=self.bag_view(ctx.author, ctx.guild))
+        await self._send(ctx, self.bag_view(ctx.author,
+                                           ctx.guild))
 
     @fish.command(name="album", description="Album 320 loài, tìm theo tên")
     @discord.app_commands.describe(tim="Tên cá muốn tìm (không dấu cũng được)")
     async def fish_album(self, ctx, *, tim: str = ""):
-        await ctx.send(view=self.album_view(ctx.author, ctx.guild,
-                                            query=tim))
+        await self._send(ctx, self.album_view(ctx.author, ctx.guild,
+                                              query=tim))
 
     @fish.command(name="sell", description="Bán hết cá trong túi (né khóa)")
     async def fish_sell(self, ctx):
         user = self._user(ctx.author.id)
         total = gl.sell_fish(user, now=time.time())
         self._save(user)
-        await ctx.send(view=self.bag_view(
+        await self._send(ctx, self.bag_view(
             ctx.author, ctx.guild,
             f"Đã bán được **+{total:,} $** {self.gold(ctx.guild)}."
             if total else "Không có cá nào bán được."))
@@ -1777,8 +1920,8 @@ class Fishing(commands.Cog):
                 "Gõ đúng mã loài trong Album hoặc `all`, vd "
                 "`iyfish lock ca_chep`.")
         self._save(user)
-        await ctx.send(view=self.bag_view(ctx.author, ctx.guild,
-                                          "Đã khóa cá."))
+        await self._send(ctx, self.bag_view(ctx.author, ctx.guild,
+                                            "Đã khóa cá."))
     @fish.command(name="unlock", description="Mở khóa loài cá")
     async def fish_unlock(self, ctx, ca: str):
         user = self._user(ctx.author.id)
@@ -1786,8 +1929,8 @@ class Fishing(commands.Cog):
         data["locked"] = [] if ca == "all" else [
             k for k in data["locked"] if k != ca]
         self._save(user)
-        await ctx.send(view=self.bag_view(ctx.author, ctx.guild,
-                                          "Đã mở khóa cá."))
+        await self._send(ctx, self.bag_view(ctx.author, ctx.guild,
+                                            "Đã mở khóa cá."))
 
     @fish.command(name="autosell",
                   description="Tự bán: thuong/hiem/sieu_hiem/all/off")
@@ -1804,7 +1947,8 @@ class Fishing(commands.Cog):
             return await ctx.send(
                 "Chọn `thuong`, `hiem`, `sieu_hiem`, `all` hoặc `off`.")
         self._save(user)
-        await ctx.send(view=self.bag_view(ctx.author, ctx.guild))
+        await self._send(ctx, self.bag_view(ctx.author,
+                                           ctx.guild))
 
     @commands.hybrid_command(
         name="craft", description="Shop cần câu và mồi câu cá")
@@ -1813,7 +1957,8 @@ class Fishing(commands.Cog):
             user = self._user(ctx.author.id)
             error = gl.buy_rod(user, can)
             self._save(user)
-            return await ctx.send(view=self.shop_view(
+            return await self._send(ctx, self.shop_view(
                 ctx.author, ctx.guild,
                 error or f"Đang dùng **{fd.RODS[can]['label']}**."))
-        await ctx.send(view=self.shop_view(ctx.author, ctx.guild))
+        await self._send(ctx, self.shop_view(ctx.author,
+                                             ctx.guild))

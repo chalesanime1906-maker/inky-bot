@@ -502,7 +502,10 @@ def test_fish_hunt_shop_price_once_distinct_icons():
     assert icons["rod:vang"] == "<:yan35_rod_vang:1>"
     assert icons["bait:moi_tom"] == "<:yan34_bait_moi_tom:1>"
     # List + xác nhận dùng icon riêng của món.
-    assert "<:yan35_rod_carbon:1>" in text_of(fish.shop_view(MEMBER))
+    # Cần hiện trong thẻ ảnh + icon select, không còn list chữ
+    assert icons["rod:carbon"] == "<:yan35_rod_carbon:1>"
+    assert getattr(fish.shop_view(MEMBER), "fish_file",
+                   None) is not None
     confirm = fish.shop_confirm_view(MEMBER, None, "rod", "vang")
     assert "<:yan35_rod_vang:1>" in text_of(confirm)
     assert str(buttons_of(confirm)[0].emoji) == \
@@ -617,7 +620,8 @@ def test_home_boards_equipped_gear_no_unicode_fallback():
     fish, _ = make(Fishing, emoji_app=app)
     home = text_of(fish.home_view(MEMBER))
     # Tiêu đề + dòng Cần tre + mồi đều icon bậc đang trang bị.
-    assert home.count("<:yan35_rod_tre:1>") >= 2, home
+    # Cần đang dùng hiện ở tiêu đề + thẻ ảnh board chính
+    assert home.count("<:yan35_rod_tre:1>") >= 1, home
     assert "<:yan34_bait_moi_thuong:1>" in home
     assert not any(c in home for c in banned), home
     cast = [b for b in buttons_of(fish.home_view(MEMBER))
