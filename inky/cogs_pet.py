@@ -72,6 +72,53 @@ ITEM_SHORT = {
 SHOP_LEGACY_PAGES = {"vatpham": "pet", "vatpham2": "cuoi"}
 
 
+# Arg nút mời (đấu pet/cầu hôn) phải ngắn: custom_id Discord trần
+# 100 ký tự, arg cũ chứa 2 ID 19 số + tên nhẫn dài vượt trần làm
+# board cầu hôn gửi lỗi 50035. Arg mới bỏ target (uid nút đã là
+# người được mời), nhẫn rút thành 1 ký tự, timestamp base36.
+RING_CODES = {"nhan_bac": "b", "nhan_vang": "v", "nhan_kimcuong": "k"}
+RING_BY_CODE = {v: k for k, v in RING_CODES.items()}
+
+
+def _b36(n: int) -> str:
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    out = ""
+    n = int(n)
+    while n:
+        n, r = divmod(n, 36)
+        out = digits[r] + out
+    return out or "0"
+
+
+def marry_arg(proposer_id, ring: str, ts: float) -> str:
+    return f"{proposer_id}_{RING_CODES[ring]}{_b36(int(ts))}"
+
+
+def pet_battle_arg(challenger_id, bet: int, ts: float) -> str:
+    return f"{challenger_id}_{bet}_{_b36(int(ts))}"
+
+
+def parse_marry_arg(arg: str, target_id: int):
+    """(người cầu hôn, người được cầu hôn, nhẫn, timestamp).
+    Đọc được cả arg mới lẫn arg cũ trên board còn trong kênh."""
+    parts = arg.split("_")
+    if len(parts) == 2:  # mới: proposer_code+ts36
+        return (int(parts[0]), int(target_id),
+                RING_BY_CODE[parts[1][0]], int(parts[1][1:], 36))
+    return (int(parts[0]), int(parts[1]),
+            "_".join(parts[2:-1]), int(parts[-1]))
+
+
+def parse_pet_battle_arg(arg: str, target_id: int):
+    """(người thách, người bị thách, cược, timestamp), cả arg cũ."""
+    parts = arg.split("_")
+    if len(parts) == 3:  # mới: challenger_bet_ts36
+        return (int(parts[0]), int(target_id), int(parts[1]),
+                int(parts[2], 36))
+    return (int(parts[0]), int(parts[1]), int(parts[2]),
+            int(parts[3]))
+
+
 def shop_tab_of_item(key: str) -> str:
     """Món vật phẩm thuộc tab shop nào (để mua xong ở lại tab)."""
     if key in cl.GIFTS or key in cl.RINGS:
@@ -497,7 +544,7 @@ class PetLife(commands.Cog):
         # Giữ cược người thách ngay; từ chối/hết hạn hoàn lại.
         nk.add_gold(challenger, -cuoc)
         self.store.save_user(challenger)
-        arg = f"{ctx.author.id}_{nguoi.id}_{cuoc}_{int(time.time())}"
+        arg = pet_battle_arg(ctx.author.id, cuoc, time.time())
         text = (f"# {self.em('yan22_vs', guild)} Thách đấu Pet\n"
                 f"{ctx.author.mention} thách {nguoi.mention} đấu "
                 f"pet, cược **{cuoc:,} $** mỗi người.\n"
@@ -594,7 +641,7 @@ class PetLife(commands.Cog):
                 f"Nhẫn {cl.ITEMS[nhan][0]} giá **{price:,} $**, "
                 f"cậu có **{nk.gold_of(me):,} $**. Kiếm thêm rồi "
                 "cầu hôn nhé.")
-        arg = f"{ctx.author.id}_{nguoi.id}_{nhan}_{int(time.time())}"
+        arg = marry_arg(ctx.author.id, nhan, time.time())
         text = (f"# {self.em('yan5_heart', guild)} Cầu hôn\n"
                 f"{ctx.author.mention} cầu hôn {nguoi.mention} "
                 f"bằng {self.em(cl.ITEMS[nhan][2], guild)} "
@@ -1771,9 +1818,8 @@ class PetLife(commands.Cog):
         parts = arg.split("_")
         await ack_interaction(interaction)
         if action in ("petaccept", "petdecline"):
-            challenger_id, target_id, bet, ts = (
-                int(parts[0]), int(parts[1]), int(parts[2]),
-                int(parts[3]))
+            challenger_id, target_id, bet, ts = \
+                parse_pet_battle_arg(arg, uid)
             async with self._lock(challenger_id):
                 challenger = self.store.user(challenger_id)
                 target = self.store.user(target_id)
@@ -1833,9 +1879,7 @@ class PetLife(commands.Cog):
                     **board_kwargs(BoardView(timeout=None).set_board(
                         text=text, accent=GOLD)))
         # Cầu hôn
-        proposer_id, target_id = int(parts[0]), int(parts[1])
-        ring = "_".join(parts[2:-1])
-        ts = int(parts[-1])
+        proposer_id, target_id, ring, ts = parse_marry_arg(arg, uid)
         async with self._lock(proposer_id):
             proposer = self.store.user(proposer_id)
             target = self.store.user(target_id)

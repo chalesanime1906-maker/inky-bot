@@ -296,11 +296,20 @@ def profile_card_image(member_name, user: dict, guild_id=None,
     _rod_key = (user.get("fish") or {}).get("rod", "tre")
     rod_icon = fd.RODS[_rod_key if _rod_key in fd.RODS
                        else "tre"]["emoji"]
+    # Cá trưng bày (chọn trong Album câu cá) hiện thật trên thẻ:
+    # chip Album cá đổi thành icon + tên cá trưng bày kèm số loài.
+    _featured_fish = (user.get("fish") or {}).get("featured")
+    if _featured_fish in fd.SPECIES:
+        _fsp = fd.SPECIES[_featured_fish]
+        fish_chip = (_fsp["emoji"], "Cá trưng bày",
+                     f"{_fsp['label']} • {st['fish']}/320")
+    else:
+        fish_chip = (rod_icon, "Album cá", f"{st['fish']}/320")
     chips = [
         ("yan8_gold", "Số dư", f"{st['gold']:,} $"),
         ("yan24_cage", "Bộ sưu tập",
          f"{st['collection'][0]}/{st['collection'][1]}"),
-        (rod_icon, "Album cá", f"{st['fish']}/320"),
+        fish_chip,
         ("yan29_ui_forest", "Thú săn", f"{st['hunt']}/180"),
         ("yan21_trophy", "Nối từ thắng", f"{st['vn_wins']:,}"),
         ("yan5_calendar", "Daily streak", f"{st['streak']} ngày"),
@@ -529,7 +538,13 @@ class Profile(commands.Cog):
                          f"<@{marry['partner']}>")
         else:
             marry_txt = "Độc thân"
-        return f"{line1}\n{pet_txt} • {marry_txt}"
+        featured_fish = (user.get("fish") or {}).get("featured")
+        fish_txt = ""
+        if featured_fish in fd.SPECIES:
+            fsp = fd.SPECIES[featured_fish]
+            fish_txt = (f" • {self.em(fsp['emoji'], guild)} "
+                        f"Cá trưng bày **{fsp['label']}**")
+        return f"{line1}\n{pet_txt} • {marry_txt}{fish_txt}"
 
     def profile_view(self, member, guild=None, viewer_id=None,
                      avatar_bytes=None, partner_name=None):

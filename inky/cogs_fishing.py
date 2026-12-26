@@ -85,12 +85,31 @@ class FishSelect(discord.ui.DynamicItem[discord.ui.Select],
 FISHING_DYNAMIC_ITEMS = (FishButton, FishSelect)
 
 
+
+class _WaitInteraction:
+    """Interaction tối thiểu để vòng câu liên tục tự thả câu tiếp
+    (chỉ cần channel/message cũ để sửa board)."""
+
+    def __init__(self, state):
+        self.channel_id = int(state.get("channel_id") or 0)
+        self.channel = None
+        self.message = None
+        if state.get("message_id"):
+            from types import SimpleNamespace
+            self.message = SimpleNamespace(
+                id=int(state["message_id"]))
+
+
 class Fishing(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.store = bot.store
         self.rng = random.Random()
         self._locks: dict[int, asyncio.Lock] = {}
+        # Khóa theo kênh cho cá vàng (claim nguyên tử, một người
+        # nhận) và theo server cho giải tuần (chốt/cộng điểm).
+        self._channel_locks: dict[int, asyncio.Lock] = {}
+        self._guild_locks: dict[int, asyncio.Lock] = {}
 
     @property
     def emoji(self):
@@ -145,12 +164,15 @@ class Fishing(commands.Cog):
         rod = fd.RODS[data["rod"]]
         bait = fd.BAITS[data["bait"]]
         bait_qty = int(data["baits"].get(data["bait"], 0))
+        title = gl.fish_title(data)
         lines = [
             f"# {self.em(self._rod_icon(data), guild)} Câu Cá — "
             f"{zone['label']}",
             f"Cấp **{level}** • Album "
             f"**{len(data['collection'])}/320** • Túi "
-            f"**{len(data['bag_items'])}/{fd.BAG_MAX}**",
+            f"**{len(data['bag_items'])}/{gl.fish_bag_max(data)}**"
+            + (f" • {self.em('yan21_trophy', guild)} {title}"
+               if title else ""),
             f"{self.em(rod['emoji'], guild)} {rod['label']} • "
             f"{self.em(bait['emoji'], guild)} {bait['label']} "
             f"x{bait_qty} • "
@@ -181,7 +203,11 @@ class Fishing(commands.Cog):
              self._btn(uid, "detail", "Chi tiết", guild,
                         "yan28_ui_hook")],
             [self._btn(uid, "top", "Top cá", guild, "yan28_ui_crown"),
-             self._btn(uid, "bal", "Số dư", guild, "yan12_bag")],
+             self._btn(uid, "bal", "Số dư", guild, "yan12_bag"),
+             self._btn(uid, "more", "Thêm: nâng cấp, giải tuần",
+                       guild, "yan28_ui_gem"),
+             self._btn(uid, "wait", "Câu chờ cắn", guild,
+                       "yan28_ui_hook")],
         ]
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=BLUE, rows=rows)
@@ -217,14 +243,41 @@ class Fishing(commands.Cog):
             lines.append(
                 f"Khu này còn thiếu {len(missing)} loài, vd "
                 f"{self.fish_em(k, guild)} **{fd.SPECIES[k]['label']}**")
+        title = gl.fish_title(data)
         lines += [
+            f"Pity Siêu hiếm+ còn "
+            f"**{max(0, fd.PITY_RARE - data['pity_rare'])}** lần • "
+            f"Pity Huyền thoại+ còn "
+            f"**{max(0, fd.PITY_LEGEND - data['pity_legend'])}** lần"
+            + (f" • Danh hiệu: **{title}**" if title else ""),
+            "**Câu chờ cắn** (nút trên board): thả câu canh phao, "
+            "cá cắn bấm Giật cần trong 4 giây; hụt không mất mồi. "
+            "Bật Câu liên tục bot tự thả tiếp.",
             "**Cách chơi:** Câu ngay tốn 1 mồi. Cá Thường/Hiếm tự "
             "bán, cá quý vào Túi cá (Khóa cá quý để không bán nhầm).",
             "Người mới tặng cần tre + 20 mồi, 5 lần đầu chắc có cá. "
             "Hết mồi bấm Mồi free (10/giờ) hoặc Shop.",
             "Lên cấp mở Sông Quê → Bờ Biển → Biển Sâu → Đảo Thần "
-            "Thoại. SHINY bán x5. Pity 25 lần chắc Siêu hiếm+.",
-            "Lệnh: `iyfish` • `iyfish album <tên>` • `iyfish bag`",
+            "Thoại. SHINY bán x5.",
+            f"{self.em('yan28_ui_gem', guild)} **Vảy ngọc** "
+            f"(đang có **{int(data.get('scales', 0)):,}**): tiền "
+            "riêng của câu cá, dùng nâng cấp túi/bùa, không đổi "
+            "ra $ được. Lấy vảy bằng thả cá trong Túi cá.",
+            f"{self.em('yan19_chest', guild)} Câu cá thỉnh thoảng "
+            "vớt được **rương kho báu**: vảy ngọc + ít $ + có khi "
+            "kèm gói mồi. Cá **đột biến** là cá đặc biệt, bán đắt "
+            "gấp 3-5 lần.",
+            f"{self.em('yan21_trophy', guild)} **Giải tuần:** câu "
+            "trong server là tự có điểm, cá càng hiếm điểm càng "
+            "cao (vd cá Hiếm 3 điểm, Huyền thoại 40 điểm). Cuối "
+            "tuần hạng 1/2/3 nhận 25.000/15.000/10.000 $.",
+            f"Cá đang mùa tuần này: họ **{gl.seasonal_fish(time.time())['label']}** "
+            f"ở **{gl.seasonal_fish(time.time())['zone_label']}** — "
+            "câu ở đó dễ gặp họ cá này hơn, điểm giải tuần của "
+            "chúng nhân đôi.",
+            "Album đủ 25/50/100… loài được thưởng $ + danh hiệu "
+            "câu cá. Lệnh: `iyfish` • `iyfish album <tên>` • "
+            "`iyfish bag`",
         ]
         rows = [[self._btn(member.id, "cast", "Câu ngay", guild,
                            self._rod_icon(data),
@@ -277,18 +330,23 @@ class Fishing(commands.Cog):
         data = gl.fish_of(user)
         items = sorted(data["bag_items"], key=lambda i: -i["value"])
         lines = [f"# {self.em('yan28_ui_basket', guild)} Túi Cá "
-                 f"({len(items)}/{fd.BAG_MAX})"]
+                 f"({len(items)}/{gl.fish_bag_max(data)})"]
         if not items:
             lines.append("Túi trống — cá quý sẽ vào đây.")
         for item in items[:8]:
             sp = fd.SPECIES[item["kind"]]
             lock = " • đã khóa" if item["kind"] in data["locked"] else ""
             shiny = " • SHINY x5" if item.get("shiny") else ""
+            mut = item.get("mutation")
+            mut_text = (f" • {self.em(fd.MUTATIONS[mut][2], guild)} "
+                        f"đột biến {fd.MUTATIONS[mut][0]} "
+                        f"x{fd.MUTATIONS[mut][1]}"
+                        if mut in fd.MUTATIONS else "")
             lines.append(
                 f"{self.fish_em(item['kind'], guild)} "
                 f"**{sp['label']}** [{fd.RARITY_LABEL[sp['rarity']]}] "
                 f"{item['cm']:.0f}cm • **{item['value']:,} $** "
-                f"{self.gold(guild)}{shiny}{lock}")
+                f"{self.gold(guild)}{shiny}{mut_text}{lock}")
         if len(items) > 8:
             lines.append(f"…và {len(items) - 8} con nữa.")
         total = sum(i["value"] for i in items
@@ -300,7 +358,9 @@ class Fishing(commands.Cog):
         lines.append(
             f"Bán được ngay: **{total:,} $** {self.gold(guild)} • "
             f"Tự bán: **{tier_label}**"
-            f"{'' if data.get('autosell') else ' (đang tắt)'}")
+            f"{'' if data.get('autosell') else ' (đang tắt)'} • "
+            f"{self.em('yan28_ui_gem', guild)} Vảy ngọc: "
+            f"**{int(data.get('scales', 0)):,}**")
         if note:
             lines.append(note)
         uid = member.id
@@ -314,10 +374,281 @@ class Fishing(commands.Cog):
                        "yan28_ui_gem")],
             [self._btn(uid, "cast", "Câu ngay", guild, self._rod_icon(data)),
              self._btn(uid, "home", "Về board câu", guild,
-                       "yan28_ui_wave")],
+                       "yan28_ui_wave"),
+             self._btn(uid, "release", "Thả cá lấy vảy ngọc", guild,
+                       "yan28_ui_gem")],
         ]
         return BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=TEAL, rows=rows)
+
+    # -- tính năng mới: board phụ (không đụng nút/board cũ) -------------
+    def _upgrade_effect(self, key, level):
+        """Mô tả hiệu quả nâng cấp ở cấp cho trước, nói đời thường."""
+        if key == "bag":
+            return f"túi chứa {fd.BAG_MAX + 10 * level} ô"
+        if key == "luck":
+            return f"cá hiếm +{3 * level}%"
+        return f"SHINY dễ ra hơn +{10 * level}%"
+
+    def more_view(self, member, guild=None, note=""):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        lines = [
+            f"# {self.em('yan28_ui_gem', guild)} Thêm Cho Câu Cá",
+            f"{self.em('yan28_ui_gem', guild)} Vảy ngọc đang có: "
+            f"**{int(data.get('scales', 0)):,}** — tiền riêng của "
+            "câu cá, dùng nâng cấp túi/bùa, không đổi ra $ được.",
+            "Câu cá thỉnh thoảng vớt được rương kho báu (vảy ngọc "
+            "+ ít $), cá đột biến bán đắt gấp 3-5 lần.",
+            f"Cá đang mùa tuần này: họ "
+            f"**{gl.seasonal_fish(time.time())['label']}** ở "
+            f"**{gl.seasonal_fish(time.time())['zone_label']}** "
+            "(điểm giải tuần nhân đôi).",
+        ]
+        if note:
+            lines.append(note)
+        uid = member.id
+        rows = [
+            [self._btn(uid, "upgrade", "Nâng cấp bằng vảy ngọc",
+                       guild, "yan28_ui_gem",
+                       style=discord.ButtonStyle.success),
+             self._btn(uid, "weekly", "Giải tuần này", guild,
+                       "yan21_trophy")],
+            [self._btn(uid, "release", "Thả cá lấy vảy ngọc", guild,
+                       "yan28_ui_wave"),
+             self._btn(uid, "home", "Về board câu", guild,
+                       self._rod_icon(data))],
+        ]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=PURPLE, rows=rows)
+
+    def upgrade_view(self, member, guild=None, note=""):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        have = int(data.get("scales", 0))
+        lines = [
+            f"# {self.em('yan28_ui_gem', guild)} Nâng Cấp Bằng "
+            "Vảy Ngọc",
+            f"Đang có **{have:,} vảy ngọc**. Nâng cấp là vĩnh "
+            "viễn, mua xong không mất khi câu.",
+        ]
+        buttons = []
+        for key, info in fd.UPGRADES.items():
+            level = int(data["upgrades"].get(key, 0))
+            top = len(info["prices"])
+            if level >= top:
+                lines.append(
+                    f"{self.em(info['icon'], guild)} "
+                    f"**{info['label']}** cấp {level}/{top} — "
+                    f"{self._upgrade_effect(key, level)} (tối đa)")
+                label, disabled = f"{info['label']} đã tối đa", True
+            else:
+                price = info["prices"][level]
+                lines.append(
+                    f"{self.em(info['icon'], guild)} "
+                    f"**{info['label']}** cấp {level}/{top} — "
+                    f"{self._upgrade_effect(key, level)} → lên cấp "
+                    f"{level + 1}: "
+                    f"{self._upgrade_effect(key, level + 1)}, giá "
+                    f"**{price:,} vảy**"
+                    + ("" if have >= price
+                       else f" (thiếu {price - have:,})"))
+                label = f"Lên {info['label']} cấp {level + 1}"
+                disabled = have < price
+            buttons.append(self._btn(
+                member.id, "upgradeconfirm", label, guild,
+                info["icon"], arg=key, disabled=disabled,
+                style=discord.ButtonStyle.success))
+        if note:
+            lines.append(note)
+        rows = [buttons,
+                [self._btn(member.id, "release",
+                           "Thả cá lấy vảy ngọc", guild,
+                           "yan28_ui_wave"),
+                 self._btn(member.id, "home", "Về board câu", guild,
+                           self._rod_icon(data))]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=PURPLE, rows=rows)
+
+    def upgrade_confirm_view(self, member, guild, key):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        info = fd.UPGRADES[key]
+        level = int(data["upgrades"].get(key, 0))
+        have = int(data.get("scales", 0))
+        if level >= len(info["prices"]):
+            return self.upgrade_view(
+                member, guild, f"{info['label']} đã cấp tối đa rồi.")
+        price = info["prices"][level]
+        lines = [
+            f"# {self.em(info['icon'], guild)} Mua {info['label']} "
+            f"cấp {level + 1}?",
+            f"Hiệu quả: {self._upgrade_effect(key, level)} → "
+            f"**{self._upgrade_effect(key, level + 1)}** (vĩnh viễn)",
+            f"Giá **{price:,} vảy ngọc** • đang có {have:,} → "
+            f"còn lại **{have - price:,}** sau khi mua",
+        ]
+        if have < price:
+            lines.append(f"Thiếu **{price - have:,} vảy** nữa. "
+                         "Thả cá trong Túi cá để lấy thêm nhé.")
+        rows = [[
+            self._btn(member.id, "upgradedo",
+                      f"Mua ngay • {price:,} vảy", guild,
+                      info["icon"], arg=key,
+                      style=discord.ButtonStyle.success,
+                      disabled=have < price),
+            self._btn(member.id, "upgrade", "Hủy", guild,
+                      "yan10_cross")]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=PURPLE, rows=rows)
+
+    def release_view(self, member, guild=None, note=""):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        common_n, common_s = gl.release_preview(data, "common")
+        all_n, all_s = gl.release_preview(data, "all")
+        lines = [
+            f"# {self.em('yan28_ui_gem', guild)} Thả Cá Lấy "
+            "Vảy Ngọc",
+            f"Đang có **{int(data.get('scales', 0)):,} vảy ngọc** "
+            "— tiền riêng của câu cá để nâng cấp túi/bùa, không "
+            "đổi ra $ được.",
+            f"Thả cá Thường+Hiếm: **{common_n} con** → nhận "
+            f"**{common_s:,} vảy** (cá quý giữ lại)",
+            f"Thả hết trừ cá khóa: **{all_n} con** → nhận "
+            f"**{all_s:,} vảy** (cá khóa luôn được giữ)",
+            "Cá bậc càng cao vảy càng nhiều, cá SHINY gấp 3 vảy.",
+        ]
+        if note:
+            lines.append(note)
+        uid = member.id
+        rows = [
+            [self._btn(uid, "releaseconfirm",
+                       "Thả Thường+Hiếm", guild, "yan28_ui_wave",
+                       arg="common", disabled=common_n == 0),
+             self._btn(uid, "releaseconfirm",
+                       "Thả hết trừ cá khóa", guild,
+                       "yan28_ui_gem", arg="all",
+                       disabled=all_n == 0)],
+            [self._btn(uid, "bag", "Về Túi cá", guild,
+                       "yan28_ui_basket"),
+             self._btn(uid, "home", "Về board câu", guild,
+                       self._rod_icon(data))],
+        ]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=TEAL, rows=rows)
+
+    def release_confirm_view(self, member, guild, mode):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        count, scales = gl.release_preview(data, mode)
+        have = int(data.get("scales", 0))
+        what = ("cá Thường+Hiếm" if mode == "common"
+                else "mọi cá trừ cá khóa")
+        lines = [
+            f"# {self.em('yan28_ui_gem', guild)} Thả {count} con "
+            f"{what}?",
+            f"Nhận **{scales:,} vảy ngọc**: đang có {have:,} → "
+            f"thành **{have + scales:,}**",
+            f"Túi cá còn lại **{len(data['bag_items']) - count} "
+            "con**. Cá đã thả không lấy lại được.",
+        ]
+        rows = [[
+            self._btn(member.id, "releasedo",
+                      f"Thả ngay, nhận {scales:,} vảy", guild,
+                      "yan28_ui_gem", arg=mode,
+                      style=discord.ButtonStyle.success,
+                      disabled=count == 0),
+            self._btn(member.id, "release", "Hủy", guild,
+                      "yan10_cross")]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=TEAL, rows=rows)
+
+    def _weekly_doc(self, guild_id, week):
+        return self.store.get("fish_weekly",
+                              f"{guild_id}:{week}") or {
+            "guild": str(guild_id), "week": week, "scores": {},
+            "settled": False, "winners": []}
+
+    def _settle_old_weeks(self, guild_id, now):
+        """Chốt mọi tuần cũ chưa chốt của server, trả thưởng đúng
+        một lần. Trả list dòng thông báo cho người kích hoạt."""
+        current = gl.fish_week_key(now)
+        notes = []
+        for doc in self.store.list_all("fish_weekly"):
+            if str(doc.get("guild")) != str(guild_id):
+                continue
+            if doc.get("week", "") >= current or doc.get("settled"):
+                continue
+            winners = gl.weekly_settle(doc)
+            self.store.put("fish_weekly", doc["_id"], doc)
+            for uid, rank, prize, points in winners:
+                winner = self._user(int(uid))
+                nk.add_gold(winner, prize)
+                self._save(winner)
+                notes.append(
+                    f"Giải tuần {doc['week']} đã chốt: hạng {rank} "
+                    f"<@{uid}> nhận **{prize:,} $** "
+                    f"({points:,} điểm)")
+        return notes
+
+    def weekly_view(self, member, guild=None, note=""):
+        uid = member.id
+        if guild is None:
+            lines = [
+                f"# {self.em('yan21_trophy', guild)} Giải Câu Cá "
+                "Tuần",
+                "Giải tuần tính riêng từng server: câu cá trong "
+                "server là tự có điểm. Vào server câu để tranh "
+                "hạng nhé.",
+                "Hạng 1/2/3 mỗi tuần nhận 25.000/15.000/10.000 $.",
+            ]
+            rows = [[self._btn(uid, "home", "Về board câu", guild,
+                               self._rod_icon(uid=uid))]]
+            return BoardView(timeout=None).set_board(
+                text="\n".join(lines), accent=GOLD, rows=rows)
+        now = time.time()
+        week = gl.fish_week_key(now)
+        doc = self._weekly_doc(guild.id, week)
+        ranking = gl.weekly_ranking(doc)
+        lines = [
+            f"# {self.em('yan21_trophy', guild)} Giải Câu Cá Tuần "
+            f"Này ({guild.name})",
+            "Câu trong server này là tự có điểm: cá Thường 1, "
+            "Hiếm 3, Siêu hiếm 10, Huyền thoại 40, Thần thoại "
+            "150 điểm, cá to/SHINY/đột biến điểm cao hơn.",
+        ]
+        medals = ["yan31_medal1", "yan31_medal2", "yan31_medal3"]
+        for i, (wuid, points, casts) in enumerate(ranking[:10], 1):
+            name = f"Người chơi #{str(wuid)[-4:]}"
+            m = guild.get_member(int(wuid))
+            if m:
+                name = m.display_name
+            icon = self.em(medals[i - 1], guild) if i <= 3 else ""
+            lines.append(f"{icon} **{i}.** {name} — "
+                         f"**{points:,} điểm** ({casts} lượt câu)")
+        if not ranking:
+            lines.append("Chưa ai có điểm tuần này — câu một "
+                         "lượt là lên bảng ngay.")
+        mine = next((i for i, r in enumerate(ranking, 1)
+                     if str(r[0]) == str(uid)), None)
+        if mine:
+            lines.append(
+                f"Cậu đang **hạng {mine}** với "
+                f"**{ranking[mine - 1][1]:,} điểm**.")
+        else:
+            lines.append("Cậu chưa có điểm tuần này.")
+        lines.append("Cuối tuần (hết Chủ nhật) hạng 1/2/3 nhận "
+                     "**25.000/15.000/10.000 $**.")
+        if note:
+            lines.append(note)
+        rows = [[self._btn(uid, "cast", "Câu ngay", guild,
+                           self._rod_icon(uid=uid),
+                           style=discord.ButtonStyle.success),
+                 self._btn(uid, "home", "Về board câu", guild,
+                           "yan28_ui_wave")]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GOLD, rows=rows)
 
     def album_view(self, member, guild=None, page=0, rarity="all",
                    query=""):
@@ -342,6 +673,10 @@ class Fishing(commands.Cog):
             got = int(data["collection"].get(k, 0))
             rec = data["records"].get(k)
             rec_text = f" • kỷ lục {rec['cm']:.0f}cm" if rec else ""
+            if rec and rec.get("mutation") in fd.MUTATIONS:
+                mut = rec["mutation"]
+                rec_text += (f" • {self.em(fd.MUTATIONS[mut][2], guild)}"
+                             f" đột biến {fd.MUTATIONS[mut][0]}")
             state = f"x{got}" if got else "chưa có"
             lines.append(
                 f"{self.fish_em(k, guild)} **{sp['label']}** "
@@ -399,12 +734,16 @@ class Fishing(commands.Cog):
                  "**Cần câu** — chọn ở menu dưới để mua/dùng:"]
         options = []
         for key, rod in fd.RODS.items():
+            price_text = f"{rod['price']:,} $" + (
+                f" + {rod['scales']:,} vảy ngọc"
+                if rod.get("scales") else "")
             state = ("đang dùng" if data["rod"] == key else
-                     "đã có" if key in data["rods"] else
-                     f"{rod['price']:,} $")
+                     "đã có" if key in data["rods"] else price_text)
+            effect = (f" • {rod['desc']}"
+                      if rod.get("effect") else "")
             lines.append(f"{self.em(rod['emoji'], guild)} "
                          f"**{rod['label']}** — {state} • hiếm "
-                         f"x{rod['rare']} • chờ {rod['cd']}s")
+                         f"x{rod['rare']} • chờ {rod['cd']}s{effect}")
             # Giá chỉ một lần: chưa có thì state đã là giá, đã có/
             # đang dùng thì state là trạng thái, không lặp giá.
             desc = (f"{state} • hiếm x{rod['rare']} • "
@@ -457,9 +796,14 @@ class Fishing(commands.Cog):
             owned = key in data["rods"]
             using = data["rod"] == key
             price = 0 if owned else rod["price"]
+            scales_price = 0 if owned else int(rod.get("scales", 0))
+            have_scales = int(data.get("scales", 0))
+            price_text = f"**{price:,} $** {self.gold(guild)}" + (
+                f" + **{scales_price:,} vảy ngọc** "
+                f"(đang có {have_scales:,})" if scales_price else "")
             lines = [f"# {self.em(rod['emoji'], guild)} "
                      f"{rod['label']}",
-                     f"Giá **{price:,} $** {self.gold(guild)} • "
+                     f"Giá {price_text} • "
                      f"số dư **{balance:,} $**"
                      + (" • đang dùng" if using else
                         " • đã có" if owned else ""),
@@ -471,7 +815,8 @@ class Fishing(commands.Cog):
             main = self._btn(uid, "buyrod", label, guild,
                              rod["emoji"], arg=key,
                              style=discord.ButtonStyle.success,
-                             disabled=using or balance < price)
+                             disabled=using or balance < price
+                             or have_scales < scales_price)
         elif kind == "bait":
             bait = fd.BAITS[key]
             price = bait["price"] * 10
@@ -499,6 +844,10 @@ class Fishing(commands.Cog):
         if price and balance < price:
             lines.append(f"Thiếu **{price - balance:,} $** nữa mới "
                          "mua được.")
+        if kind == "rod" and scales_price > have_scales:
+            lines.append(
+                f"Thiếu **{scales_price - have_scales:,} vảy ngọc** "
+                "nữa — thả cá trong Túi cá để lấy thêm nhé.")
         rows = [[main,
                  self._btn(uid, "shop", "Hủy", guild, "yan10_cross")]]
         return BoardView(timeout=None).set_board(
@@ -510,7 +859,8 @@ class Fishing(commands.Cog):
         items = gl.fish_quests(data, time.time())
         self._save(user)
         lines = [f"# {self.em('yan28_ui_sparkles', guild)} "
-                 f"Nhiệm Vụ Câu Cá"]
+                 f"Nhiệm Vụ Câu Cá",
+                 "**Nhiệm vụ ngày** (thưởng $):"]
         buttons = []
         for i, q in enumerate(items):
             state = ("đã nhận" if q["claimed"] else
@@ -524,9 +874,28 @@ class Fishing(commands.Cog):
                 arg=str(i), disabled=q["claimed"]
                 or q["progress"] < q["target"],
                 style=discord.ButtonStyle.success))
+        weekly = gl.fish_weekly_quests(data, time.time())
+        self._save(user)
+        lines.append("**Nhiệm vụ tuần** (thưởng vảy ngọc, reset "
+                     "thứ Hai):")
+        wbuttons = []
+        for i, q in enumerate(weekly):
+            state = ("đã nhận" if q["claimed"] else
+                     "xong — bấm nhận" if q["progress"] >= q["target"]
+                     else f"{q['progress']}/{q['target']}")
+            lines.append(
+                f"**Tuần {i + 1}. {q['label']}** — {state} • "
+                f"thưởng **{q['reward']:,} vảy ngọc** "
+                f"{self.em('yan28_ui_gem', guild)}")
+            wbuttons.append(self._btn(
+                member.id, "claimwquest", f"Nhận tuần {i + 1}",
+                guild, "yan28_ui_gem", arg=str(i),
+                disabled=q["claimed"]
+                or q["progress"] < q["target"],
+                style=discord.ButtonStyle.success))
         if note:
             lines.append(note)
-        rows = [buttons,
+        rows = [buttons, wbuttons,
                 [self._btn(member.id, "cast", "Câu ngay", guild,
                            self._rod_icon(data)),
                  self._btn(member.id, "home", "Về board câu", guild,
@@ -569,23 +938,303 @@ class Fishing(commands.Cog):
         return self.detail_view(member, guild)
 
     # -- câu cá ------------------------------------------------------------
-    async def _cast(self, interaction, member, guild, edit):
-        lock = self._locks.setdefault(member.id, asyncio.Lock())
-        if lock.locked():
-            return await interaction.followup.send(
-                "Đang câu rồi, chờ cá cắn xong đã nhé.", ephemeral=True)
-        async with lock:
-            now = time.time()
-            channel_id = str(interaction.channel_id or 0)
+    # -- Câu chờ cắn (tùy chọn, không thay Câu ngay) -------------------
+    WAIT_JERK_WINDOW = 4.0   # giây bấm Giật cần khi cá cắn
+    WAIT_MAX_MISSES = 3      # hụt liên tục 3 lần tự tắt liên tục
+
+    def _bite_delay(self, data):
+        """Giây chờ cá cắn: quanh cooldown cần (lượt/giờ không vượt
+        Câu ngay quá nhiều), cần/mồi xịn cắn nhanh hơn chút, sàn
+        tối thiểu để vẫn là chờ thật."""
+        import math
+        rod = fd.RODS[data["rod"]]
+        bait = fd.BAITS[data["bait"]]
+        lo, hi = max(3.0, rod["cd"] * 0.5), max(12.0, float(rod["cd"]))
+        delay = self.rng.uniform(lo, hi)
+        boost = rod["rare"] * bait["rare"]
+        delay /= 1 + 0.10 * math.log2(max(1.0, boost))
+        return max(2.5, delay)
+
+    def wait_view(self, member, guild=None, note=""):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        cont = bool(data.get("wait_continuous"))
+        lines = [
+            f"# {self.em('yan28_ui_hook', guild)} Câu Chờ Cắn",
+            "Thả câu rồi canh phao: cá cắn thì board hiện "
+            "**Cá cắn câu!**, bấm **Giật cần!** trong 4 giây là "
+            "cá lên. Bấm hụt/quá giờ cá thoát, không mất mồi.",
+            f"Câu liên tục đang **{'BẬT' if cont else 'TẮT'}**"
+            + (" — giật xong bot tự thả câu tiếp, cậu chỉ canh "
+               "bấm Giật cần." if cont else
+               " — mỗi lượt bấm Thả câu một lần."),
+        ]
+        if note:
+            lines.append(note)
+        uid = member.id
+        rows = [
+            [self._btn(uid, "waitcast", "Thả câu", guild,
+                       self._rod_icon(data),
+                       style=discord.ButtonStyle.success),
+             self._btn(uid, "waittoggle",
+                       "Tắt câu liên tục" if cont
+                       else "Bật câu liên tục", guild,
+                       "yan28_ui_wave")],
+            [self._btn(uid, "home", "Về board câu", guild,
+                       "yan28_ui_wave")],
+        ]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=TEAL, rows=rows)
+
+    def _waiting_view(self, member, guild, state, bite=False,
+                      note=""):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        zone = fd.ZONES[data["zone"]]["label"]
+        if bite:
+            head = (f"# {self.em('yan28_ui_hook', guild)} "
+                    "Cá cắn câu!")
+            line = ("Giật cần ngay trong 4 giây, chậm là cá "
+                    "thoát nhé!")
+        else:
+            head = (f"# {self.em(self._rod_icon(data), guild)} "
+                    f"Đang chờ cá cắn ở {zone}…")
+            line = (f"{self.em('yan28_ui_wave', guild)} Phao "
+                    "đang trôi, cá cắn board sẽ báo. Đừng giật "
+                    "sớm kẻo cá thoát.")
+        lines = [head, line]
+        if state.get("continuous"):
+            lines.append("Câu liên tục đang bật — bấm Dừng câu "
+                         "khi muốn nghỉ.")
+        if note:
+            lines.append(note)
+        uid = member.id
+        rows = [[
+            self._btn(uid, "waitjerk", "Giật cần!", guild,
+                      "yan28_ui_hook", arg=state["token"],
+                      style=discord.ButtonStyle.danger),
+            self._btn(uid, "waitstop", "Dừng câu", guild,
+                      "yan10_cross")]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GOLD if bite else BLUE,
+            rows=rows)
+
+    def _escaped_view(self, member, guild, note=""):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        lines = [f"# {self.em('yan28_ui_wave', guild)} Cá thoát "
+                 "mất rồi",
+                 note or "Không mất mồi đâu, thả câu lại nhé."]
+        uid = member.id
+        rows = [[
+            self._btn(uid, "waitcast", "Thả câu lại", guild,
+                      self._rod_icon(data),
+                      style=discord.ButtonStyle.success),
+            self._btn(uid, "home", "Về board câu", guild,
+                      "yan28_ui_wave")]]
+        return BoardView(timeout=None).set_board(
+            text="\n".join(lines), accent=GREY, rows=rows)
+
+    def _wait_stop_reason(self, data):
+        """Lý do không thả câu được nữa (hết mồi/túi đầy), '' nếu
+        câu tiếp được. Kèm ghi chú rơi về mồi thường."""
+        bait_key = data["bait"]
+        if int(data["baits"].get(bait_key, 0)) <= 0:
+            if int(data["baits"].get(fd.FREE_BAIT, 0)) > 0:
+                return ("", "Mồi đang chọn hết, dùng mồi thường "
+                        "nhé.")
+            return ("Hết mồi rồi nên dừng câu. Bấm Mồi free hoặc "
+                    "vào Shop mua mồi nhé.", "")
+        if (len(data["bag_items"]) >= gl.fish_bag_max(data)
+                and not data.get("autosell")):
+            return ("Túi cá đầy mà tự bán đang tắt nên dừng câu. "
+                    "Bán/thả bớt cá trong Túi cá nhé.", "")
+        return ("", "")
+
+    async def _start_wait(self, interaction, member, guild, edit,
+                          misses=0, streak=0):
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        stop, note = self._wait_stop_reason(data)
+        if stop:
+            data["wait"] = None
+            self._save(user)
+            return await edit(self._escaped_view(member, guild,
+                                                 stop))
+        now = time.time()
+        delay = self._bite_delay(data)
+        token = f"{int(now * 1000):x}{self.rng.randrange(16 ** 4):x}"
+        message = getattr(interaction, "message", None)
+        state = {
+            "token": token, "bite_at": now + delay,
+            "jerk_until": now + delay + self.WAIT_JERK_WINDOW,
+            "continuous": bool(data.get("wait_continuous")),
+            "misses": misses, "streak": streak,
+            "channel_id": str(interaction.channel_id or 0),
+            "message_id": str(message.id) if message else None,
+            "guild_id": str(guild.id) if guild else None,
+        }
+        data["wait"] = state
+        self._save(user)
+        if await edit(self._waiting_view(member, guild, state,
+                                         note=note)) is False:
+            # Board đã bị xóa: dừng chờ, không vòng lặp sửa tin chết.
+            data["wait"] = None
+            self._save(user)
+            return
+        asyncio.create_task(self._wait_task(member.id, token))
+
+    async def _edit_wait_message(self, state, view):
+        channel = self.bot.get_channel(
+            int(state.get("channel_id") or 0)) \
+            if hasattr(self.bot, "get_channel") else None
+        if channel is None or not state.get("message_id"):
+            return False
+        try:
+            message = await channel.fetch_message(
+                int(state["message_id"]))
+            await message.edit(**board_kwargs(view))
+            return True
+        except Exception:
+            return False
+
+    def _wait_member_guild(self, uid, state):
+        from types import SimpleNamespace
+        guild = self.bot.get_guild(int(state["guild_id"])) \
+            if state.get("guild_id") and hasattr(
+                self.bot, "get_guild") else None
+        member = guild.get_member(uid) if guild else None
+        if member is None:
+            member = SimpleNamespace(id=uid, mention=f"<@{uid}>")
+        return member, guild
+
+    async def _wait_task(self, uid, token):
+        """Theo mốc cắn câu: sửa board thành Cá cắn câu!, quá hạn
+        giật thì cá thoát (liên tục thì thả vòng sau)."""
+        user = self._user(uid)
+        state = (gl.fish_of(user).get("wait") or {})
+        if state.get("token") != token:
+            return
+        await asyncio.sleep(max(0.0, state["bite_at"] - time.time()))
+        user = self._user(uid)
+        state = (gl.fish_of(user).get("wait") or {})
+        if state.get("token") != token:
+            return
+        member, guild = self._wait_member_guild(uid, state)
+        if not await self._edit_wait_message(
+                state, self._waiting_view(member, guild, state,
+                                          bite=True)):
+            _u = self._user(uid)
+            gl.fish_of(_u)["wait"] = None
+            self._save(_u)
+            return
+        await asyncio.sleep(
+            max(0.0, state["jerk_until"] - time.time()))
+        user = self._user(uid)
+        data = gl.fish_of(user)
+        state = data.get("wait") or {}
+        if state.get("token") != token:
+            return
+        await self._wait_miss(member, guild, state)
+
+    async def _wait_miss(self, member, guild, state, edit=None):
+        """Cá thoát (bấm sớm/quá giờ): không mất mồi/tiền. Liên
+        tục thì thả vòng sau, hụt 3 lần liên tiếp tự tắt."""
+        user = self._user(member.id)
+        data = gl.fish_of(user)
+        misses = int(state.get("misses", 0)) + 1
+        continuous = bool(state.get("continuous"))
+        if continuous and misses >= self.WAIT_MAX_MISSES:
+            data["wait"] = None
+            data["wait_continuous"] = False
+            self._save(user)
+            view = self._escaped_view(
+                member, guild,
+                "Hụt 3 lần liên tiếp nên bot tắt câu liên tục. "
+                "Không mất mồi đâu, thả câu lại khi sẵn sàng nhé.")
+            if edit:
+                return await edit(view)
+            return await self._edit_wait_message(state, view)
+        if continuous:
+            interaction = _WaitInteraction(state)
+            async def _edit(view):
+                if edit:
+                    await edit(view)
+                else:
+                    await self._edit_wait_message(state, view)
+            return await self._start_wait(
+                interaction, member, guild, _edit,
+                misses=misses, streak=0)
+        data["wait"] = None
+        self._save(user)
+        view = self._escaped_view(member, guild)
+        if edit:
+            return await edit(view)
+        return await self._edit_wait_message(state, view)
+
+    async def _continuous_next(self, uid, marker):
+        """Câu liên tục: xem kết quả ít giây rồi tự thả câu tiếp,
+        trừ khi người chơi đã bấm Dừng/mở board khác."""
+        await asyncio.sleep(2.5)
+        user = self._user(uid)
+        state = (gl.fish_of(user).get("wait") or {})
+        if state.get("token") != marker or not state.get("pending"):
+            return
+        member, guild = self._wait_member_guild(uid, state)
+        interaction = _WaitInteraction(state)
+
+        async def _edit(view):
+            await self._edit_wait_message(state, view)
+        await self._start_wait(interaction, member, guild, _edit,
+                               misses=0,
+                               streak=int(state.get("streak", 0)))
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        """Restart giữa lúc chờ cắn: nối lại task theo trạng thái
+        đã lưu, trạng thái hết hạn thì dọn để board không kẹt."""
+        if getattr(self, "_wait_recovered", False):
+            return
+        self._wait_recovered = True
+        now = time.time()
+        for user in self.store.list_all("users"):
+            data = user.get("fish") or {}
+            state = data.get("wait")
+            if not state:
+                continue
+            if float(state.get("jerk_until", 0)) <= now:
+                data["wait"] = None
+                self._save(user)
+            else:
+                asyncio.create_task(
+                    self._wait_task(int(user["_id"]),
+                                    state["token"]))
+
+    async def _do_catch(self, interaction, member, guild,
+                        bypass_cooldown=False):
+        """Câu một lượt chốt tiền/mồi ngay: cá vàng claim nguyên tử
+        theo kênh, điểm giải tuần theo server. Trả dict kết quả
+        hoặc {'error': ...}. Dùng chung Câu ngay + Câu chờ cắn."""
+        now = time.time()
+        channel_key = int(interaction.channel_id or 0)
+        channel_id = str(channel_key)
+        chan_lock = self._channel_locks.setdefault(
+            channel_key, asyncio.Lock())
+        settle_notes = []
+        async with chan_lock:
             event = self.store.get("fish_events", channel_id) or {}
             golden = bool(event.get("until", 0) > now
                           and not event.get("claimed_by"))
             user = self._user(member.id)
+            if bypass_cooldown:
+                # Chế độ chờ cắn: thời gian chờ thay cooldown cần.
+                gl.fish_of(user)["last"] = 0
             result, error = gl.catch_fish_v2(
                 user, now, self.rng, golden_event=golden)
             if error:
                 self._save(user)
-                return await edit(self.home_view(member, guild, error))
+                return {"error": error, "user": user}
+            golden_started = False
             if golden:
                 event["claimed_by"] = str(member.id)
                 self.store.put("fish_events", channel_id, event)
@@ -593,10 +1242,162 @@ class Fishing(commands.Cog):
                 self.store.put("fish_events", channel_id, {
                     "until": now + 600, "claimed_by": None})
                 golden_started = True
-            else:
-                golden_started = False
             self._save(user)  # chốt tiền/mồi trước animation
-            sp = fd.SPECIES[result["kind"]]
+            if guild is not None:
+                guild_lock = self._guild_locks.setdefault(
+                    int(guild.id), asyncio.Lock())
+                async with guild_lock:
+                    settle_notes = self._settle_old_weeks(
+                        guild.id, now)
+                    week = gl.fish_week_key(now)
+                    doc = self._weekly_doc(guild.id, week)
+                    gl.weekly_add_points(doc, member.id,
+                                         result["points"])
+                    self.store.put("fish_weekly",
+                                   f"{guild.id}:{week}", doc)
+        if golden_started:
+            channel = getattr(interaction, "channel", None)
+            if channel is not None:
+                try:
+                    await channel.send(
+                        f"{self.em('yan28_ui_gem', guild)} "
+                        f"**Cá vàng xuất hiện ở kênh này!** Ai "
+                        f"câu tiếp theo trong 10 phút nhận thêm "
+                        f"**+{fd.GOLDEN_BONUS:,} $** "
+                        f"{self.gold(guild)} — bấm Câu ngay "
+                        "trên board câu cá nhé.")
+                except Exception:
+                    pass
+        return {"result": result, "user": user,
+                "golden_started": golden_started,
+                "settle_notes": settle_notes}
+
+    def _result_view(self, member, guild, user, result,
+                     golden_started=False, settle_notes=(),
+                     extra_line="", stop_button=False):
+        """Board kết quả 1 lượt câu, mỗi sự kiện phụ 1 dòng ngắn."""
+        sp = fd.SPECIES[result["kind"]]
+        data = gl.fish_of(user)
+        shiny = (f" {self.em('yan28_ui_sparkles', guild)} "
+                 f"**SHINY x5!**" if result["shiny"] else "")
+        mut = result.get("mutation")
+        mut_text = ""
+        if mut in fd.MUTATIONS:
+            mut_text = (f" {self.em(fd.MUTATIONS[mut][2], guild)} "
+                        f"**Đột biến {fd.MUTATIONS[mut][0]} "
+                        f"x{fd.MUTATIONS[mut][1]}** (cá đặc "
+                        "biệt, bán đắt hơn)")
+        sold_text = (f"Bán luôn **+{result['value']:,} $** "
+                     f"{self.gold(guild)}"
+                     if result["sold"] else
+                     f"Vào Túi cá ~**{result['value']:,} $** "
+                     f"{self.gold(guild)}")
+        extras = []
+        if result["is_new"]:
+            extras.append(f"Loài mới ({result['collection']}/320)")
+        if result["is_record"]:
+            extras.append("Kỷ lục mới")
+        if result["level_up"]:
+            extras.append(f"Lên cấp {result['level']}")
+        if result["combo_bonus"]:
+            extras.append(f"Chuỗi +{result['combo_bonus']:,} $")
+        if result["golden_bonus"]:
+            extras.append(f"Cá vàng +{result['golden_bonus']:,} $")
+        treasure = result.get("treasure")
+        if treasure:
+            line = (f"{self.em('yan19_chest', guild)} Vớt được "
+                    f"**rương kho báu**: +{treasure['scales']} "
+                    f"vảy ngọc, +{treasure['gold']:,} $")
+            if treasure.get("bait"):
+                line += (f", +{treasure['bait_qty']} "
+                         f"{fd.BAITS[treasure['bait']]['label']}")
+            extras.append(line)
+        for hit in result.get("milestones") or []:
+            extras.append(
+                f"{self.em('yan21_trophy', guild)} Album đủ "
+                f"{hit['count']} loài: nhận "
+                f"**+{hit['reward']:,} $**, danh hiệu "
+                f"**{hit['title']}**")
+        if result.get("season"):
+            extras.append(
+                "Cá đang mùa tuần này: điểm giải tuần nhân đôi")
+        if guild is not None:
+            extras.append(
+                f"{self.em('yan21_trophy', guild)} Giải tuần: "
+                f"+{result['points']} điểm")
+        extras.extend(settle_notes)
+        if extra_line:
+            extras.append(extra_line)
+        # Giật cần phụ: cá Siêu hiếm+ hoặc ~15% lượt thường, bấm
+        # trong 10 giây nhận thêm vảy ngọc. Không bấm không mất gì.
+        rarity_i = fd.RARITY_INDEX[sp["rarity"]]
+        jerk = None
+        if rarity_i >= 2 or self.rng.random() < 0.15:
+            token = f"{int(time.time() * 1000):x}" \
+                f"{self.rng.randrange(16 ** 4):x}"
+            jerk = {"token": token, "until": time.time() + 10,
+                    "scales": [2, 2, 4, 7, 12][rarity_i],
+                    "points": result["points"],
+                    "guild": str(guild.id) if guild else None}
+            data["jerk"] = jerk
+            self._save(user)
+            extras.append(
+                f"{self.em('yan28_ui_hook', guild)} Cá đang "
+                "giãy! Bấm **Giật cần!** trong 10 giây nhận "
+                f"thêm **{jerk['scales']} vảy ngọc**"
+                + (" + điểm giải tuần" if guild else "")
+                + " — không bấm cũng không mất gì.")
+        if golden_started:
+            extras.append("Cá vàng xuất hiện 10 phút, câu tiếp "
+                          f"nhận +{fd.GOLDEN_BONUS:,} $")
+        text = (
+            f"# {self.fish_em(result['kind'], guild)} "
+            f"{sp['label']}\n"
+            f"**{fd.RARITY_LABEL[sp['rarity']]}** • "
+            f"**{result['cm']:.1f} cm**{shiny}{mut_text} • "
+            f"{sold_text}\n"
+            f"Số dư **{nk.gold_of(user):,} $** "
+            f"{self.gold(guild)} • +{result['xp']} XP • "
+            f"Chuỗi x{result['combo']}"
+            + ("\n" + "\n".join(extras) if extras else ""))
+        uid = member.id
+        rows = [
+            [self._btn(uid, "cast", "Câu tiếp", guild,
+                       self._rod_icon(data),
+                       style=discord.ButtonStyle.success),
+             self._btn(uid, "bag", "Túi cá", guild,
+                       "yan28_ui_basket"),
+             self._btn(uid, "album", "Album", guild,
+                       "yan28_ui_star"),
+             self._btn(uid, "home", "Board câu", guild,
+                       "yan28_ui_wave")],
+        ]
+        second = []
+        if jerk:
+            second.append(self._btn(
+                uid, "jerk", "Giật cần!", guild, "yan28_ui_hook",
+                arg=jerk["token"],
+                style=discord.ButtonStyle.danger))
+        if stop_button:
+            second.append(self._btn(
+                uid, "waitstop", "Dừng câu liên tục", guild,
+                "yan10_cross", style=discord.ButtonStyle.danger))
+        if second:
+            rows.append(second)
+        return BoardView(timeout=None).set_board(
+            text=text, accent=RARITY_COLOR[sp["rarity"]], rows=rows)
+
+    async def _cast(self, interaction, member, guild, edit):
+        lock = self._locks.setdefault(member.id, asyncio.Lock())
+        if lock.locked():
+            return await interaction.followup.send(
+                "Đang câu rồi, chờ cá cắn xong đã nhé.", ephemeral=True)
+        async with lock:
+            got = await self._do_catch(interaction, member, guild)
+            if got.get("error"):
+                return await edit(
+                    self.home_view(member, guild, got["error"]))
+            result, user = got["result"], got["user"]
             data = gl.fish_of(user)
             rod_em = self.em(self._rod_icon(data), guild)
             wave = self.em("yan28_ui_wave", guild)
@@ -612,51 +1413,10 @@ class Fishing(commands.Cog):
                 await edit(BoardView(timeout=None).set_board(
                     text=frame, accent=BLUE, rows=[]))
                 await asyncio.sleep(0.85)
-            shiny = (f" {self.em('yan28_ui_sparkles', guild)} "
-                     f"**SHINY x5!**" if result["shiny"] else "")
-            sold_text = (f"Bán luôn **+{result['value']:,} $** "
-                         f"{self.gold(guild)}"
-                         if result["sold"] else
-                         f"Vào Túi cá ~**{result['value']:,} $** "
-                         f"{self.gold(guild)}")
-            extras = []
-            if result["is_new"]:
-                extras.append(f"Loài mới ({result['collection']}/320)")
-            if result["is_record"]:
-                extras.append("Kỷ lục mới")
-            if result["level_up"]:
-                extras.append(f"Lên cấp {result['level']}")
-            if result["combo_bonus"]:
-                extras.append(f"Chuỗi +{result['combo_bonus']:,} $")
-            if result["golden_bonus"]:
-                extras.append(f"Cá vàng +{result['golden_bonus']:,} $")
-            if golden_started:
-                extras.append("Cá vàng xuất hiện 10 phút, câu tiếp "
-                              f"nhận +{fd.GOLDEN_BONUS:,} $")
-            text = (
-                f"# {self.fish_em(result['kind'], guild)} "
-                f"{sp['label']}\n"
-                f"**{fd.RARITY_LABEL[sp['rarity']]}** • "
-                f"**{result['cm']:.1f} cm**{shiny} • {sold_text}\n"
-                f"Số dư **{nk.gold_of(user):,} $** "
-                f"{self.gold(guild)} • +{result['xp']} XP • "
-                f"Chuỗi x{result['combo']}"
-                + ("\n" + " • ".join(extras) if extras else ""))
-            uid = member.id
-            rows = [
-                [self._btn(uid, "cast", "Câu tiếp", guild,
-                           self._rod_icon(data),
-                           style=discord.ButtonStyle.success),
-                 self._btn(uid, "bag", "Túi cá", guild,
-                           "yan28_ui_basket"),
-                 self._btn(uid, "album", "Album", guild,
-                           "yan28_ui_star"),
-                 self._btn(uid, "home", "Board câu", guild,
-                           "yan28_ui_wave")],
-            ]
-            await edit(BoardView(timeout=None).set_board(
-                text=text, accent=RARITY_COLOR[sp["rarity"]],
-                rows=rows))
+            await edit(self._result_view(
+                member, guild, user, result,
+                golden_started=got["golden_started"],
+                settle_notes=got["settle_notes"]))
 
     async def handle(self, interaction, uid, action, arg):
         if interaction.user.id != uid:
@@ -672,6 +1432,88 @@ class Fishing(commands.Cog):
 
         user = self._user(uid)
         data = gl.fish_of(user)
+        if not action.startswith("wait") and action != "jerk" \
+                and data.get("wait"):
+            data["wait"] = None
+            self._save(user)
+        if action == "wait":
+            return await edit(self.wait_view(member, guild))
+        if action == "waittoggle":
+            data["wait_continuous"] = not bool(
+                data.get("wait_continuous"))
+            if data.get("wait"):
+                data["wait"]["continuous"] = \
+                    data["wait_continuous"]
+            self._save(user)
+            if data.get("wait"):
+                return await interaction.followup.send(
+                    "Đã " + ("bật" if data["wait_continuous"]
+                             else "tắt")
+                    + " câu liên tục từ vòng sau nhé.",
+                    ephemeral=True)
+            return await edit(self.wait_view(member, guild))
+        if action == "waitcast":
+            if data.get("wait"):
+                return await interaction.followup.send(
+                    "Đang chờ cá cắn rồi, canh phao nhé.",
+                    ephemeral=True)
+            return await self._start_wait(interaction, member,
+                                          guild, edit)
+        if action == "waitstop":
+            data["wait"] = None
+            data["wait_continuous"] = False
+            self._save(user)
+            return await edit(self.wait_view(
+                member, guild, "Đã dừng câu. Nghỉ chút nhé."))
+        if action == "waitjerk":
+            state = data.get("wait") or {}
+            if state.get("token") != arg or state.get("pending"):
+                return await interaction.followup.send(
+                    "Lượt chờ này hết hạn rồi. Thả câu lại nhé.",
+                    ephemeral=True)
+            now = time.time()
+            if now < float(state.get("bite_at", 0)) or \
+                    now > float(state.get("jerk_until", 0)):
+                # Giật sớm/quá giờ: cá thoát, không mất mồi.
+                return await self._wait_miss(member, guild, state,
+                                             edit=edit)
+            continuous = bool(state.get("continuous"))
+            streak = int(state.get("streak", 0)) + 1
+            data["wait"] = None
+            self._save(user)
+            got = await self._do_catch(interaction, member, guild,
+                                       bypass_cooldown=True)
+            if got.get("error"):
+                return await edit(self._escaped_view(
+                    member, guild, got["error"]))
+            user = got["user"]
+            data = gl.fish_of(user)
+            extra = ""
+            if streak % 5 == 0:
+                data["scales"] = int(data.get("scales", 0)) + 3
+                self._save(user)
+                extra = (f"Giật kịp {streak} lần liên tiếp: "
+                         "thưởng thêm 3 vảy ngọc")
+            if continuous:
+                marker = f"next{int(now * 1000):x}"
+                data["wait"] = {
+                    "token": marker, "pending": True,
+                    "continuous": True, "misses": 0,
+                    "streak": streak,
+                    "channel_id": state.get("channel_id"),
+                    "message_id": state.get("message_id"),
+                    "guild_id": state.get("guild_id"),
+                    "jerk_until": now + 30}
+                self._save(user)
+                asyncio.create_task(self._continuous_next(
+                    uid, marker))
+                extra = (extra + " • " if extra else "") + \
+                    "Câu liên tục: bot tự thả câu tiếp sau ít giây"
+            return await edit(self._result_view(
+                member, guild, user, got["result"],
+                golden_started=got["golden_started"],
+                settle_notes=got["settle_notes"],
+                extra_line=extra, stop_button=continuous))
         if action == "cast":
             return await self._cast(interaction, member, guild, edit)
         if action == "home":
@@ -697,6 +1539,78 @@ class Fishing(commands.Cog):
             return await edit(self.quest_view(member, guild))
         if action == "top":
             return await edit(self.top_view(member, guild))
+        if action == "jerk":
+            jerk = data.get("jerk") or {}
+            if jerk.get("token") != arg:
+                return await interaction.followup.send(
+                    "Hết lúc giật cần rồi, cá đã yên. Câu tiếp "
+                    "lượt nữa nhé.", ephemeral=True)
+            data["jerk"] = None
+            if time.time() > float(jerk.get("until", 0)):
+                self._save(user)
+                return await interaction.followup.send(
+                    "Chậm một chút rồi, hết 10 giây giật cần. "
+                    "Không mất gì đâu, câu tiếp nhé.",
+                    ephemeral=True)
+            data["scales"] = int(data.get("scales", 0)) \
+                + int(jerk.get("scales", 0))
+            self._save(user)
+            points_note = ""
+            if jerk.get("guild"):
+                gid = int(jerk["guild"])
+                guild_lock = self._guild_locks.setdefault(
+                    gid, asyncio.Lock())
+                async with guild_lock:
+                    self._settle_old_weeks(gid, time.time())
+                    week = gl.fish_week_key(time.time())
+                    doc = self._weekly_doc(gid, week)
+                    gl.weekly_add_points(doc, uid,
+                                         int(jerk.get("points", 0)))
+                    self.store.put("fish_weekly", f"{gid}:{week}", doc)
+                points_note = (f" và +{int(jerk.get('points', 0))} "
+                               "điểm giải tuần")
+            return await interaction.followup.send(
+                f"{self.em('yan28_ui_hook', guild)} Giật trúng! "
+                f"Nhận **+{int(jerk.get('scales', 0))} vảy ngọc**"
+                f"{points_note}.", ephemeral=True)
+        if action == "more":
+            return await edit(self.more_view(member, guild))
+        if action == "upgrade":
+            return await edit(self.upgrade_view(member, guild))
+        if action == "upgradeconfirm" and arg in fd.UPGRADES:
+            return await edit(
+                self.upgrade_confirm_view(member, guild, arg))
+        if action == "upgradedo" and arg in fd.UPGRADES:
+            level, paid = gl.buy_fish_upgrade(user, arg)
+            self._save(user)
+            note = (paid if level is None else
+                    f"Đã mua **{fd.UPGRADES[arg]['label']} cấp "
+                    f"{level}** hết {paid:,} vảy ngọc — "
+                    f"{self._upgrade_effect(arg, level)}.")
+            return await edit(self.upgrade_view(member, guild, note))
+        if action == "release":
+            return await edit(self.release_view(member, guild))
+        if action == "releaseconfirm" and arg in ("common", "all"):
+            return await edit(
+                self.release_confirm_view(member, guild, arg))
+        if action == "releasedo" and arg in ("common", "all"):
+            count, scales = gl.release_fish(user, arg,
+                                            now=time.time())
+            self._save(user)
+            note = (scales if count == 0 else
+                    f"Đã thả **{count} con cá**, nhận "
+                    f"**{scales:,} vảy ngọc**.")
+            return await edit(self.release_view(member, guild, note))
+        if action == "weekly":
+            note = ""
+            if guild is not None:
+                guild_lock = self._guild_locks.setdefault(
+                    int(guild.id), asyncio.Lock())
+                async with guild_lock:
+                    notes = self._settle_old_weeks(
+                        guild.id, time.time())
+                note = "\n".join(notes)
+            return await edit(self.weekly_view(member, guild, note))
         if action in ("help", "detail"):
             return await interaction.followup.send(
                 view=self.detail_view(member, guild), ephemeral=True)
@@ -757,6 +1671,15 @@ class Fishing(commands.Cog):
             note = error or (f"Đã mua 10 **{fd.BAITS[arg]['label']}** "
                              f"và dùng luôn.")
             return await edit(self.shop_view(member, guild, note))
+        if action == "claimwquest":
+            q, error = gl.claim_fish_weekly_quest(
+                user, int(arg or 0), time.time())
+            self._save(user)
+            note = error or (
+                f"Nhận thưởng nhiệm vụ tuần "
+                f"**+{q['reward']:,} vảy ngọc** "
+                f"{self.em('yan28_ui_gem', guild)}.")
+            return await edit(self.quest_view(member, guild, note))
         if action == "claimquest":
             q, error = gl.claim_fish_quest(
                 user, int(arg or 0), time.time())

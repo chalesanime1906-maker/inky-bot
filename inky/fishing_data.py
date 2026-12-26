@@ -180,6 +180,30 @@ RODS = {
                "cd": 12, "desc": "Lấp lánh dưới trăng: cá hiếm x5."},
     "than_bien": {"label": "Cần thần biển", "emoji": "yan35_rod_than_bien", "price": 500000, "rare": 8.0,
                   "cd": 8, "desc": "Huyền thoại của đảo sương: cá hiếm x8."},
+    # Cần chuyên biệt thêm cuối danh sách: không mạnh hơn cần cũ về
+    # mọi mặt, mỗi cần một hiệu ứng riêng dễ hiểu. Giá $ + vảy ngọc.
+    "kho_bau": {"label": "Cần kho báu", "emoji": "yan35_rod_kho_bau", "price": 30000,
+                "scales": 200, "rare": 2.0, "cd": 18, "effect": "treasure",
+                "desc": "Rương kho báu rơi thường gấp đôi (4% mỗi lượt)."},
+    "lap_lanh": {"label": "Cần lấp lánh", "emoji": "yan35_rod_lap_lanh",
+                 "price": 40000, "scales": 300, "rare": 2.0, "cd": 18,
+                 "effect": "shiny",
+                 "desc": "Cá SHINY dễ ra gấp đôi."},
+    "giai_tuan": {"label": "Cần giải tuần", "emoji": "yan35_rod_giai_tuan",
+                  "price": 25000, "scales": 150, "rare": 1.8, "cd": 18,
+                  "effect": "points",
+                  "desc": "Điểm giải câu cá tuần +50% mỗi lượt."},
+    "ca_to": {"label": "Cần cá to", "emoji": "yan35_rod_ca_to",
+              "price": 35000, "scales": 100, "rare": 1.8, "cd": 18,
+              "effect": "size",
+              "desc": "Cá câu được dài hơn 20%, bán đắt hơn chút."},
+    "hoc_viec": {"label": "Cần học việc", "emoji": "yan35_rod_hoc_viec",
+                 "price": 15000, "scales": 0, "rare": 1.5, "cd": 20,
+                 "effect": "xp",
+                 "desc": "XP câu cá gấp đôi, lên cấp mở khu nhanh hơn."},
+    "dem": {"label": "Cần đêm", "emoji": "yan35_rod_dem", "price": 45000,
+            "scales": 250, "rare": 2.2, "cd": 16, "effect": "night",
+            "desc": "Giờ vàng 18-20h cá hiếm dễ cắn hơn hẳn."},
 }
 
 BAITS = {
@@ -205,6 +229,42 @@ PITY_RARE = 25              # 25 lần không Siêu hiếm+ -> chắc chắn
 PITY_LEGEND = 90            # 90 lần không Huyền thoại+ -> chắc chắn
 GOLDEN_EVENT_RATE = 0.02    # cá vàng xuất hiện cả kênh
 GOLDEN_BONUS = 1500
+
+# -- Vảy ngọc / rương / đột biến / nâng cấp / mốc album / giải tuần ----
+# Vảy ngọc là tiền riêng của câu cá (không đổi ngược ra $): nguồn từ
+# rương kho báu + thả cá, tiêu vào nâng cấp vĩnh viễn. Thưởng $ mới
+# đều có trần để EV $/giờ không phình quá ~10%.
+TREASURE_RATE = 0.02        # 2% mỗi lượt câu vớt được rương
+TREASURE_BAIT_RATE = 0.20   # rương kèm gói mồi ngẫu nhiên
+TREASURE_BAIT_QTY = 3
+SCALE_VALUES = {"thuong": 1, "hiem": 3, "sieu_hiem": 10,
+                "huyen_thoai": 40, "than_thoai": 150}
+MUTATION_RATE = 0.015       # 1,5% cá đột biến (không đi cùng SHINY)
+MUTATIONS = {  # key -> (nhãn dễ hiểu, hệ số giá, icon custom sẵn có)
+    "khong_lo": ("Khổng lồ", 3, "yan28_ui_anchor"),
+    "phat_sang": ("Phát sáng", 4, "yan28_ui_sparkles"),
+    "bong_toi": ("Bóng tối", 5, "yan31_moon"),
+}
+UPGRADES = {  # key -> nhãn, icon, giá từng cấp (vảy ngọc), mô tả ngắn
+    "bag": {"label": "Túi cá to hơn", "icon": "yan28_ui_basket",
+            "prices": [100, 200, 400, 800]},
+    "luck": {"label": "Bùa cá hiếm", "icon": "yan28_ui_star",
+             "prices": [150, 300, 600, 1200, 2400]},
+    "shiny": {"label": "Bùa SHINY", "icon": "yan28_ui_sparkles",
+              "prices": [300, 600, 1200]},
+}
+# Mốc album: (số loài, thưởng $ một lần, danh hiệu câu cá)
+MILESTONES = [
+    (25, 2000, "Tay câu ao làng"),
+    (50, 5000, "Người quen sông nước"),
+    (100, 15000, "Thợ câu bờ biển"),
+    (150, 30000, "Kẻ săn biển sâu"),
+    (200, 60000, "Bậc thầy cần câu"),
+    (250, 120000, "Huyền thoại đại dương"),
+    (320, 300000, "Chúa tể 320 loài"),
+]
+WEEKLY_POINTS = dict(SCALE_VALUES)   # điểm giải tuần theo bậc cá
+WEEKLY_PRIZES = [25000, 15000, 10000]  # hạng 1/2/3 mỗi tuần/server
 
 
 def zone_species(zone: str, rarity: str | None = None) -> list[str]:

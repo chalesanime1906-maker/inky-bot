@@ -122,7 +122,8 @@ HELP_CATEGORIES = [
      "Người mới tặng cần tre + 20 mồi, 5 lần đầu chắc chắn có cá, mồi miễn phí 10 cái/giờ\n"
      "320 loài 5 khu: Ao Làng → Sông Quê → Bờ Biển → Biển Sâu → Đảo Thần Thoại, mở theo cấp câu cá\n"
      "Cá SHINY giá x5 • pity 25 lần chắc Siêu hiếm+ • giờ vàng 18-20h cá hiếm dễ cắn\n"
-     "**`iyfish album <tên>`** tìm cá • **`iyfish bag`** túi cá • **`iycraft`** shop cần/mồi"),
+     "Câu thỉnh thoảng vớt rương kho báu lấy **vảy ngọc** (tiền riêng câu cá) để nâng cấp túi/bùa ở nút **Thêm: nâng cấp, giải tuần**; thả cá trong Túi cá cũng được vảy\n"
+     "**Giải tuần** theo server: câu là có điểm, hạng 1/2/3 nhận 25.000/15.000/10.000 $ • nút **Câu chờ cắn**: thả câu canh phao, cá cắn bấm Giật cần trong 4 giây, bật Câu liên tục bot tự thả tiếp • **`iyfish album <tên>`** tìm cá • **`iyfish bag`** túi cá • **`iycraft`** shop cần/mồi"),
     ("santhu", "Săn thú 180 loài", "6 khu rừng, album, bẫy/mồi nhử",
      "**`iyhunt`** · `/hunt` — Board săn thú: Đi săn/Đổi khu/Album/Shop bẫy/Nhiệm vụ\n"
      "Người mới tặng bẫy gỗ + mồi nhử, lần đầu chắc chắn bắt được thú\n"

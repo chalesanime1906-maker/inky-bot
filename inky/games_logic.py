@@ -455,6 +455,14 @@ def fish_of(user: dict) -> dict:
     data.setdefault("combo_at", 0)
     data.setdefault("quest", {})
     data.setdefault("tutorial", 0)
+    # Vảy ngọc (tiền riêng câu cá) + nâng cấp vĩnh viễn + mốc album
+    # đã nhận thưởng. Record cũ thiếu field tự có mặc định 0.
+    data.setdefault("scales", 0)
+    upgrades = data.setdefault("upgrades", {})
+    for _key in fd.UPGRADES:
+        upgrades.setdefault(_key, 0)
+    data.setdefault("milestones", [])
+    data.setdefault("quest_week", {})
     if data["rod"] not in RODS:
         data["rod"] = "tre"
     if data["zone"] not in fd.ZONES:
@@ -485,6 +493,146 @@ def fish_of(user: dict) -> dict:
                          "shiny": False, "value": FISH[kind]["sell"]})
         _sync_bag(data)
     return data
+
+
+def fish_bag_max(data: dict) -> int:
+    """Sức chứa túi cá: 60 ô nền + 10 ô/cấp nâng cấp Túi cá."""
+    level = int((data.get("upgrades") or {}).get("bag", 0))
+    return fd.BAG_MAX + 10 * max(0, level)
+
+
+def fish_title(data: dict) -> str | None:
+    """Danh hiệu câu cá theo mốc album cao nhất đã đạt (None nếu
+    chưa tới mốc 25 loài)."""
+    owned = len(data.get("collection") or {})
+    title = None
+    for count, _reward, name in fd.MILESTONES:
+        if owned >= count:
+            title = name
+    return title
+
+
+def _release_eligible(data: dict, mode: str) -> list:
+    """Cá thả được: luôn né cá khóa. mode 'common' chỉ Thường+Hiếm,
+    mode 'all' mọi bậc còn lại."""
+    locked = set(data.get("locked", []))
+    out = []
+    for item in data.get("bag_items", []):
+        if item["kind"] in locked:
+            continue
+        if mode == "common" and fd.RARITY_INDEX[
+                FISH[item["kind"]]["rarity"]] > 1:
+            continue
+        out.append(item)
+    return out
+
+
+def _item_scales(item: dict) -> int:
+    value = fd.SCALE_VALUES[FISH[item["kind"]]["rarity"]]
+    return value * 3 if item.get("shiny") else value
+
+
+def release_preview(data: dict, mode: str) -> tuple[int, int]:
+    """(số con thả được, số vảy ngọc nhận) cho màn xác nhận."""
+    items = _release_eligible(data, mode)
+    return len(items), sum(_item_scales(i) for i in items)
+
+
+def release_fish(user: dict, mode: str, now: float = 0):
+    """Thả cá đổi vảy ngọc. Trả (số con, số vảy) hoặc (0, lỗi).
+    Không tính nhiệm vụ bán cá, cá khóa luôn được giữ lại."""
+    data = fish_of(user)
+    if mode not in ("common", "all"):
+        return 0, "Chọn thả Thường+Hiếm hoặc thả hết trừ cá khóa nhé."
+    items = _release_eligible(data, mode)
+    if not items:
+        return 0, "Không có cá nào thả được (túi trống hoặc cá đã khóa)."
+    scales = sum(_item_scales(i) for i in items)
+    drop = {id(i) for i in items}
+    data["bag_items"] = [i for i in data["bag_items"]
+                         if id(i) not in drop]
+    _sync_bag(data)
+    data["scales"] = int(data.get("scales", 0)) + scales
+    if now:
+        _weekly_quest_progress(data, now, "release", len(items))
+    return len(items), scales
+
+
+def buy_fish_upgrade(user: dict, key: str):
+    """Mua 1 cấp nâng cấp bằng vảy ngọc. Trả (cấp mới, giá đã trả)
+    hoặc (None, lỗi dễ hiểu)."""
+    data = fish_of(user)
+    info = fd.UPGRADES.get(key)
+    if not info:
+        return None, "Không có nâng cấp này."
+    level = int(data["upgrades"].get(key, 0))
+    if level >= len(info["prices"]):
+        return None, f"{info['label']} đã cấp tối đa rồi."
+    price = info["prices"][level]
+    have = int(data.get("scales", 0))
+    if have < price:
+        return None, (f"Chưa đủ vảy ngọc: cần {price:,}, cậu có "
+                      f"{have:,}. Thả cá trong Túi cá để lấy thêm nhé.")
+    data["scales"] = have - price
+    data["upgrades"][key] = level + 1
+    return level + 1, price
+
+
+def fish_week_key(now: float) -> str:
+    """Tuần giải câu cá: ngày thứ Hai đầu tuần (giờ VN) dạng ISO."""
+    from datetime import datetime, timezone, timedelta
+    day = datetime.fromtimestamp(
+        now, timezone(timedelta(hours=7))).date()
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
+def weekly_points(rarity: str, cm: float, cm_lo: float,
+                  cm_hi: float, shiny: bool = False,
+                  mutation: str | None = None) -> int:
+    """Điểm giải tuần 1 con cá: điểm bậc + thưởng kích thước tối đa
+    +50% điểm bậc; SHINY hoặc đột biến nhân đôi (không cộng dồn)."""
+    base = fd.WEEKLY_POINTS[rarity]
+    ratio = (cm - cm_lo) / max(1.0, cm_hi - cm_lo)
+    points = base + round(base * 0.5 * min(1.0, max(0.0, ratio)))
+    if shiny or mutation:
+        points *= 2
+    return points
+
+
+def weekly_add_points(doc: dict, uid, points: int) -> dict:
+    scores = doc.setdefault("scores", {})
+    entry = scores.setdefault(str(uid), {"points": 0, "casts": 0})
+    entry["points"] = int(entry.get("points", 0)) + int(points)
+    entry["casts"] = int(entry.get("casts", 0)) + 1
+    return doc
+
+
+def weekly_ranking(doc: dict) -> list:
+    """[(uid, điểm, số lượt)] điểm cao trước, hòa thì uid nhỏ trước
+    cho ổn định."""
+    rows = [(uid, int(v.get("points", 0)), int(v.get("casts", 0)))
+            for uid, v in (doc.get("scores") or {}).items()]
+    rows.sort(key=lambda r: (-r[1], int(r[0]) if str(r[0]).isdigit()
+                             else 0))
+    return rows
+
+
+def weekly_settle(doc: dict) -> list:
+    """Chốt tuần đúng một lần: trả [(uid, hạng, thưởng $, điểm)].
+    Đã chốt rồi thì trả [] để không trả thưởng đôi."""
+    if doc.get("settled"):
+        return []
+    doc["settled"] = True
+    winners = []
+    for rank, (uid, points, _casts) in enumerate(
+            weekly_ranking(doc)[:3], 1):
+        if points <= 0:
+            continue
+        winners.append((uid, rank, fd.WEEKLY_PRIZES[rank - 1], points))
+    doc["winners"] = [{"uid": uid, "rank": rank, "prize": prize,
+                       "points": points}
+                      for uid, rank, prize, points in winners]
+    return winners
 
 
 def zone_unlocked(data: dict, zone: str) -> tuple[bool, str]:
@@ -615,12 +763,81 @@ def buy_rod(user: dict, rod: str):
         return "Không có cần này."
     if rod not in data["rods"]:
         price = RODS[rod]["price"]
+        scales = int(RODS[rod].get("scales", 0))
         if gold_of(user) < price:
             return f"Không đủ $: cần {price:,}, cậu có {gold_of(user):,}."
+        if int(data.get("scales", 0)) < scales:
+            return (f"Chưa đủ vảy ngọc: cần {scales:,}, cậu có "
+                    f"{int(data.get('scales', 0)):,}. Thả cá trong "
+                    "Túi cá để lấy thêm nhé.")
         add_gold(user, -price)
+        data["scales"] = int(data.get("scales", 0)) - scales
         data["rods"].append(rod)
     data["rod"] = rod
     return None
+
+
+def seasonal_fish(now: float) -> dict:
+    """Cá đang mùa tuần này: một họ cá ở một khu, chọn cố định theo
+    tuần (thứ Hai giờ VN) nên cả server thấy giống nhau."""
+    from datetime import date
+    week = fish_week_key(now)
+    pairs = []
+    seen = set()
+    for slug, label, zone, family, *_rest in fd.BASES:
+        if (zone, family) not in seen:
+            seen.add((zone, family))
+            pairs.append((zone, family, label))
+    zone, family, label = pairs[date.fromisoformat(week).toordinal()
+                                % len(pairs)]
+    return {"week": week, "zone": zone, "family": family,
+            "label": label, "zone_label": fd.ZONES[zone]["label"]}
+
+
+WEEKLY_QUESTS = [
+    {"id": "wcatch100", "label": "Câu 100 lần trong tuần",
+     "target": 100, "metric": "catch", "reward": 100},
+    {"id": "wtreasure3", "label": "Mở 3 rương kho báu trong tuần",
+     "target": 3, "metric": "treasure", "reward": 150},
+    {"id": "wrelease20", "label": "Thả 20 cá lấy vảy trong tuần",
+     "target": 20, "metric": "release", "reward": 100},
+]
+
+
+def fish_weekly_quests(data: dict, now: float) -> list[dict]:
+    """3 nhiệm vụ tuần cố định, reset thứ Hai giờ VN, thưởng vảy
+    ngọc. Không thay nhiệm vụ ngày."""
+    week = fish_week_key(now)
+    quest = data.setdefault("quest_week", {})
+    if quest.get("week") != week:
+        quest.clear()
+        quest.update({"week": week, "items": [
+            dict(q, progress=0, claimed=False)
+            for q in WEEKLY_QUESTS[:3]]})
+    return quest["items"]
+
+
+def _weekly_quest_progress(data: dict, now: float, metric: str,
+                           amount=1):
+    for q in fish_weekly_quests(data, now):
+        if not q["claimed"] and q["metric"] == metric:
+            q["progress"] = min(q["target"], q["progress"] + amount)
+
+
+def claim_fish_weekly_quest(user: dict, index: int, now: float):
+    data = fish_of(user)
+    items = fish_weekly_quests(data, now)
+    if not (0 <= index < len(items)):
+        return None, "Không có nhiệm vụ tuần này."
+    q = items[index]
+    if q["claimed"]:
+        return None, "Nhiệm vụ tuần này nhận thưởng rồi."
+    if q["progress"] < q["target"]:
+        return None, (f"Chưa xong: {q['progress']}/{q['target']} — "
+                      f"{q['label']}.")
+    q["claimed"] = True
+    data["scales"] = int(data.get("scales", 0)) + q["reward"]
+    return q, None
 
 
 def _pick_rarity(data, zone, boost, rng, beginner=False):
@@ -678,19 +895,44 @@ def catch_fish_v2(user: dict, now: float, rng=None,
     beginner = int(data.get("caught", 0)) < 5
     data["baits"][bait_key] -= 1
     data["last"] = now
-    boost = rod["rare"] * bait["rare"] * weather["rare"]
+    # Bùa cá hiếm: +3% tỉ lệ cá hiếm mỗi cấp, nhân vào boost sẵn có.
+    luck = int(data["upgrades"].get("luck", 0))
+    boost = rod["rare"] * bait["rare"] * weather["rare"] \
+        * (1 + 0.03 * luck)
+    if rod.get("effect") == "night" and weather["golden"]:
+        boost *= 1.8  # Cần đêm: giờ vàng cá hiếm dễ cắn hơn hẳn
     rarity_i = _pick_rarity(data, zone, boost, rng, beginner)
     if beginner and int(data.get("caught", 0)) == 4:
         rarity_i = 1
     pool = fd.zone_species(zone, fd.RARITIES[rarity_i][0])
-    kind = rng.choices(pool, weights=[FISH[k]["w"] for k in pool])[0]
+    season = seasonal_fish(now)
+    in_season_zone = season["zone"] == zone
+    # Cá đang mùa: họ cá của tuần dễ gặp gấp 3 trong khu của nó,
+    # tỉ lệ bậc tổng thể giữ nguyên.
+    pool_weights = [FISH[k]["w"] * (3 if in_season_zone
+                                    and FISH[k]["family"]
+                                    == season["family"] else 1)
+                    for k in pool]
+    kind = rng.choices(pool, weights=pool_weights)[0]
     sp = FISH[kind]
+    is_season = in_season_zone and sp["family"] == season["family"]
     cm_lo, cm_hi = sp["cm"]
     cm = round(rng.triangular(cm_lo, cm_hi, (cm_lo + cm_hi) / 2), 1)
+    if rod.get("effect") == "size":
+        cm = round(cm * 1.2, 1)  # Cần cá to: dài hơn 20%
     size_factor = 0.75 + 0.85 * ((cm - cm_lo) / max(1, cm_hi - cm_lo))
-    shiny = rng.random() < fd.SHINY_RATE * bait["shiny"] * weather["shiny"]
+    # Bùa SHINY: +10% tỉ lệ SHINY tương đối mỗi cấp.
+    shiny_charm = int(data["upgrades"].get("shiny", 0))
+    shiny = rng.random() < fd.SHINY_RATE * bait["shiny"] \
+        * weather["shiny"] * (1 + 0.10 * shiny_charm) \
+        * (2 if rod.get("effect") == "shiny" else 1)
+    # Đột biến: cá đặc biệt bán đắt hơn, không đi cùng SHINY.
+    mutation = None
+    if not shiny and rng.random() < fd.MUTATION_RATE:
+        mutation = rng.choice(list(fd.MUTATIONS))
+    mut_mult = fd.MUTATIONS[mutation][1] if mutation else 1
     value = max(1, int(round(sp["sell"] * size_factor
-                             * (5 if shiny else 1))))
+                             * (5 if shiny else 1) * mut_mult)))
     # Combo: câu tiếp trong 2 phút thì chuỗi tăng, mỗi mốc 5 tặng
     # bonus nhỏ có trần, không farm vô hạn.
     if now - float(data.get("combo_at", 0)) <= 120:
@@ -706,6 +948,8 @@ def catch_fish_v2(user: dict, now: float, rng=None,
     if beginner:
         data["tutorial"] = int(data.get("tutorial", 0)) + 1
     xp_gain = fd.RARITIES[rarity_i][2] + (20 if shiny else 0)
+    if rod.get("effect") == "xp":
+        xp_gain *= 2  # Cần học việc
     old_level = fish_level(int(data.get("xp", 0)))[0]
     data["xp"] = int(data.get("xp", 0)) + xp_gain
     new_level = fish_level(data["xp"])[0]
@@ -715,11 +959,23 @@ def catch_fish_v2(user: dict, now: float, rng=None,
     is_record = record is None or cm > float(record.get("cm", 0))
     if is_record:
         data["records"][kind] = {"cm": cm, "value": value,
-                                 "shiny": bool(shiny)}
+                                 "shiny": bool(shiny),
+                                 "mutation": mutation}
     best = data.get("best")
     if best is None or value > int(best.get("value", 0)):
         data["best"] = {"kind": kind, "cm": cm, "value": value,
-                        "shiny": bool(shiny)}
+                        "shiny": bool(shiny), "mutation": mutation}
+    # Mốc album: đạt mốc loài mới thì thưởng $ + danh hiệu đúng một
+    # lần (người cũ đã nhiều loài nhận bù các mốc chưa nhận).
+    milestones_hit = []
+    claimed = set(data.get("milestones") or [])
+    for count, reward, title in fd.MILESTONES:
+        if len(data["collection"]) >= count and count not in claimed:
+            claimed.add(count)
+            add_gold(user, reward)
+            milestones_hit.append({"count": count, "reward": reward,
+                                   "title": title})
+    data["milestones"] = sorted(claimed)
     if rarity_i >= 2:
         data["pity_rare"] = 0
     else:
@@ -732,7 +988,7 @@ def catch_fish_v2(user: dict, now: float, rng=None,
     tier = data.get("autosell_tier", "all")
     autosell = bool(data.get("autosell")) and (
         tier == "all" or rarity_i <= fd.RARITY_INDEX.get(tier, 0))
-    bag_full = len(data["bag_items"]) >= BAG_MAX
+    bag_full = len(data["bag_items"]) >= fish_bag_max(data)
     sold = autosell or bag_full
     golden_bonus = 0
     if golden_event:
@@ -743,15 +999,45 @@ def catch_fish_v2(user: dict, now: float, rng=None,
         _quest_progress(data, now, "sell", value)
     else:
         data["bag_items"].append({"kind": kind, "cm": cm,
-                                  "shiny": bool(shiny), "value": value})
+                                  "shiny": bool(shiny), "value": value,
+                                  "mutation": mutation})
         _sync_bag(data)
+    # Rương kho báu 2%: vảy ngọc + $ nhỏ có trần ~2x EV khu đang câu
+    # (trung bình ~1x EV nên chỉ cộng ~2% EV), 20% kèm gói mồi.
+    treasure = None
+    if rng.random() < fd.TREASURE_RATE * (
+            2 if rod.get("effect") == "treasure" else 1):
+        cap = max(10, int(2 * fd.expected_value(zone)))
+        treasure = {"scales": rng.randint(1, 5),
+                    "gold": rng.randint(1, cap), "cap": cap,
+                    "bait": None, "bait_qty": 0}
+        if rng.random() < fd.TREASURE_BAIT_RATE:
+            treasure["bait"] = rng.choice(list(BAITS))
+            treasure["bait_qty"] = fd.TREASURE_BAIT_QTY
+            data["baits"][treasure["bait"]] = int(
+                data["baits"].get(treasure["bait"], 0)) \
+                + treasure["bait_qty"]
+        data["scales"] = int(data.get("scales", 0)) \
+            + treasure["scales"]
+        add_gold(user, treasure["gold"])
     _quest_progress(data, now, "catch", 1)
+    _weekly_quest_progress(data, now, "catch", 1)
+    if treasure:
+        _weekly_quest_progress(data, now, "treasure", 1)
     if rarity_i >= 1:
         _quest_progress(data, now, "rare", 1)
     _quest_progress(data, now, "species", 1, kind)
     _quest_progress(data, now, "combo", int(data["combo"]))
     return {
         "kind": kind, "cm": cm, "shiny": bool(shiny), "value": value,
+        "mutation": mutation,
+        "points": round(weekly_points(
+            sp["rarity"], cm, cm_lo, cm_hi, bool(shiny), mutation)
+            * (2 if is_season else 1)
+            * (1.5 if rod.get("effect") == "points" else 1)),
+        "season": is_season,
+        "treasure": treasure, "milestones": milestones_hit,
+        "scales": int(data.get("scales", 0)),
         "sold": sold, "bag_full": bag_full, "xp": xp_gain,
         "level": new_level, "level_up": new_level > old_level,
         "combo": int(data["combo"]), "combo_bonus": combo_bonus,
