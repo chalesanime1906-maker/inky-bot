@@ -774,6 +774,20 @@ def test_fish_cards_attached_and_fallback_text():
             12, 1, "", ["yan28_ca_chep"])
     assert (_time.time() - start) / 5 < 0.35
     assert 10_000 < len(raw) < 260_000
+    # Nền ảnh thật từng khu + chờ cắn + đêm sao đều có file, thẻ
+    # cuối dưới 180KB; thiếu ảnh rơi về nền vẽ không lỗi
+    for _name in ("ao_lang", "song_que", "bo_bien", "bien_sau",
+                  "dao_than", "wait", "night"):
+        assert (fimg._FISH_BG / f"{_name}.jpg").exists()
+        assert fimg._bg_photo(_name) is not None
+    assert fimg._bg_photo("khong_co") is None
+    assert fimg._bg("khong_co") is not None
+    for _raw in (fimg.wait_card("song_que", "bite", True),
+                 fimg.result_card("dao_than", "yan28_ca_chep",
+                                  "Cá chép", "than_thoai",
+                                  "Thần thoại", 100.0, 9999, False,
+                                  5000, 10, 1)):
+        assert 10_000 < len(_raw) < 180_000
     # Fallback: render vỡ -> board chữ đầy đủ, không file
     orig = fimg.home_card
     fimg.home_card = lambda *a, **k: (_ for _ in ()).throw(

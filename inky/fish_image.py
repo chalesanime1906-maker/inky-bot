@@ -1,8 +1,9 @@
 """Thẻ ảnh câu cá: phong cảnh khu + sprite emoji thật của bot.
 
 Board chữ thuần cũ nhìn như bảng số liệu. Module này vẽ thẻ
-960x540 kiểu bot câu cá nổi tiếng: nền phong cảnh theo khu
-(gradient trời/nước, đồi đảo, sóng, bong bóng), cá/cần/mồi là
+960x540 kiểu bot câu cá nổi tiếng: nền là ẢNH PHONG CẢNH THẬT
+tải từ Pexels theo từng khu (assets/fish_bg/, nguồn ở NOTICE.md
+cùng thư mục), cá/cần/mồi là
 sprite emoji gốc đang hiện trên Discord (không vẽ lại cá), thông
 tin chính thành chip/pill to rõ đọc được trên mobile. Nền cache
 theo khu, sprite cache theo tên+cỡ; render JPEG nhẹ. Mọi hàm trả
@@ -20,6 +21,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 _ASSETS = Path(__file__).parent / "assets"
 _EMOJI = _ASSETS / "emoji"
 _FONTS = _ASSETS / "fonts"
+_FISH_BG = _ASSETS / "fish_bg"
 
 W, H = 960, 540
 _cache: dict = {}
@@ -114,8 +116,45 @@ def _gradient(size, top, bottom):
     return img
 
 
+def _bg_photo(name: str):
+    """Ảnh nền thật 960x540 trong assets/fish_bg, phủ tối nhẹ +
+    gradient đáy cho thẻ kem/footer nổi rõ. None nếu thiếu/lỗi."""
+    key = f"photo:{name}"
+    if key in _cache:
+        cached = _cache[key]
+        return cached.copy() if cached is not None else None
+    img = None
+    path = _FISH_BG / f"{name}.jpg"
+    if path.exists():
+        try:
+            with Image.open(path) as raw:
+                img = ImageOps.fit(raw.convert("RGB"), (W, H),
+                                   Image.LANCZOS).convert("RGBA")
+            overlay = Image.new("RGBA", (W, H), (8, 20, 40, 26))
+            img.alpha_composite(overlay)
+            grad = Image.new("RGBA", (1, H))
+            for y in range(H):
+                alpha = int(90 * max(0.0, (y - H * 0.62))
+                            / (H * 0.38)) if y > H * 0.62 else 0
+                grad.putpixel((0, y), (5, 15, 35, alpha))
+            img.alpha_composite(grad.resize((W, H)))
+            d = ImageDraw.Draw(img, "RGBA")
+            d.rounded_rectangle([6, 6, W - 7, H - 7], radius=28,
+                                outline=(255, 255, 255, 110), width=3)
+        except Exception:
+            img = None
+    _cache[key] = img
+    return img.copy() if img is not None else None
+
+
 def _bg(zone: str):
-    """Phong cảnh khu: trời, mặt trời/trăng, đồi đảo, nước, sóng,
+    """Nền khu: ảnh thật trước, thiếu ảnh rơi về nền vẽ cũ."""
+    photo = _bg_photo(zone)
+    return photo if photo is not None else _bg_drawn(zone)
+
+
+def _bg_drawn(zone: str):
+    """Phong cảnh khu vẽ dự phòng: trời, mặt trời/trăng, đồi đảo, nước, sóng,
     bong bóng, tia sáng. Cache theo khu."""
     key = f"bg:{zone}"
     if key in _cache:
@@ -217,9 +256,12 @@ def _finish(img):
     d = ImageDraw.Draw(img, "RGBA")
     _text(d, (W - 24, H - 26), "Inky • Câu cá", 15,
           (255, 255, 255, 200), bold=False, anchor="ra")
-    buf = io.BytesIO()
-    img.convert("RGB").save(buf, "JPEG", quality=86)
-    return buf.getvalue()
+    rgb = img.convert("RGB")
+    for quality in (86, 80, 74):
+        buf = io.BytesIO()
+        rgb.save(buf, "JPEG", quality=quality, optimize=True)
+        if buf.tell() <= 180_000 or quality == 74:
+            return buf.getvalue()
 
 
 def _glow(img, cx, cy, r, color):
@@ -279,8 +321,13 @@ def home_card(zone, zone_label, zone_desc, level, album, bag,
 def result_card(zone, fish_emoji, name, rarity_key, rarity_label,
                 cm, value, sold, balance, xp, combo, shiny=False,
                 mutation_label="", extras=()):
-    """Thẻ kết quả: cá to giữa khung phát sáng màu bậc."""
-    img = _bg(zone)
+    """Thẻ kết quả: cá to giữa khung phát sáng màu bậc. Bậc
+    Huyền thoại/Thần thoại dùng nền đêm sao cho sang."""
+    img = None
+    if rarity_key in ("huyen_thoai", "than_thoai"):
+        img = _bg_photo("night")
+    if img is None:
+        img = _bg(zone)
     color = _RARITY_RGB.get(rarity_key, (56, 189, 248))
     _glow(img, 300, 258, 185, color)
     d = ImageDraw.Draw(img, "RGBA")
@@ -317,7 +364,7 @@ def result_card(zone, fish_emoji, name, rarity_key, rarity_label,
 def wait_card(zone, state, continuous=False):
     """Màn chờ cắn: phao trên mặt nước; cắn câu thì vòng sóng +
     chữ to; cá thoát thì phao lặng xám."""
-    img = _bg(zone)
+    img = _bg_photo("wait") or _bg(zone)
     d = ImageDraw.Draw(img, "RGBA")
     bob_x, bob_y = 480, 322
     # Dây câu từ trên xuống phao
