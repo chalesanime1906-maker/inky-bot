@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .config import TIMEZONE
+from .yandere_lines import YANDERE_LINES
 
 TZ = ZoneInfo(TIMEZONE)
 
@@ -89,13 +90,7 @@ def match_trigger(content: str, triggers: dict[str, str]) -> str | None:
     return None
 
 
-YAN_TAG_REPLIES = (
-    "Gọi Inky làm gì thế, nhớ người ta rồi à? ",
-    "Đừng có chạy đi đâu đấy, ở lại Động với Inky đi.",
-    "Hmm? Cậu vừa tag Inky đúng không, Inky nghe rõ lắm đó.",
-    "Chỉ được nhìn Inky thôi, nghe chưa?",
-    "Muốn gì thì nói đi, Inky đang nhìn cậu này.",
-)
+YAN_TAG_REPLIES = YANDERE_LINES
 
 
 def reveal_frames(results, rolling, suffix=""):

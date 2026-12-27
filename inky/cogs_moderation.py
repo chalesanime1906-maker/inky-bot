@@ -1,5 +1,6 @@
 """Trigger/tag, snipe, mute/clear/lock, log sự kiện."""
 import random
+from collections import deque
 from datetime import timedelta
 
 import discord
@@ -9,6 +10,24 @@ from . import util
 from . import config
 from .common import (embed, find_channel,
                      resolve_prefix_command, staff_only)
+from .yandere_lines import pick_yandere_line
+
+
+def explicit_tag(content: str, bot_id: int) -> bool:
+    """Tag thật = markup mention gõ thẳng trong nội dung tin.
+
+    Reply vào tin của bot kèm ping không có markup này trong
+    content nên không bị xem là tag.
+    """
+    return (f"<@{bot_id}>" in (content or "")
+            or f"<@!{bot_id}>" in (content or ""))
+
+
+def strip_bot_tag(content: str, bot_id: int) -> str:
+    text = content or ""
+    for mention in (f"<@{bot_id}>", f"<@!{bot_id}>"):
+        text = text.replace(mention, " ")
+    return " ".join(text.split())
 
 
 class Moderation(commands.Cog):
@@ -16,6 +35,8 @@ class Moderation(commands.Cog):
         self.bot = bot
         self.store = bot.store
         self._snipes: dict[int, dict] = {}  # channel_id -> tin vừa xóa
+        # Câu yandere vừa dùng theo (kênh, người) để không lặp gần.
+        self._yan_recent: dict[tuple[int, int], deque] = {}
 
     def _triggers(self) -> dict:
         doc = self.store.get("config", "triggers") or {}
@@ -34,21 +55,28 @@ class Moderation(commands.Cog):
     async def on_message(self, message: discord.Message):
         if message.author.bot or not message.guild:
             return
-        if self.bot.user in message.mentions and \
-                len(message.content.split()) <= 3:
-            # Tag kèm lệnh iy/ly khớp lệnh thật thì để lệnh chạy,
-            # không chen câu banter tag.
-            stripped = message.content
-            for mention in (f"<@{self.bot.user.id}>",
-                            f"<@!{self.bot.user.id}>"):
-                stripped = stripped.replace(mention, " ").strip()
-            if resolve_prefix_command(
-                    stripped, self.bot.all_commands,
-                    prefixes=config.PREFIXES,
-                    canonical=config.PREFIX) is None:
-                await message.reply(
-                    random.choice(util.YAN_TAG_REPLIES))
-            return
+        # Chỉ tag thật (markup mention trong content) mới ra câu
+        # yandere. Reply vào tin Inky kèm ping không phải tag.
+        if explicit_tag(message.content, self.bot.user.id):
+            stripped = strip_bot_tag(message.content,
+                                     self.bot.user.id)
+            # Tag trống/gọi chơi ngắn: câu yandere. Tag kèm câu
+            # hỏi thật hoặc nội dung dài: giữ đường cũ (trigger).
+            if len(stripped.split()) <= 6 and "?" not in stripped:
+                # Tag kèm lệnh iy/ly khớp lệnh thật thì để lệnh
+                # chạy, không chen câu banter tag.
+                if resolve_prefix_command(
+                        stripped, self.bot.all_commands,
+                        prefixes=config.PREFIXES,
+                        canonical=config.PREFIX) is None:
+                    key = (message.channel.id, message.author.id)
+                    recent = self._yan_recent.setdefault(
+                        key, deque(maxlen=40))
+                    _, line = pick_yandere_line(
+                        random, recent,
+                        getattr(message.author, "display_name", ""))
+                    await message.reply(line)
+                return
         reply = util.match_trigger(message.content, self._triggers())
         if reply:
             await message.channel.send(reply)
