@@ -76,10 +76,8 @@ def test_fish_home_short_detail_has_chance_ev():
     detail = text_of(cog.detail_view(MEMBER))
     assert "Cơ hội:" in detail and "Ước tính" in detail
     assert "Thời tiết" in detail
-    album_view = cog.album_view(MEMBER)
-    album = text_of(album_view)
-    # Giá từng loài nằm trong thẻ ảnh album, chữ chỉ còn tiêu đề
-    assert getattr(album_view, "fish_file", None) is not None
+    album = text_of(cog.album_view(MEMBER))
+    assert "~30 $" in album  # giá album có $
     assert len(album.splitlines()) <= 10
 
 
