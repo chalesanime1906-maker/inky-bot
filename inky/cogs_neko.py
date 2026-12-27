@@ -10,6 +10,7 @@ import io
 import math
 import os
 import random
+import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -660,6 +661,43 @@ def _podium_image(top3):
     img.save(buf, "PNG", optimize=True)
     return buf.getvalue()
 
+_CHANNEL_LINK_RE = re.compile(
+    r"(?:https?://)?(?:canary\.|ptb\.)?"
+    r"(?:discord\.com|discordapp\.com)/channels/"
+    r"(?P<guild>\d{17,20})/(?P<channel>\d{17,20})")
+_CHANNEL_MENTION_RE = re.compile(r"<#(?P<channel>\d{17,20})>")
+_CHANNEL_ID_RE = re.compile(r"^\d{17,20}$")
+
+
+def parse_channel_ref(text):
+    """Link/mention/ID kênh Discord -> (guild_id|None, channel_id).
+
+    Nhận discord.com + canary/ptb + discordapp.com, mention <#id>
+    và ID trần; không khớp trả None."""
+    raw = str(text or "").strip()
+    match = _CHANNEL_LINK_RE.search(raw)
+    if match:
+        return int(match.group("guild")), int(match.group("channel"))
+    match = _CHANNEL_MENTION_RE.search(raw)
+    if match:
+        return None, int(match.group("channel"))
+    if _CHANNEL_ID_RE.match(raw):
+        return None, int(raw)
+    return None
+
+
+def noi_tu_move_word(content):
+    """Từ trông như nước nối: đúng 2 âm chữ cái, không lệnh/link.
+
+    Trả từ đã chuẩn hoá hoặc None (chat thường, lệnh iy/ly//,
+    link, số, emoji đều bị loại)."""
+    word = noi_tu.normalize(content)
+    parts = word.split()
+    if len(parts) != 2 or not all(p.isalpha() for p in parts):
+        return None
+    return word
+
+
 class Neko(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -682,6 +720,39 @@ class Neko(commands.Cog):
         # Serialize đặt cược tài xỉu: hai submit song song cùng
         # đọc room/user rồi ghi đè nhau từng làm mất cược đã trừ $.
         self._bet_lock = asyncio.Lock()
+        # Canh kênh nối từ qua DM, chỉ owner: trạng thái lưu bền
+        # trong store nên restart xong tự canh tiếp kênh cũ.
+        self._watch_lock = asyncio.Lock()
+        self._watch_seen_msgs: set[int] = set()
+        self._watch = self._load_watch()
+
+    # -- canh kênh nối từ qua DM (chỉ owner) ---------------------------
+    _WATCH_COLL = "owner_watch"
+
+    def _load_watch(self):
+        try:
+            doc = self.store.get(self._WATCH_COLL,
+                                 str(nk.BOT_OWNER_ID)) or {}
+        except Exception:
+            doc = {}
+        channel_id = doc.get("channel_id")
+        if not channel_id:
+            return None
+        return {"guild_id": doc.get("guild_id"),
+                "channel_id": int(channel_id),
+                "used": {noi_tu.normalize(w)
+                         for w in doc.get("used") or []
+                         if isinstance(w, str)}}
+
+    def _save_watch(self):
+        if not self._watch:
+            self.store.delete(self._WATCH_COLL, str(nk.BOT_OWNER_ID))
+            return
+        self.store.put(self._WATCH_COLL, str(nk.BOT_OWNER_ID), {
+            "guild_id": self._watch.get("guild_id"),
+            "channel_id": self._watch["channel_id"],
+            "used": sorted(self._watch["used"])[-500:],
+        })
 
     # -- tiện ích ---------------------------------------------------------
     def _gold(self, guild=None):
@@ -1669,6 +1740,151 @@ class Neko(commands.Cog):
             await ctx.send(f"Âm **{syllable}**: **{word}**\n"
                            f"Còn {left}/5 lượt gợi ý hôm nay.")
 
+    # -- DM owner: gửi link kênh để bot canh + gợi ý từ bẫy -----------
+    _WATCH_STOP = {"dừng", "dung", "stop", "tắt", "tat"}
+    _WATCH_STATUS = {"trạng thái", "trang thai", "status", "xem"}
+
+    @classmethod
+    def _watch_dm_command(cls, content):
+        """Chuẩn hoá lệnh DM: bỏ prefix iy/ly cách/dính nếu có."""
+        text = noi_tu.normalize(content)
+        for prefix in config.PREFIXES:
+            if text == prefix:
+                return ""
+            if text.startswith(prefix + " "):
+                return text[len(prefix) + 1:].strip()
+            if text.startswith(prefix) and \
+                    text[len(prefix):] in cls._WATCH_STOP | \
+                    cls._WATCH_STATUS:
+                return text[len(prefix):]
+        return text
+
+    async def _dm_owner(self, text):
+        user = self.bot.get_user(nk.BOT_OWNER_ID)
+        if user is None:
+            try:
+                user = await self.bot.fetch_user(nk.BOT_OWNER_ID)
+            except Exception:
+                return False
+        try:
+            await user.send(text)
+            return True
+        except Exception as exc:
+            print(f"[inky] DM owner lỗi: {exc}")
+            return False
+
+    async def _handle_watch_dm(self, message):
+        """DM của owner: link kênh = bắt đầu/đổi kênh canh, dừng/
+        trạng thái tương ứng. Người khác: im lặng tuyệt đối."""
+        if message.author.id != nk.BOT_OWNER_ID:
+            return False
+        content = message.content or ""
+        command = self._watch_dm_command(content)
+        if command in self._WATCH_STOP:
+            async with self._watch_lock:
+                was = self._watch
+                self._watch = None
+                self._watch_seen_msgs.clear()
+                self._save_watch()
+            await message.channel.send(
+                "Đã dừng canh kênh." if was
+                else "Đang không canh kênh nào.")
+            return True
+        if command in self._WATCH_STATUS:
+            if self._watch:
+                channel = self.bot.get_channel(
+                    self._watch["channel_id"])
+                name = getattr(channel, "name", None) or \
+                    self._watch["channel_id"]
+                await message.channel.send(
+                    f"Đang canh #{name}. Gửi link khác để đổi kênh, "
+                    "gửi `dừng` để tắt.")
+            else:
+                await message.channel.send(
+                    "Đang không canh kênh nào. Gửi link kênh nối từ "
+                    "vào đây để bắt đầu.")
+            return True
+        ref = parse_channel_ref(content)
+        if ref is None:
+            return False  # DM thường/lệnh khác: không chen vào
+        guild_id, channel_id = ref
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(channel_id)
+            except Exception:
+                channel = None
+        guild = getattr(channel, "guild", None)
+        me = getattr(guild, "me", None) if guild else None
+        perms = None
+        if channel is not None and me is not None:
+            try:
+                perms = channel.permissions_for(me)
+            except Exception:
+                perms = None
+        if channel is None or guild is None or \
+                (guild_id and guild.id != guild_id) or perms is None \
+                or not perms.view_channel \
+                or not perms.read_message_history:
+            await message.channel.send(
+                "Bot chưa vào server đó hoặc không có quyền xem "
+                "kênh này nên không canh được. Mời bot vào server "
+                "và cấp quyền xem kênh + đọc lịch sử tin nhắn nhé.")
+            return True
+        async with self._watch_lock:
+            self._watch = {"guild_id": guild.id,
+                           "channel_id": channel.id, "used": set()}
+            self._watch_seen_msgs.clear()
+            self._save_watch()
+        await message.channel.send(
+            f"Đang canh #{channel.name} ({guild.name}). Cứ có "
+            "người khác nối từ là tôi DM từ bẫy ngay. Gửi link "
+            "khác để đổi kênh, gửi `dừng` để tắt.")
+        return True
+
+    async def _watch_trigger(self, message):
+        """Tin trong kênh đang canh: người khác nối từ -> DM owner
+        đúng 1 từ bẫy âm cuối (âm cuối ít đường nối nhất, ưu tiên
+        cụt đường), tránh từ đã thấy trong phiên canh."""
+        watch = getattr(self, "_watch", None)
+        if not watch or message.channel.id != watch["channel_id"]:
+            return
+        if message.author.bot:
+            return
+        word = noi_tu_move_word(message.content or "")
+        if word is None:
+            return
+        if (message.content or "").strip().startswith("/") or \
+                resolve_prefix_command(
+                    message.content, self.bot.all_commands,
+                    prefixes=config.PREFIXES,
+                    canonical=config.PREFIX) is not None:
+            return
+        async with self._watch_lock:
+            # Kênh có thể đã đổi/dừng trong lúc chờ khóa.
+            if not self._watch or \
+                    self._watch["channel_id"] != message.channel.id:
+                return
+            if message.id in self._watch_seen_msgs:
+                return
+            self._watch_seen_msgs.add(message.id)
+            if len(self._watch_seen_msgs) > 1000:
+                self._watch_seen_msgs = set(
+                    list(self._watch_seen_msgs)[-500:])
+            self._watch["used"].add(word)
+            if message.author.id == nk.BOT_OWNER_ID:
+                self._save_watch()
+                return  # từ của owner: chỉ ghi nhớ, không gợi ý
+            waiting = word.split()[1]
+            trap = noi_tu.suggest(waiting, used=self._watch["used"])
+            if trap is None and self._watch["used"]:
+                trap = noi_tu.suggest(waiting)
+            if trap:
+                self._watch["used"].add(trap)
+            self._save_watch()
+        await self._dm_owner(
+            trap if trap else f"{waiting}: cụt đường, không có từ nối")
+
     @staticmethod
     def _message_reference(message):
         """Reference reply vào đúng tin của người chơi, không ping họ.
@@ -1899,8 +2115,21 @@ class Neko(commands.Cog):
     # -- Chấm nước đi trong kênh ---------------------------------------------
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if message.author.bot or not message.guild:
+        if message.author.bot:
             return
+        if not message.guild:
+            # DM: chỉ xử lý link kênh/lệnh canh của owner, còn lại
+            # để prefix command routing của bot tự lo.
+            if not hasattr(self, "_watch_lock"):
+                self._watch_lock = asyncio.Lock()
+                self._watch_seen_msgs = set()
+                self._watch = self._load_watch()
+            await self._handle_watch_dm(message)
+            return
+        # Kênh đang canh (nếu có): gợi ý DM chạy song song, không
+        # chặn chấm ván nối từ của chính Inky ở kênh đó.
+        if getattr(self, "_watch", None):
+            await self._watch_trigger(message)
         content = message.content.strip()
         if content.lower() == "start!":
             return await self._start_vua(message.channel)
