@@ -287,3 +287,15 @@ lúa vàng cây chín thay `yan20_ripe` sparkles ở board nông trại/
 iyme (gacha ??? vẫn giữ sparkles). Tên mới yan35 vì yan34 cần/
 bẫy đã gắn bản nhỏ khó phân biệt trên Discord. Image-check
 contact sheet 64px + 20px nền tối: phân biệt rõ từng bậc.
+
+## Lịch sử chat quản trị yan36_* (2026-12-28)
+Microsoft Fluent Emoji 3D (MIT, github.com/microsoft/fluentui-emoji),
+giữ nguyên file gốc 256px: Love letter -> `yan36_love_letter`
+(nội dung đã xóa), Open book -> `yan36_open_book` (tiêu đề tin
+đã sửa), Memo -> `yan36_memo` (Trước), Pencil -> `yan36_pencil`
+(Sau), Paperclip -> `yan36_paperclip` (đính kèm), Link ->
+`yan36_link` (nhảy tới tin), Speech balloon -> `yan36_speech`
+(danh sách xóa hàng loạt), Round pushpin -> `yan36_pin` (kênh).
+Image-check contact sheet nền tối: từng hình đúng chủ thể, rõ ở
+size emoji. Fallback rỗng trong EMOJI_FALLBACK, application emoji
+tự gắn lúc bot khởi động.

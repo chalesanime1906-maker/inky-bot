@@ -149,6 +149,14 @@ except Exception:
 # Cây chín thật (bông lúa vàng) thay yan20_ripe vốn là sparkles;
 # tên mới yan35_ripe vì tên cũ đã gắn sparkles trên Discord.
 EMOJI_FALLBACK.update({"yan35_ripe": "🌾"})
+# Lịch sử chat quản trị yan36_*: Fluent Emoji 3D đúng chủ thể
+# (thư tình/sách mở/memo/bút chì/kẹp giấy/liên kết/bong bóng
+# chat/ghim), fallback RỖNG để unicode không lọt thẻ thông báo;
+# không thuộc _BULK_PREFIXES nên gắn ngay lúc load.
+EMOJI_FALLBACK.update({name: "" for name in (
+    "yan36_love_letter", "yan36_open_book", "yan36_memo",
+    "yan36_pencil", "yan36_paperclip", "yan36_link",
+    "yan36_speech", "yan36_pin")})
 EMOJI_FALLBACK.update({"yan8_gold": "💸", "yan12_bag": "🎒",
                        "yan12_ticket": "🎟️"})
 _BULK_PREFIXES = ("yan28_", "yan29_", "yan30_", "yan31_")

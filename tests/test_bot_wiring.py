@@ -13,7 +13,7 @@ EXPECTED_COMMANDS = {
     "ytset", "noitu", "goiy", "confess", "birthday", "birthdays",
     "ticketpanel", "close", "giveaway", "reroll", "announce", "schedule",
     "schedules", "unschedule", "pickroles", "trigger", "tag", "snipe",
-    "mute", "unmute", "clear", "lock", "unlock",
+    "mute", "unmute", "clear", "lock", "unlock", "lichsu",
     "daily", "bal", "give", "goldtop", "taixiu", "taixiustats", "vua", "me",
     "baucua", "slot", "cf", "txx", "farm", "fish", "craft", "army",
     "boss", "pvp", "pvptop", "pvpinfo", "masoi", "spyfall", "mines",

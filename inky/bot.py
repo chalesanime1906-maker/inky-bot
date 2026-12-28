@@ -20,7 +20,7 @@ from .cogs_hunt import HUNT_DYNAMIC_ITEMS, Hunt
 from .cogs_community import Community, PickRolesView, TicketPanelView, CloseTicketView
 from .cogs_copygames import COPY_DYNAMIC_ITEMS, CopyGames
 from .cogs_pet import PET_DYNAMIC_ITEMS, PetLife
-from .cogs_moderation import Moderation
+from .cogs_moderation import HISTORY_DYNAMIC_ITEMS, Moderation
 from .cogs_extra import Extra
 from .cogs_games import (AnxinView, BauCuaView, BlackjackView, DYNAMIC_ITEMS,
                          EkSurrenderView, EkView, FarmPlantView,
@@ -177,6 +177,7 @@ HELP_CATEGORIES = [
      "Không nhập cược thì đấu với người khác cho vui."),
     ("khac", "Tính năng khác", "Quản lý, cộng đồng, thông báo",
      "**Quản lý** (Ban kỷ luật): `/mute` `/unmute` `/clear` `/lock` `/unlock` · `/trigger add`\n"
+     "**Lịch sử chat** (quản trị, riêng tư): tin xóa/sửa tự báo vào kênh riêng `#lịch-sử-chat` · `/lichsu` · `iylichsu #kênh @người từ-khóa` — tin hiện/đã xóa/đã sửa, lọc + xuất .txt\n"
      "**Cộng đồng**: `/confess` ẩn danh (media/kênh khác +100k) · `/birthday` `/birthdays` · `/pickroles`\n"
      "**Từ điển**: `/report <từ>` báo cáo từ · `/them-tu <từ>` thêm từ nối từ dùng ngay\n"
      "**Ảnh**: `/check-var @user` xem avatar tự xóa (20s 50k/1p 20k) · `/rmbg` xóa nền 200 $\n"
@@ -546,7 +547,8 @@ class InkyBot(commands.Bot):
                                *HUNT_DYNAMIC_ITEMS,
                                *PET_DYNAMIC_ITEMS,
                                *COPY_DYNAMIC_ITEMS,
-                               *ADMIN_DYNAMIC_ITEMS)
+                               *ADMIN_DYNAMIC_ITEMS,
+                               *HISTORY_DYNAMIC_ITEMS)
         # Slash đồng bộ toàn cục: mọi server bot có mặt đều dùng được `/`.
         # Sau đó xoá bản guild cũ ở Động Yan để không hiện trùng 2 bộ lệnh.
         try:
