@@ -41,7 +41,9 @@ NO_PING = discord.AllowedMentions.none()
 # URL + quote), KHÔNG vẽ ảnh/tải avatar nên gửi tức thì kể cả khi
 # spam xóa. Không copy layout field của bot tham chiếu. Emoji là
 # custom đã gắn; chưa gắn thì bỏ icon, không lọt unicode mặc định.
-HISTORY_CHANNEL_NAME = "lịch-sử-chat"
+# Tên kênh đồng bộ khung/icon với các kênh mục Quản Trị
+# (╭»│📓・nhật・ký / ╰»│🔑・phòng・quản・gia): kênh này nằm giữa.
+HISTORY_CHANNEL_NAME = "├»│📜・lịch・sử・chat"
 HISTORY_CHANNEL_TOPIC = (
     "Lịch sử chat quản trị — Inky tự báo tin đã xóa/đã sửa ở đây. "
     "Chỉ Ban kỷ luật/Admin xem được. Gõ /lichsu để tra cứu.")
@@ -249,9 +251,11 @@ class Moderation(commands.Cog):
 
     @staticmethod
     def _history_name_match(channel) -> bool:
+        # Bỏ mọi ký tự khung/dấu nối để khớp cả tên trơn lẫn tên
+        # có khung/icon: lịch-sử-chat, ├»│📜・lịch・sử・chat...
         name = str(getattr(channel, "name", "") or "").lower()
-        return ("lịch-sử-chat" in name or "lich-su-chat" in name
-                or "lịch sử chat" in name)
+        squashed = "".join(ch for ch in name if ch.isalnum())
+        return "lịchsửchat" in squashed or "lichsuchat" in squashed
 
     def _is_history_channel(self, channel) -> bool:
         if channel is None:
@@ -353,8 +357,15 @@ class Moderation(commands.Cog):
                 return self._history_fallback(
                     guild, "bot thiếu quyền Manage Channels nên "
                     "không tạo được #lịch-sử-chat")
-            log_channel = find_channel(guild, "log")
-            category = getattr(log_channel, "category", None)
+            # Ưu tiên mục Quản Trị; không có mới theo mục của
+            # kênh nhật ký.
+            category = next(
+                (c for c in getattr(guild, "categories", []) or []
+                 if "quản trị" in str(
+                     getattr(c, "name", "")).lower()), None)
+            if category is None:
+                log_channel = find_channel(guild, "log")
+                category = getattr(log_channel, "category", None)
             try:
                 channel = await guild.create_text_channel(
                     HISTORY_CHANNEL_NAME,
@@ -507,15 +518,17 @@ class Moderation(commands.Cog):
         if image:
             children.append(discord.ui.MediaGallery(
                 discord.MediaGalleryItem(image)))
+        # Footer giờ tuyệt đối HH:mm gọn một dòng: mốc <t:R> hiện
+        # thành hộp xám + ID dài làm footer vỡ dòng rất xấu.
         created = getattr(message, "created_at", None)
-        when = (f"gửi <t:{int(created.timestamp())}:R>"
-                if created else "vừa xong")
-        verb = "sửa" if edited else "xóa"
+        sent = (created.astimezone(ICT).strftime("%H:%M")
+                if created else "--:--")
+        verb = "Sửa" if edited else "Xóa"
+        now = datetime.now(ICT).strftime("%H:%M · %d/%m/%Y")
         clock = self.em(HISTORY_NOTIFY_EMOJI["clock"], guild)
         heart = self.em(HISTORY_NOTIFY_EMOJI["heart"], guild)
-        footer = (f"-# {clock} {when} · {verb} "
-                  f"<t:{int(time.time())}:R> · `ID {author.id}` · "
-                  f"{heart} Động Yan · lịch sử chat")
+        footer = (f"-# {clock} Gửi {sent} · {verb} {now} · "
+                  f"{heart} Động Yan")
         children.append(discord.ui.Separator())
         children.append(discord.ui.TextDisplay(
             " ".join(footer.split())))
@@ -553,8 +566,9 @@ class Moderation(commands.Cog):
         clock = self.em(HISTORY_NOTIFY_EMOJI["clock"], guild)
         heart = self.em(HISTORY_NOTIFY_EMOJI["heart"], guild)
         lines.append(" ".join((
-            f"-# {clock} <t:{int(time.time())}:R> · "
-            f"{heart} Động Yan · lịch sử chat").split()))
+            f"-# {clock} "
+            f"{datetime.now(ICT).strftime('%H:%M · %d/%m/%Y')} · "
+            f"{heart} Động Yan").split()))
         view = BoardView(timeout=None).set_board(
             text="\n".join(lines), accent=ROSE)
         return {"view": view}

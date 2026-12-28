@@ -591,11 +591,14 @@ def test_deleted_notify_native_posts_to_history_not_log(monkeypatch):
     text = board_text(kwargs["view"])
     assert "**ĐÃ XÓA**" in text
     assert f"**{member.display_name}**" in text
-    assert channel.mention in text and f"`ID {member.id}`" in text
+    assert channel.mention in text
+    # Footer gọn: giờ HH:mm, không hộp <t:R>, không ID dài vỡ dòng
+    assert "<t:" not in text and f"ID {member.id}" not in text
+    assert "Gửi " in text and "Xóa " in text
     assert "> Sao ko chơi tập th đi" in text  # quote nội dung
     assert "@\u200beveryone" in text
     assert "[anh-chup.png](https://cdn.example/anh-chup.png)" in text
-    assert "Động Yan · lịch sử chat" in text
+    assert "Động Yan" in text
     for label in OLD_FIELD_LABELS:
         assert label not in text
     assert not EMOJI_UNICODE.search(text), text
