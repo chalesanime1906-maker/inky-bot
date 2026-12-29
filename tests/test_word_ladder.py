@@ -34,11 +34,15 @@ def text_of(view):
 
 def test_pool_loads_and_rejects_invented_word():
     valid, puzzle, adjacency = cl.load_ladder()
-    assert len(valid) == 1667
+    assert len(valid) > 3500
     assert len(puzzle) == 744
     assert set(puzzle) <= valid
-    # LARE bị báo "không có từ này" trong video mẫu
+    # LARE bị báo "không có từ này" trong video mẫu; từ thật từng
+    # bị X oan (pail, mink) phải có trong kho mở rộng
     assert "lare" not in valid
+    assert "zzzz" not in valid
+    for word in ("pail", "mink", "sear", "slop"):
+        assert word in valid, word
     for word in ("fine", "line", "live", "love", "nose", "lose",
                  "lore", "core", "care", "jane", "stop"):
         assert word in valid, word
@@ -53,8 +57,10 @@ def test_shortest_paths_match_video():
     assert path[0] == "fine" and path[-1] == "love"
     for a, b in zip(path, path[1:]):
         assert sum(x != y for x, y in zip(a, b)) == 1
-    assert len(cl.ladder_path("nose", "care")) - 1 == 4
-    assert len(cl.ladder_path("jane", "stop")) - 1 == 8
+    # Kho mở rộng có đường tắt hơn video mẫu (nose->care 3 bước,
+    # jane->stop 6 bước thay vì 4 và 8)
+    assert len(cl.ladder_path("nose", "care")) - 1 == 3
+    assert len(cl.ladder_path("jane", "stop")) - 1 == 6
     # Tránh từ đã dùng: đường đi không quay lại đường cũ
     hint_path = cl.ladder_path("live", "love", banned=["fine",
                                                        "line"])
