@@ -210,6 +210,84 @@ def hangman_image(wrong: int, answer: str = "",
     return out.getvalue()
 
 
+def ladder_image(chain, target, par=None) -> bytes:
+    """Chuỗi ô Word Ladder kiểu video: mỗi hàng một từ, chữ vừa
+    đổi tô vàng, hàng hiện tại viền hồng, đích ở cuối (xám chờ,
+    xanh khi đã tới). Chuỗi dài rút gọn giữa bằng hàng ba chấm."""
+    chain = [str(w).lower() for w in chain] or ["????"]
+    target = str(target).lower()
+    reached = chain[-1] == target
+    rows = list(enumerate(chain))
+    if len(rows) > 10:
+        rows = rows[:3] + [None] + rows[-6:]
+    cell, gap, row_h, pad = 92, 12, 106, 28
+    tiles_w = cell * 4 + gap * 3
+    width = 760
+    height = pad * 2 + 76 + row_h * (len(rows) + (0 if reached else 1))
+    img = _gradient(width, height, (49, 46, 129), (15, 23, 42))
+    d = ImageDraw.Draw(img)
+    head = f"{chain[0].upper()} → {target.upper()}"
+    if par:
+        head += f"  •  ngắn nhất {par} bước"
+    _pill(d, width // 2, pad + 30, head, (255, 255, 255), size=36,
+          max_w=width - 40)
+    x0 = (width - tiles_w) // 2
+
+    def draw_row(y, word, prev=None, state="done"):
+        for col, ch in enumerate(word):
+            x = x0 + col * (cell + gap)
+            changed = prev is not None and prev[col] != ch
+            if state == "target":
+                fill, fg = (34, 197, 94), (255, 255, 255)
+                outline, width_o = (187, 247, 208), 3
+            elif state == "waiting":
+                fill, fg = (30, 41, 59), (148, 163, 184)
+                outline, width_o = (100, 116, 139), 3
+            elif changed:
+                fill, fg = (250, 204, 21), (15, 23, 42)
+                outline, width_o = (254, 240, 138), 3
+            else:
+                fill, fg = (248, 250, 252), (15, 23, 42)
+                outline, width_o = (203, 213, 225), 2
+            if state == "current":
+                outline, width_o = (244, 114, 182), 6
+            d.rounded_rectangle([x, y, x + cell, y + cell], 16,
+                                fill=fill, outline=outline,
+                                width=width_o)
+            d.text((x + cell / 2, y + cell / 2 + 2), ch.upper(),
+                   font=_gfont(52), anchor="mm", fill=fg)
+
+    y = pad + 76
+    for item in rows:
+        if item is None:
+            d.text((width / 2, y + cell / 2), "• • •",
+                   font=_gfont(44), anchor="mm",
+                   fill=(203, 213, 225))
+        else:
+            idx, word = item
+            prev = chain[idx - 1] if idx else None
+            state = ("target" if reached and idx == len(chain) - 1
+                     else "current" if idx == len(chain) - 1
+                     else "done")
+            draw_row(y, word, prev, state)
+            if idx == 0:
+                d.text((x0 - 18, y + cell / 2), "ĐẦU",
+                       font=_gfont(26), anchor="rm",
+                       fill=(203, 213, 225))
+            if state == "current":
+                d.text((x0 + tiles_w + 18, y + cell / 2),
+                       "HIỆN TẠI", font=_gfont(26), anchor="lm",
+                       fill=(244, 114, 182))
+        y += row_h
+    if not reached:
+        draw_row(y, target, state="waiting")
+        d.text((x0 - 18, y + cell / 2), "ĐÍCH", font=_gfont(26),
+               anchor="rm", fill=(74, 222, 128))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
 class CopyGames(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -295,7 +373,8 @@ class CopyGames(commands.Cog):
                         and now > float(room.get("deadline", 0)):
                     await self._tienlen_timeout(key)
                     continue
-                if room["kind"] in ("wordle", "hangman", "quiz") \
+                if room["kind"] in ("wordle", "hangman", "quiz",
+                                    "wordladder") \
                         and now > float(room.get("deadline", 0)):
                     await self._word_room_expire(key)
                     return
@@ -632,9 +711,52 @@ class CopyGames(commands.Cog):
     def _word_key(self, kind, channel_id):
         return f"{kind}:{channel_id}"
 
+    def ladder_view(self, room, guild=None, note="",
+                    finished=False):
+        chain = room.get("chain") or [room["start"]]
+        steps = len(chain) - 1
+        hints_left = cl.LADDER_MAX_HINTS - int(room.get("hints", 0))
+        lines = [
+            f"# {self.em('yan31_sparkles', guild)} Đổi Chữ • "
+            f"**{room['start'].upper()} → "
+            f"{room['target'].upper()}**",
+            f"Đã đi **{steps} bước** • ngắn nhất "
+            f"**{room['par']} bước**"
+            + ("" if finished else
+               f" • hết giờ <t:{int(room['deadline'])}:R>"),
+        ]
+        if not finished:
+            lines.append(
+                "Mỗi bước đổi đúng 1 chữ cái thành từ thật: "
+                f"`iydoichu <từ>`. Bước đúng +100 $ "
+                f"(tối đa {room['par'] + 4} bước đầu), về đích "
+                f"+600 $ {self.gold(guild)}.")
+        if note:
+            lines.append(note)
+        rows = [] if finished else [[
+            self._btn(0, "wlhint", f"Gợi ý (còn {hints_left})",
+                      guild, "yan31_star", arg=room["channel_id"],
+                      style=discord.ButtonStyle.primary,
+                      disabled=hints_left <= 0),
+            self._btn(0, "wlhelp", "Chi tiết", guild,
+                      "yan36_open_book", arg=room["channel_id"]),
+            self._btn(0, "wlquit", "Bỏ ván", guild, "yan22_flag",
+                      arg=room["channel_id"],
+                      style=discord.ButtonStyle.danger),
+        ]]
+        png = ladder_image(chain, room["target"], room["par"])
+        view = BoardView(timeout=None).set_board(
+            text="\n".join(lines),
+            accent=GOLD if finished else BLUE, rows=rows,
+            image="wordladder.png")
+        return view, discord.File(io.BytesIO(png),
+                                  "wordladder.png")
+
     def word_view(self, room, guild=None, note=""):
         kind = room["kind"]
         chan = room["channel_id"]
+        if kind == "wordladder":
+            return self.ladder_view(room, guild, note)
         if kind == "wordle":
             lines = [f"# {self.em('yan31_sparkles', guild)} Wordle "
                      "Tiếng Việt • từ 5 chữ không dấu"]
@@ -696,10 +818,19 @@ class CopyGames(commands.Cog):
     async def _start_word_room(self, ctx, kind):
         key = self._word_key(kind, ctx.channel.id)
         async with self._lock(key):
-            if self.store.get("copy_rooms", key):
+            existing = self.store.get("copy_rooms", key)
+            if existing and kind != "wordladder":
                 return await ctx.send(
                     f"Kênh đang có ván {kind} rồi, chơi tiếp ván đó "
                     "nhé.")
+            if existing:  # Đổi Chữ: gõ lại lệnh là xem ván đang chạy
+                room = existing
+                view, file = self.word_view(room, ctx.guild)
+                msg = await ctx.send(view=view, file=file)
+                room["msg_id"] = str(msg.id)
+                self.store.put("copy_rooms", key, room)
+                self._ensure_task(key)
+                return
             room = {"kind": kind, "channel_id": str(ctx.channel.id),
                     "host": ctx.author.id, "phase": "play",
                     "guesses": [], "letters": [], "wrong": 0,
@@ -707,6 +838,12 @@ class CopyGames(commands.Cog):
             if kind == "wordle":
                 room["answer"] = self.rng.choice(cl.WORDLE_WORDS)
                 room["deadline"] = time.time() + 600
+            elif kind == "wordladder":
+                start, target, par = cl.ladder_new_puzzle(self.rng)
+                room.update(start=start, target=target, par=par,
+                            chain=[start], hints=0,
+                            last_author=None, last_at=0,
+                            deadline=time.time() + 600)
             elif kind == "hangman":
                 room["answer"] = self.rng.choice(cl.HANGMAN_WORDS)
                 room["deadline"] = time.time() + 600
@@ -859,6 +996,80 @@ class CopyGames(commands.Cog):
     async def quiz_cmd(self, ctx):
         await self._start_word_room(ctx, "quiz")
 
+    @commands.hybrid_command(
+        name="wordladder",
+        description="Đổi Chữ: nối từ tiếng Anh 4 chữ, mỗi bước "
+                    "đổi đúng 1 chữ cái tới từ đích",
+        aliases=["doichu", "noichu"])
+    @discord.app_commands.describe(
+        tu="Từ 4 chữ cái cho bước tiếp theo (bỏ trống mở/xem ván)")
+    async def wordladder_cmd(self, ctx, tu: str = ""):
+        key = self._word_key("wordladder", ctx.channel.id)
+        if not tu:
+            return await self._start_word_room(ctx, "wordladder")
+        word = tu.strip().lower()
+        async with self._lock(key):
+            room = self.store.get("copy_rooms", key)
+            if not room:
+                return await ctx.send(
+                    "Chưa có ván Đổi Chữ. Gõ `iydoichu` mở ván nhé.")
+            chain = room["chain"]
+            code = cl.ladder_validate(
+                chain[-1], word, chain, ctx.author.id,
+                room.get("last_author"), room.get("last_at", 0))
+            if code != "ok":
+                reasons = {
+                    "format": "Đi bằng từ đúng 4 chữ cái tiếng "
+                              "Anh, vd `iydoichu line`.",
+                    "used": f"**{word.upper()}** đã dùng trong ván "
+                            "này rồi, đổi từ khác nhé.",
+                    "change": f"Chỉ đổi đúng 1 chữ cái so với "
+                              f"**{chain[-1].upper()}** thôi, "
+                              f"**{word.upper()}** đổi hơn 1 chữ.",
+                    "unknown": f"Không có từ **{word.upper()}** "
+                               "trong kho từ của bot.",
+                    "self": "Cậu vừa đi bước trước rồi, đợi người "
+                            "khác đi đã (vắng người thì sau 60 giây "
+                            "đi tiếp được).",
+                }
+                return await ctx.send(reasons[code])
+            chain.append(word)
+            room["last_author"] = ctx.author.id
+            room["last_at"] = time.time()
+            steps = len(chain) - 1
+            reward = cl.ladder_step_reward(room["par"], steps)
+            if word == room["target"]:
+                # Xóa phòng trước khi trả thưởng chống trả đôi.
+                self.store.delete("copy_rooms", key)
+                bonus = cl.ladder_finish_bonus(room["par"], steps)
+                total = reward + bonus
+                self._pay(ctx.author.id, total)
+                chain_text = " → ".join(
+                    w.upper() for w in chain)
+                view, file = self.ladder_view(
+                    room, ctx.guild,
+                    note=(f"{self.em('yan21_trophy', ctx.guild)} "
+                          f"{ctx.author.mention} về đích sau "
+                          f"**{steps} bước**, nhận "
+                          f"**{total:,} $**.\n{chain_text}"),
+                    finished=True)
+                await self._edit_room_msg(room, view, file)
+                return await ctx.send(
+                    f"Về đích **{word.upper()}**! Nhận "
+                    f"**{total:,} $**.")
+            self.store.put("copy_rooms", key, room)
+            self._pay(ctx.author.id, reward)
+            note = (f"{ctx.author.mention} đi "
+                    f"**{word.upper()}**"
+                    + (f" (+{reward:,} $)" if reward else
+                       " (hết trần thưởng bước)"))
+            view, file = self.ladder_view(room, ctx.guild, note)
+        await self._edit_room_msg(room, view, file)
+        await ctx.send(
+            f"{self.em('yan10_tick', ctx.guild)} "
+            f"**{word.upper()}**"
+            + (f" +{reward:,} $" if reward else ""))
+
     async def _word_room_expire(self, key):
         async with self._lock(key):
             room = self.store.get("copy_rooms", key)
@@ -869,13 +1080,26 @@ class CopyGames(commands.Cog):
             q = cl.QUIZ_QUESTIONS[room["qidx"]]
             text = (f"# {self.em('yan31_clock')} Quiz hết giờ\n"
                     f"Đáp án: **{chr(65 + q[2])}. {q[1][q[2]]}**")
+            await self._edit_room_msg(
+                room, BoardView(timeout=None).set_board(
+                    text=text, accent=GREY))
+        elif room["kind"] == "wordladder":
+            path = cl.ladder_path(room["start"], room["target"]) \
+                or [room["start"], room["target"]]
+            view, file = self.ladder_view(
+                room, note=(
+                    f"{self.em('yan31_clock')} Hết giờ! Đường "
+                    "ngắn nhất: " + " → ".join(
+                        w.upper() for w in path)),
+                finished=True)
+            await self._edit_room_msg(room, view, file)
         else:
             text = (f"# {self.em('yan31_clock')} "
                     f"{room['kind'].title()} hết giờ\nĐáp án là "
                     f"**{room['answer'].upper()}**.")
-        await self._edit_room_msg(
-            room, BoardView(timeout=None).set_board(text=text,
-                                                    accent=GREY))
+            await self._edit_room_msg(
+                room, BoardView(timeout=None).set_board(
+                    text=text, accent=GREY))
 
     # -- Boss thế giới ---------------------------------------------------------
     def boss_view(self, boss, guild=None, note=""):
@@ -1193,6 +1417,9 @@ class CopyGames(commands.Cog):
 
     async def handle(self, interaction, uid, action, arg):
         guild = interaction.guild
+        if action in ("wlhint", "wlhelp", "wlquit"):
+            return await self._ladder_button(interaction, action,
+                                             arg)
         if action == "quizans":
             return await self._quiz_answer(interaction, arg)
         if action == "bossatk":
@@ -1390,6 +1617,70 @@ class CopyGames(commands.Cog):
                     key, room,
                     f"<@{me}> bỏ ván, mất cược {room['bet']:,} $.")
                 return
+
+    async def _ladder_button(self, interaction, action, chan):
+        guild = interaction.guild
+        if action == "wlhelp":
+            await ack_interaction(interaction, ephemeral=True)
+            return await interaction.followup.send(
+                "**Đổi Chữ** — cả kênh cùng nối từ tiếng Anh 4 "
+                "chữ cái từ từ đầu tới từ đích, mỗi bước đổi đúng "
+                "1 chữ cái thành từ có thật (FINE → LINE → LIVE "
+                "→ LOVE). Gõ `iydoichu <từ>` để đi; từ đã dùng "
+                "không dùng lại, một người không đi 2 bước liên "
+                "tiếp (vắng người thì sau 60 giây đi tiếp được). "
+                "Bước đúng +100 $ cho par+4 bước đầu, về đích "
+                "+600 $. Gợi ý tối đa 3 lần/ván, chỉ người bấm "
+                "thấy. Ván kéo dài 10 phút.",
+                ephemeral=True)
+        key = self._word_key("wordladder", chan)
+        async with self._lock(key):
+            room = self.store.get("copy_rooms", key)
+            if not room:
+                return await interaction.response.send_message(
+                    "Ván Đổi Chữ đã kết thúc.", ephemeral=True)
+            if action == "wlhint":
+                if int(room.get("hints", 0)) >= cl.LADDER_MAX_HINTS:
+                    return await interaction.response.send_message(
+                        "Ván này hết gợi ý rồi.", ephemeral=True)
+                path = cl.ladder_path(room["chain"][-1],
+                                      room["target"],
+                                      banned=room["chain"])
+                if not path or len(path) < 2:
+                    return await interaction.response.send_message(
+                        "Chưa tìm được gợi ý, thử hướng khác nhé.",
+                        ephemeral=True)
+                room["hints"] = int(room.get("hints", 0)) + 1
+                self.store.put("copy_rooms", key, room)
+                left = cl.LADDER_MAX_HINTS - room["hints"]
+                await ack_interaction(interaction, ephemeral=True)
+                await interaction.followup.send(
+                    f"Gợi ý: đi **{path[1].upper()}** (còn "
+                    f"{len(path) - 1} bước nữa tới đích, ván còn "
+                    f"{left} gợi ý).", ephemeral=True)
+                view, file = self.ladder_view(room, guild)
+                await self._edit_room_msg(room, view, file)
+                return
+            # wlquit: chủ ván hoặc quản trị mới bỏ được
+            perms = getattr(interaction.user, "guild_permissions",
+                            None)
+            if interaction.user.id != room["host"] and not (
+                    perms and perms.manage_messages):
+                return await interaction.response.send_message(
+                    "Chỉ chủ ván hoặc quản trị bỏ ván được.",
+                    ephemeral=True)
+            self.store.delete("copy_rooms", key)
+            path = cl.ladder_path(room["start"], room["target"]) \
+                or [room["start"], room["target"]]
+            await ack_interaction(interaction)
+            view, file = self.ladder_view(
+                room, guild,
+                note=(f"{interaction.user.mention} đã bỏ ván. "
+                      "Đường ngắn nhất: " + " → ".join(
+                          w.upper() for w in path)),
+                finished=True)
+            await interaction.edit_original_response(
+                **board_kwargs(view, [file]))
 
     async def _quiz_answer(self, interaction, arg):
         chan, _, idx = arg.rpartition("_")

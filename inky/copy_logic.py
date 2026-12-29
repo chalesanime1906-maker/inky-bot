@@ -8,6 +8,8 @@ import random
 import re
 import time
 import unicodedata
+from collections import deque
+from pathlib import Path
 
 # -- Shop: danh hiệu / khung / vật phẩm --------------------------------
 # Giá cân bằng: vật phẩm tiêu hao giá sát giá trị thật (mồi cá/lá thơm
@@ -606,6 +608,137 @@ QUIZ_QUESTIONS = [
     ("Cờ vua có bao nhiêu ô?", ["48", "56", "64", "72"], 2,
      "Game"),
 ]
+
+
+# -- Word Ladder: nối từ tiếng Anh đổi 1 chữ cái --------------------------
+# Từ 4 chữ cái, mỗi bước đổi đúng 1 chữ thành từ thật, đi từ từ đầu
+# tới từ đích (FINE -> LINE -> LIVE -> LOVE). Kho từ ở assets:
+# dòng * là từ thông dụng dùng làm đầu/đích, còn lại chỉ để nối qua.
+LADDER_STEP_REWARD = 100
+LADDER_FINISH_BONUS = 600
+LADDER_MAX_HINTS = 3
+LADDER_SELF_WAIT = 60  # giây: đi lại một mình sau ngần này nếu vắng người
+_LADDER_PATH = Path(__file__).parent / "assets" / "word_ladder_words.txt"
+_ladder_cache = None
+
+
+def load_ladder():
+    """(từ hợp lệ, từ làm đề, kề) — nạp một lần, kề dựng bằng
+    bucket che 1 vị trí nên BFS mở ván/gợi ý đều nhanh."""
+    global _ladder_cache
+    if _ladder_cache is None:
+        valid, puzzle = set(), []
+        for line in _LADDER_PATH.read_text(
+                encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            word = line.lstrip("*")
+            valid.add(word)
+            if line.startswith("*"):
+                puzzle.append(word)
+        buckets = {}
+        for word in valid:
+            for i in range(4):
+                buckets.setdefault((i, word[:i] + word[i + 1:]),
+                                   []).append(word)
+        adjacency = {}
+        for word in valid:
+            near = set()
+            for i in range(4):
+                near.update(buckets[(i, word[:i] + word[i + 1:])])
+            near.discard(word)
+            adjacency[word] = sorted(near)
+        _ladder_cache = (frozenset(valid), tuple(puzzle), adjacency)
+    return _ladder_cache
+
+
+def ladder_path(start: str, target: str, banned=()):
+    """Đường ngắn nhất start -> target (kể cả 2 đầu) hoặc None.
+    ``banned`` là từ đã dùng trong ván, tránh đi lại; hết đường
+    tránh thì thử lại không tránh để gợi ý không bao giờ cụt."""
+    _valid, _puzzle, adjacency = load_ladder()
+    start, target = start.lower(), target.lower()
+    if start not in adjacency or target not in adjacency:
+        return None
+    blocked = {w.lower() for w in banned} - {start, target}
+    for avoid in (blocked, set()):
+        prev = {start: None}
+        queue = deque([start])
+        while queue:
+            word = queue.popleft()
+            if word == target:
+                break
+            for near in adjacency[word]:
+                if near not in prev and near not in avoid:
+                    prev[near] = word
+                    queue.append(near)
+        if target in prev:
+            path = []
+            word = target
+            while word is not None:
+                path.append(word)
+                word = prev[word]
+            return path[::-1]
+    return None
+
+
+def ladder_new_puzzle(rng=None):
+    """(đầu, đích, par): cặp từ thông dụng cách nhau ngắn nhất
+    4-6 bước — đủ khó mà không lê thê như ván 17 bước trong video."""
+    _valid, puzzle, adjacency = load_ladder()
+    rng = rng or random
+    puzzle_set = set(puzzle)
+    for _ in range(200):
+        start = rng.choice(puzzle)
+        dist = {start: 0}
+        queue = deque([start])
+        while queue:
+            word = queue.popleft()
+            if dist[word] >= 6:
+                continue
+            for near in adjacency[word]:
+                if near not in dist:
+                    dist[near] = dist[word] + 1
+                    queue.append(near)
+        targets = [w for w in puzzle_set
+                   if 4 <= dist.get(w, 0) <= 6]
+        if targets:
+            target = rng.choice(sorted(targets))
+            return start, target, dist[target]
+    # Kho từ hiện tại không bao giờ tới đây; giữ đường lui chắc chắn.
+    return "fine", "love", 3
+
+
+def ladder_validate(current: str, word: str, used, author_id,
+                    last_author=None, last_at=0, now=None) -> str:
+    """Mã kết quả một nước đi: ok/format/used/change/unknown/self.
+    Sai luật không tốn gì; người vừa đi chỉ đi tiếp được sau
+    LADDER_SELF_WAIT giây (ván vắng người vẫn chơi tiếp được)."""
+    word = (word or "").strip().lower()
+    if not re.fullmatch(r"[a-z]{4}", word):
+        return "format"
+    if word in {str(w).lower() for w in used}:
+        return "used"
+    if sum(a != b for a, b in zip(current.lower(), word)) != 1:
+        return "change"
+    if word not in load_ladder()[0]:
+        return "unknown"
+    now = time.time() if now is None else now
+    if last_author is not None \
+            and int(author_id) == int(last_author) \
+            and now - float(last_at or 0) < LADDER_SELF_WAIT:
+        return "self"
+    return "ok"
+
+
+def ladder_step_reward(par: int, step_no: int) -> int:
+    """+100 $/bước đúng, chỉ par+4 bước đầu — chống đi vòng farm."""
+    return LADDER_STEP_REWARD if step_no <= par + 4 else 0
+
+
+def ladder_finish_bonus(par: int, steps_used: int) -> int:
+    return LADDER_FINISH_BONUS + max(0, par - steps_used) * 100
 
 
 # -- Boss thế giới ---------------------------------------------------------

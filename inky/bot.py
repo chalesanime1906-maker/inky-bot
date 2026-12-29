@@ -198,6 +198,7 @@ HELP_CATEGORIES = [
      "**`iytienlen [cược]`** — Tiến Lên miền Nam 2-4 người 13 lá, chặt heo bằng đôi thông/tứ quý, 60 giây/lượt\n"
      "**`iywordle [từ]`** — Wordle 5 chữ không dấu 6 lượt, thắng 1.000 $+\n"
      "**`iyhangman [chữ]`** — Đoán chữ/cụm, sai 6 lần thua, thắng 800 $\n"
+     "**`iydoichu [từ]`** · `/wordladder` — Đổi Chữ: nối từ Anh 4 chữ, mỗi bước đổi 1 chữ cái tới đích, bước +100 $, về đích +600 $\n"
      "**`iyquiz`** — Quiz tranh nút, đúng nhanh nhất 500 $\n"
      "**`iyworldboss`** — Boss thế giới cả kênh đánh, pet mạnh đánh đau, thưởng chia theo sát thương\n"
      "**`iybaccarat [cược] [player/banker/tie]`** — Player x2, Banker x1.95, Tie x9\n"

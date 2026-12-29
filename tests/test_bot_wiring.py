@@ -20,7 +20,7 @@ EXPECTED_COMMANDS = {
     "xu-xi", "meono", "bj", "rank", "lixi", "monopoly", "anxin",
     "report", "them-tu", "check-var", "rmbg",
     "crash", "hilo", "plinko", "roulette", "duathu", "xocdia", "caro",
-    "work", "crime", "rob", "hunt", "dig", "wheel",
+    "work", "crime", "rob", "hunt", "dig", "wheel", "wordladder",
 }
 REMOVED_COMMANDS = {"top", "quest", "topweek", "level"}
 
