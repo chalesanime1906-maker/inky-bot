@@ -155,3 +155,187 @@ def test_command_registered_with_aliases():
     cmds = {c.name: c for c in cog.__cog_commands__}
     assert "wordladder" in cmds
     assert set(cmds["wordladder"].aliases) == {"doichu", "noichu"}
+
+
+# -- Chế độ vô tận (kênh riêng) -------------------------------------------
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+from inky import neko_logic as nk
+
+
+def fake_channel(cid=4242):
+    channel = SimpleNamespace(id=cid, guild=SimpleNamespace(id=1))
+    channel.send = AsyncMock(
+        return_value=SimpleNamespace(id=555000111))
+    return channel
+
+
+def fake_author(uid=7, manage=False):
+    return SimpleNamespace(
+        id=uid, mention=f"<@{uid}>", bot=False,
+        guild_permissions=SimpleNamespace(
+            manage_messages=manage))
+
+
+def endless_room(cog, channel_id="4242", **over):
+    room = {"kind": "wordladder", "channel_id": channel_id,
+            "host": 999, "phase": "play", "start": "fine",
+            "target": "love", "par": 3,
+            "chain": ["fine", "line", "live"], "hints": 0,
+            "last_author": 8, "last_at": 0, "endless": True,
+            "deadline": None, "msg_id": None}
+    room.update(over)
+    cog.store.put("copy_rooms",
+                  cog._word_key("wordladder", channel_id), room)
+    return room
+
+
+def test_endless_board_text_no_deadline():
+    cog = make_cog()
+    room = endless_room(cog)
+    view, _file = cog.ladder_view(room)
+    text = text_of(view)
+    assert "vô tận, về đích sang ván mới" in text
+    assert "hết giờ" not in text
+    assert "Gõ thẳng từ 4 chữ" in text
+
+
+def test_toggle_permission_and_persistence():
+    cog = make_cog()
+    assert not cog._ladder_can_toggle(fake_author(7))
+    assert cog._ladder_can_toggle(fake_author(7, manage=True))
+    assert cog._ladder_can_toggle(
+        fake_author(nk.BOT_OWNER_ID))
+    # Người thường gõ votan bị từ chối, không bật gì cả
+    channel = fake_channel()
+    ctx = SimpleNamespace(
+        guild=channel.guild, channel=channel,
+        author=fake_author(7), send=AsyncMock())
+    asyncio.run(cog._ladder_toggle(ctx))
+    assert not cog._ladder_is_endless(channel.id)
+    assert "quản trị" in ctx.send.await_args.args[0]
+    # Quản trị bật: lưu store + mở ván ngay, không deadline
+    ctx.author = fake_author(7, manage=True)
+    asyncio.run(cog._ladder_toggle(ctx))
+    assert cog._ladder_is_endless(channel.id)
+    assert cog.store.get("copy_meta", "ladder_endless")[
+        "channels"] == [str(channel.id)]
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    assert room and room["endless"] and room["deadline"] is None
+    assert len(room["chain"]) == 1 and 4 <= room["par"] <= 6
+    channel.send.assert_awaited()  # board ván mới đã gửi
+
+
+def test_toggle_off_current_round_finishes_normal():
+    cog = make_cog()
+    channel = fake_channel()
+    cog._ladder_set_endless(channel.id, True)
+    endless_room(cog, str(channel.id))
+    ctx = SimpleNamespace(
+        guild=channel.guild, channel=channel,
+        author=fake_author(7, manage=True), send=AsyncMock())
+    before = time.time()
+    asyncio.run(cog._ladder_toggle(ctx))
+    assert not cog._ladder_is_endless(channel.id)
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    assert room and not room["endless"]
+    assert before + 590 < room["deadline"] < before + 610
+    assert "không tự sang ván mới" in ctx.send.await_args.args[0]
+
+
+def test_endless_finish_auto_opens_next_round():
+    cog = make_cog()
+    channel = fake_channel()
+    cog._ladder_set_endless(channel.id, True)
+    endless_room(cog, str(channel.id))
+    replies = []
+
+    async def respond(text, delete_after=None):
+        replies.append(text)
+
+    asyncio.run(cog._ladder_move(
+        channel, channel.guild, fake_author(7), "love", respond,
+        bare=True))
+    assert any("Về đích" in r for r in replies)
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    # Ván mới tự mở: đề mới, chuỗi 1 từ, gợi ý reset, vô tận
+    assert room and room["endless"] and room["deadline"] is None
+    assert len(room["chain"]) == 1 and room["hints"] == 0
+    assert 4 <= room["par"] <= 6
+    channel.send.assert_awaited()  # board ván mới
+
+
+def test_endless_round_never_expires():
+    cog = make_cog()
+    endless_room(cog)
+    key = cog._word_key("wordladder", "4242")
+    with patch("inky.cogs_copygames.asyncio.sleep",
+               new=AsyncMock()):
+        asyncio.run(cog._watch(key))  # phải tự thoát, không xóa
+    assert cog.store.get("copy_rooms", key)
+    asyncio.run(cog._word_room_expire(key))
+    assert cog.store.get("copy_rooms", key)
+
+
+def test_bare_word_moves_in_endless_channel():
+    cog = make_cog()
+    channel = fake_channel()
+    cog._ladder_set_endless(channel.id, True)
+    endless_room(cog, str(channel.id), start="nose",
+                 target="care", par=4,
+                 chain=["nose", "lose", "lore"])
+    # ladder_owns_bare: nối từ nhường từ trần cho Đổi Chữ
+    assert cog.ladder_owns_bare(channel.id, "core")
+    assert not cog.ladder_owns_bare(channel.id, "hello world")
+    assert not cog.ladder_owns_bare(9999, "core")
+
+    def message(content, uid=7):
+        msg = SimpleNamespace(
+            author=fake_author(uid), guild=channel.guild,
+            channel=channel, content=content)
+        msg.reply = AsyncMock()
+        msg.add_reaction = AsyncMock()
+        return msg
+
+    # Từ bịa: nhắc ngắn tự xóa 5 giây, chuỗi giữ nguyên
+    msg = message("lare")
+    asyncio.run(cog.on_message(msg))
+    msg.reply.assert_awaited_once()
+    assert msg.reply.await_args.kwargs["delete_after"] == 5
+    assert "Không có từ" in msg.reply.await_args.args[0]
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    assert room["chain"] == ["nose", "lose", "lore"]
+    # Chat thường không phải 4 chữ: im lặng
+    msg = message("xin chào mọi người")
+    asyncio.run(cog.on_message(msg))
+    msg.reply.assert_not_awaited()
+    # Từ đúng: chuỗi dài thêm, không nhắn spam
+    msg = message("core")
+    asyncio.run(cog.on_message(msg))
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    assert room["chain"][-1] == "core"
+    msg.reply.assert_not_awaited()
+
+
+def test_cog_load_reopens_endless_channel():
+    cog = make_cog()
+    channel = fake_channel()
+    cog._ladder_set_endless(channel.id, True)
+    cog.bot.get_channel = lambda cid: channel
+
+    async def scenario():
+        await cog.cog_load()
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    asyncio.run(scenario())
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    assert room and room["endless"] and room["deadline"] is None
+    channel.send.assert_awaited()

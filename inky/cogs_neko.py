@@ -2174,6 +2174,12 @@ class Neko(commands.Cog):
                 return await self._vua_round(message.channel)
             if len(content.split()) == 2:
                 return  # đoán sai: im, không chấm nối từ chen vào
+        # Kênh Đổi Chữ vô tận đang có ván: từ trần 4 chữ thuộc
+        # Đổi Chữ, nối từ không chấm trùng.
+        copy_cog = self.bot.get_cog("CopyGames")
+        if copy_cog is not None and copy_cog.ladder_owns_bare(
+                message.channel.id, content):
+            return
         # Nối từ VN/EN. Lệnh iy/ly (cách/dính khớp lệnh thật) và
         # slash không phải nước nối; "ly hôn" vẫn là nước nối thường.
         if content.startswith("/") or resolve_prefix_command(
