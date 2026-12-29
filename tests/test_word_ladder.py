@@ -123,8 +123,10 @@ def test_board_view_and_buttons():
     assert "FINE → LOVE" in text
     assert "Đã đi **2 bước**" in text
     assert "ngắn nhất **3 bước**" in text
-    assert "iydoichu <từ>" in text
-    assert "+100 $" in text and "+600 $" in text
+    # Dòng luật/thưởng đã xoá khỏi board, nằm trong Chi tiết
+    assert "Mỗi bước đổi" not in text
+    assert "iydoichu <từ>" not in text
+    assert "+100 $" not in text and "+600 $" not in text
     assert file is not None and file.filename == "wordladder.png"
     labels = [i.label for i in view.items]
     assert labels == ["Chi tiết"]  # nút Gợi ý/Bỏ ván đã bỏ
@@ -198,7 +200,8 @@ def test_endless_board_text_no_deadline():
     text = text_of(view)
     assert "vô tận, về đích sang ván mới" in text
     assert "hết giờ" not in text
-    assert "Gõ thẳng từ 4 chữ" in text
+    assert "Mỗi bước đổi" not in text
+    assert "Gõ thẳng từ 4 chữ" not in text
     assert [i.label for i in view.items] == ["Chi tiết"]
 
 
@@ -354,3 +357,23 @@ def test_old_hint_quit_buttons_reply_removed():
         args = interaction.response.send_message.await_args
         assert "đã bỏ" in args.args[0]
         assert args.kwargs["ephemeral"] is True
+
+
+def test_detail_button_has_rules_and_rewards():
+    # Board bỏ dòng luật/thưởng nên Chi tiết phải giữ đủ.
+    cog = make_cog()
+    interaction = SimpleNamespace(
+        guild=None, user=fake_author(7),
+        response=SimpleNamespace(
+            is_done=lambda: False, defer=AsyncMock()),
+        followup=SimpleNamespace(send=AsyncMock()))
+    asyncio.run(cog._ladder_button(interaction, "wlhelp", "4242"))
+    args = interaction.followup.send.await_args
+    text = args.args[0]
+    assert args.kwargs["ephemeral"] is True
+    assert "đổi đúng 1 chữ cái" in text
+    assert "iydoichu <từ>" in text
+    assert "+100 $" in text and "par+4" in text
+    assert "+600 $" in text
+    assert "không hết giờ" in text
+    assert "về đích tự sang ván mới" in text

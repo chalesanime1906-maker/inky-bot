@@ -736,14 +736,8 @@ class CopyGames(commands.Cog):
                if room.get("endless") else
                f" • hết giờ <t:{int(room['deadline'])}:R>"),
         ]
-        if not finished:
-            how = ("Gõ thẳng từ 4 chữ hoặc `iydoichu <từ>`"
-                   if room.get("endless") else "`iydoichu <từ>`")
-            lines.append(
-                "Mỗi bước đổi đúng 1 chữ cái thành từ thật: "
-                f"{how}. Bước đúng +100 $ "
-                f"(tối đa {room['par'] + 4} bước đầu), về đích "
-                f"+600 $ {self.gold(guild)}.")
+        # Dòng luật/thưởng nằm trong nút Chi tiết, board chỉ
+        # giữ tiêu đề + bước/par (Kou: dòng kia khá thừa).
         if note:
             lines.append(note)
         rows = [] if finished else [[
@@ -1836,7 +1830,8 @@ class CopyGames(commands.Cog):
                 "Bước đúng +100 $ cho par+4 bước đầu, về đích "
                 "+600 $. Ván thường kéo dài 10 phút; kênh riêng "
                 "bật `iydoichu votan` (quản trị) thì vô tận: "
-                "gõ thẳng từ 4 chữ, về đích tự sang ván mới.",
+                "không hết giờ, gõ thẳng từ 4 chữ hoặc "
+                "`iydoichu <từ>`, về đích tự sang ván mới.",
                 ephemeral=True)
         # Bảng cũ còn nút Gợi ý/Bỏ ván: hai nút đã bỏ theo
         # yêu cầu, bấm vào chỉ báo nhẹ, không lỗi.
