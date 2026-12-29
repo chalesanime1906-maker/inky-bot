@@ -84,13 +84,14 @@ def test_validate_move_reasons():
     assert cl.ladder_validate(
         "lore", "lare", ["nose", "lose", "lore"], 1) == "unknown"
     # Người vừa đi không đi tiếp ngay...
+    assert cl.LADDER_SELF_WAIT == 20
     assert cl.ladder_validate(
         "fine", "line", used, 7, last_author=7,
-        last_at=1000, now=1030) == "self"
-    # ...nhưng sau 60 giây vắng người thì đi tiếp được
+        last_at=1000, now=1010) == "self"
+    # ...nhưng sau 20 giây vắng người thì đi tiếp được
     assert cl.ladder_validate(
         "fine", "line", used, 7, last_author=7,
-        last_at=1000, now=1061) == "ok"
+        last_at=1000, now=1021) == "ok"
     # Người khác đi ngay được
     assert cl.ladder_validate(
         "fine", "line", used, 8, last_author=7,
@@ -260,10 +261,18 @@ def test_endless_finish_auto_opens_next_round():
     async def respond(text, delete_after=None):
         replies.append(text)
 
+    cog._edit_room_msg = AsyncMock()
     asyncio.run(cog._ladder_move(
         channel, channel.guild, fake_author(7), "love", respond,
         bare=True))
-    assert any("Về đích" in r for r in replies)
+    # Câu thắng: chốt đích + tiền đúng + báo ván mới (vô tận)
+    assert replies == [
+        "Chốt đích **LOVE**! <@7> khép ván sau 3 bước, "
+        "nhận **2,450 $**. Ván mới lên luôn đây."]
+    board = text_of(cog._edit_room_msg.await_args.args[1])
+    assert "chốt đích **LOVE** sau **3 bước**" in board
+    assert "(ngắn nhất 3), ẵm trọn **2,450 $**!" in board
+    assert "FINE → LINE → LIVE → LOVE" in board
     room = cog.store.get(
         "copy_rooms", cog._word_key("wordladder", channel.id))
     # Ván mới tự mở: đề mới, chuỗi 1 từ, vô tận
@@ -305,26 +314,77 @@ def test_bare_word_moves_in_endless_channel():
         msg.add_reaction = AsyncMock()
         return msg
 
-    # Từ bịa: nhắc ngắn tự xóa 5 giây, chuỗi giữ nguyên
-    msg = message("lare")
-    asyncio.run(cog.on_message(msg))
-    msg.reply.assert_awaited_once()
-    assert msg.reply.await_args.kwargs["delete_after"] == 5
-    assert "Không có từ" in msg.reply.await_args.args[0]
+    # Emoji custom giả để kiểm reaction tick/X
+    cog.em = lambda name, guild=None: f"<:{name}:123>"
+    # Từ trần sai mọi lý do: chỉ thả dấu X như nối từ, không
+    # nhắn chữ nào, chuỗi giữ nguyên
+    for bad, uid in (("lare", 7),    # không có từ
+                     ("care", 7),    # đổi hơn 1 chữ từ LORE
+                     ("lose", 7)):   # đã dùng rồi
+        msg = message(bad, uid=uid)
+        asyncio.run(cog.on_message(msg))
+        msg.reply.assert_not_awaited()
+        msg.add_reaction.assert_awaited_once()
+        assert "yan10_cross" in str(
+            msg.add_reaction.await_args.args[0])
     room = cog.store.get(
         "copy_rooms", cog._word_key("wordladder", channel.id))
     assert room["chain"] == ["nose", "lose", "lore"]
+    # Người vừa đi đi tiếp ngay: ngoại lệ duy nhất còn nhắn
+    # chữ — đếm ngược <t:...:R> 20 giây, tự xóa khi hết chờ
+    room["last_at"] = time.time()
+    cog.store.put("copy_rooms",
+                  cog._word_key("wordladder", channel.id), room)
+    msg = message("core", uid=8)  # last_author=8
+    asyncio.run(cog.on_message(msg))
+    msg.add_reaction.assert_not_awaited()
+    msg.reply.assert_awaited_once()
+    text = msg.reply.await_args.args[0]
+    ready = int(room["last_at"]) + 20
+    assert f"<t:{ready}:R>" in text
+    assert "đợi người khác đi đã" in text
+    assert 1 <= msg.reply.await_args.kwargs["delete_after"] <= 21
+    room["last_at"] = 0
+    cog.store.put("copy_rooms",
+                  cog._word_key("wordladder", channel.id), room)
+    # Đi bằng lệnh sai: vẫn trả lý do tiếng Việt đầy đủ
+    replies = []
+
+    async def respond(text, delete_after=None):
+        replies.append(text)
+
+    asyncio.run(cog._ladder_move(
+        channel, channel.guild, fake_author(7), "lare", respond))
+    assert replies == [
+        "Không có từ **LARE** trong kho từ của bot."]
+    # Đi bằng lệnh mà trùng lượt: cùng câu đếm ngược 20 giây
+    room["last_at"] = time.time()
+    cog.store.put("copy_rooms",
+                  cog._word_key("wordladder", channel.id), room)
+    replies.clear()
+    asyncio.run(cog._ladder_move(
+        channel, channel.guild, fake_author(8), "core", respond))
+    ready = int(room["last_at"]) + 20
+    assert replies == [
+        "Cậu vừa đi bước trước rồi, đợi người khác đi đã — "
+        f"vắng người thì đi tiếp được <t:{ready}:R>."]
+    room["last_at"] = 0
+    cog.store.put("copy_rooms",
+                  cog._word_key("wordladder", channel.id), room)
     # Chat thường không phải 4 chữ: im lặng
     msg = message("xin chào mọi người")
     asyncio.run(cog.on_message(msg))
     msg.reply.assert_not_awaited()
-    # Từ đúng: chuỗi dài thêm, không nhắn spam
+    msg.add_reaction.assert_not_awaited()
+    # Từ đúng: chuỗi dài thêm, thả tick, không nhắn spam
     msg = message("core")
     asyncio.run(cog.on_message(msg))
     room = cog.store.get(
         "copy_rooms", cog._word_key("wordladder", channel.id))
     assert room["chain"][-1] == "core"
     msg.reply.assert_not_awaited()
+    assert "yan10_tick" in str(
+        msg.add_reaction.await_args.args[0])
 
 
 def test_cog_load_reopens_endless_channel():
@@ -375,6 +435,7 @@ def test_detail_button_has_rules_and_rewards():
     assert "iydoichu <từ>" in text
     assert "+450 $" in text and "par+4" in text
     assert "+2.000 $" in text
+    assert "sau 20 giây" in text
     assert "không hết giờ" in text
     assert "về đích tự sang ván mới" in text
 

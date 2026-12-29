@@ -616,7 +616,7 @@ QUIZ_QUESTIONS = [
 # dòng * là từ thông dụng dùng làm đầu/đích, còn lại chỉ để nối qua.
 LADDER_STEP_REWARD = 450
 LADDER_FINISH_BONUS = 2000
-LADDER_SELF_WAIT = 60  # giây: đi lại một mình sau ngần này nếu vắng người
+LADDER_SELF_WAIT = 20  # giây: đi lại một mình sau ngần này nếu vắng người
 _LADDER_PATH = Path(__file__).parent / "assets" / "word_ladder_words.txt"
 _ladder_cache = None
 

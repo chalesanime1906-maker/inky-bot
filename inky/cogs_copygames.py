@@ -1127,11 +1127,13 @@ class CopyGames(commands.Cog):
                 self._ensure_task(key)
 
     async def _ladder_move(self, channel, guild, author, word,
-                           respond, bare=False, on_correct=None):
+                           respond, bare=False, on_correct=None,
+                           on_invalid=None):
         """Một nước Đổi Chữ, dùng chung lệnh và từ trần kênh
         vô tận. respond(text, delete_after=None) trả lời người
         chơi; on_correct() chạy khi đi đúng chưa về đích ở chế
-        độ từ trần (thả tick thay vì nhắn)."""
+        độ từ trần (thả tick thay vì nhắn); on_invalid() chạy
+        khi từ trần sai (thả dấu X như nối từ, không nhắn)."""
         key = self._word_key("wordladder", channel.id)
         async with self._lock(key):
             room = self.store.get("copy_rooms", key)
@@ -1156,12 +1158,26 @@ class CopyGames(commands.Cog):
                               f"**{word.upper()}** đổi hơn 1 chữ.",
                     "unknown": f"Không có từ **{word.upper()}** "
                                "trong kho từ của bot.",
-                    "self": "Cậu vừa đi bước trước rồi, đợi "
-                            "người khác đi đã (vắng người thì "
-                            "sau 60 giây đi tiếp được).",
                 }
-                await respond(reasons[code],
-                              delete_after=5 if bare else None)
+                if code == "self":
+                    # Đếm ngược trực tiếp bằng timestamp tương
+                    # đối của Discord; tin tự xóa khi hết chờ
+                    # (kênh riêng) cho đỡ rối kênh.
+                    ready = float(room.get("last_at", 0)) \
+                        + cl.LADDER_SELF_WAIT
+                    remaining = max(1, int(ready - time.time())
+                                    + 1)
+                    await respond(
+                        "Cậu vừa đi bước trước rồi, đợi người "
+                        "khác đi đã — vắng người thì đi tiếp "
+                        f"được <t:{int(ready)}:R>.",
+                        delete_after=remaining if bare else None)
+                elif bare and on_invalid:
+                    # Kênh riêng: sai chỉ thả dấu X như nối từ,
+                    # không nhắn lý do cho đỡ rối kênh.
+                    await on_invalid()
+                else:
+                    await respond(reasons[code])
                 return
             chain.append(word)
             room["last_author"] = author.id
@@ -1191,14 +1207,18 @@ class CopyGames(commands.Cog):
             view, file = self.ladder_view(
                 room, guild,
                 note=(f"{self.em('yan21_trophy', guild)} "
-                      f"{author.mention} về đích sau "
-                      f"**{steps} bước**, nhận "
-                      f"**{total:,} $**.\n{chain_text}"),
+                      f"{author.mention} chốt đích "
+                      f"**{word.upper()}** sau **{steps} bước** "
+                      f"(ngắn nhất {room['par']}), ẵm trọn "
+                      f"**{total:,} $**!\n{chain_text}"),
                 finished=True)
             await self._edit_room_msg(room, view, file)
             await respond(
-                f"Về đích **{word.upper()}**! Nhận "
-                f"**{total:,} $**.")
+                f"Chốt đích **{word.upper()}**! "
+                f"{author.mention} khép ván sau {steps} bước, "
+                f"nhận **{total:,} $**."
+                + (" Ván mới lên luôn đây."
+                   if room.get("endless") else ""))
             if room.get("endless"):
                 await self._ladder_next(channel, guild)
             return
@@ -1242,18 +1262,26 @@ class CopyGames(commands.Cog):
             await message.reply(text, mention_author=False,
                                 delete_after=delete_after)
 
-        async def on_correct():
-            tick = self.em("yan10_tick", message.guild)
-            if tick.startswith("<"):
+        async def react(name):
+            mark = self.em(name, message.guild)
+            if mark.startswith("<"):
                 try:
                     await message.add_reaction(
-                        discord.PartialEmoji.from_str(tick))
+                        discord.PartialEmoji.from_str(mark))
                 except Exception:
                     pass
 
+        async def on_correct():
+            await react("yan10_tick")
+
+        async def on_invalid():
+            # Sai ở kênh riêng: dấu X như nối từ, không nhắn.
+            await react("yan10_cross")
+
         await self._ladder_move(
             message.channel, message.guild, message.author, word,
-            respond, bare=True, on_correct=on_correct)
+            respond, bare=True, on_correct=on_correct,
+            on_invalid=on_invalid)
 
     @commands.hybrid_command(
         name="wordladder",
@@ -1834,7 +1862,7 @@ class CopyGames(commands.Cog):
                 "1 chữ cái thành từ có thật (FINE → LINE → LIVE "
                 "→ LOVE). Gõ `iydoichu <từ>` để đi; từ đã dùng "
                 "không dùng lại, một người không đi 2 bước liên "
-                "tiếp (vắng người thì sau 60 giây đi tiếp được). "
+                "tiếp (vắng người thì sau 20 giây đi tiếp được). "
                 "Bước đúng +450 $ cho par+4 bước đầu, về đích "
                 "+2.000 $. Ván thường kéo dài 10 phút; kênh riêng "
                 "bật `iydoichu votan` (quản trị) thì vô tận: "
