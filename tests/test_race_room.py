@@ -190,7 +190,7 @@ def test_duathu_is_the_only_race_command():
     assert "truongdua" not in names
     slash = {c.name for c in bot.tree.get_commands()}
     assert "duathu" in slash and "truongdua" not in slash
-    assert len(slash) == 95
+    assert len(slash) == 96
 
 
 def test_race_image_renders_all_statuses():

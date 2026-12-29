@@ -182,6 +182,7 @@ HELP_CATEGORIES = [
      "**Từ điển**: `/report <từ>` báo cáo từ · `/them-tu <từ>` thêm từ nối từ dùng ngay\n"
      "**Ảnh**: `/check-var @user` xem avatar tự xóa (20s 50k/1p 20k) · `/rmbg` xóa nền 200 $\n"
      "**Ticket & giveaway**: `/ticketpanel` · `/close` · `/giveaway` · `/reroll`\n"
+     "**Chào người mới** (quản trị): `/testchao` gửi mẫu tin chào vào kênh hiện tại để test\n"
      "**Thông báo**: `/announce` · `/schedule` hẹn giờ · `/schedules` · `/unschedule`\n"
      "**Khác**: `/snipe` tin vừa xóa · `/tag` · `/stats` thống kê kênh · `/yt` kênh YouTube · `/ping`"),
     ("pet", "Pet, kết hôn, shop", "Nuôi pet gacha, cưới, danh hiệu/khung",

@@ -21,6 +21,31 @@ TICKET_TYPES = {
 }
 
 
+# Chỉ KYO CLUB: lời chào tag role Lễ Tân ra chào bạn mới (Kou
+# 2026-12-29). Server khác giữ nguyên chào cũ, không tag.
+KYO_GUILD_ID = 1432010179511062649
+LE_TAN_ROLE_NAME = "Lễ Tân"
+
+
+def find_welcome_channel(guild):
+    """Kênh chào: KYO CLUB nhắm #chào-mừng trước (kênh hệ thống
+    của KYO là general-chat, rơi vào đó là sai kênh), rồi mới
+    tới kênh welcome theo env/tên, cuối cùng kênh hệ thống."""
+    if getattr(guild, "id", None) == KYO_GUILD_ID:
+        for ch in guild.text_channels:
+            name = ch.name.lower()
+            if "chào-mừng" in name or "chao-mung" in name:
+                return ch
+    return find_channel(guild, "welcome") or guild.system_channel
+
+
+def le_tan_role(guild):
+    """Role Lễ Tân chỉ ở KYO CLUB; server khác/không có -> None."""
+    if getattr(guild, "id", None) != KYO_GUILD_ID:
+        return None
+    return find_role(guild, LE_TAN_ROLE_NAME)
+
+
 PICK_ROLE_DESCS = {
     "Ping Video": "Thông báo video mới",
     "Ping Event": "Sự kiện trong server",
@@ -124,10 +149,13 @@ class Community(commands.Cog):
     # -- welcome ----------------------------------------------------------
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
-        channel = find_channel(member.guild, "welcome") \
-            or member.guild.system_channel
+        channel = find_welcome_channel(member.guild)
         if not channel:
             return
+        await self.send_welcome(channel, member)
+
+    @staticmethod
+    async def send_welcome(channel, member):
         guild = member.guild
         guild_name = discord.utils.escape_markdown(guild.name)
         count = guild.member_count or len(guild.members)
@@ -147,9 +175,28 @@ class Community(commands.Cog):
         card = embed("Thành viên mới", desc,
                      thumbnail=member.display_avatar.url,
                      image="attachment://welcome.png")
-        await channel.send(file=discord.File(io.BytesIO(png), "welcome.png"),
+        role = le_tan_role(guild)
+        content = (f"🛎️ {role.mention} đâu rồi, ra chào bạn mới đi!"
+                   if role else None)
+        # Chỉ ping đúng role Lễ Tân + bạn mới, không everyone/role khác.
+        allowed = discord.AllowedMentions(
+            everyone=False, users=[member],
+            roles=[role] if role else [])
+        await channel.send(content=content,
+                           file=discord.File(io.BytesIO(png), "welcome.png"),
                            embed=card,
-                           view=view if has_buttons else None)
+                           view=view if has_buttons else None,
+                           allowed_mentions=allowed)
+
+    @commands.hybrid_command(
+        name="testchao", aliases=["testwelcome"],
+        description="Test tin chào người mới (quản trị)")
+    @staff_only()
+    async def testchao(self, ctx):
+        """Gửi mẫu tin chào vào kênh hiện tại, người gọi làm bạn
+        mới mẫu. Ở KYO CLUB có tag @Lễ Tân như join thật; server
+        khác chỉ mẫu chào thường, không tag lễ tân."""
+        await self.send_welcome(ctx.channel, ctx.author)
 
     @commands.hybrid_command(name="pickroles", description="Đăng bảng chọn role thông báo")
     @staff_only()

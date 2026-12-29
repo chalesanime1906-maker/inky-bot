@@ -44,9 +44,10 @@ def run_welcome(monkeypatch, guild):
 
     monkeypatch.setattr(cards, "render_welcome_card", fake_card)
     member = SimpleNamespace(
-        display_name="Savi", mention="<@123>", guild=guild,
+        id=123, display_name="Savi", mention="<@123>", guild=guild,
         display_avatar=SimpleNamespace(url="https://example.com/a.png"))
-    asyncio.run(Community.on_member_join(SimpleNamespace(), member))
+    cog = SimpleNamespace(send_welcome=Community.send_welcome)
+    asyncio.run(Community.on_member_join(cog, member))
     return captured
 
 
@@ -111,3 +112,95 @@ def test_welcome_card_short_and_default_names():
         b"\x89PNG")
     # Chữ ký cũ 2 tham số vẫn chạy.
     assert cards.render_welcome_card("Savi", 3).startswith(b"\x89PNG")
+
+
+# -- Tag @Lễ Tân chỉ ở KYO CLUB + lệnh test chào (2026-12-29) --
+from inky.cogs_community import KYO_GUILD_ID
+
+
+def kyo_guild(role_names=("Lễ Tân",), channels=None):
+    guild = fake_guild("KYO CLUB", role_names=(), channels=channels)
+    guild.id = KYO_GUILD_ID
+    guild.roles = [SimpleNamespace(name=r, id=900 + i,
+                                   mention=f"<@&{900 + i}>")
+                   for i, r in enumerate(role_names)]
+    return guild
+
+
+def test_kyo_join_tags_le_tan_in_chao_mung_channel(monkeypatch):
+    general = FakeChannel("╭»│💬・general-chat")
+    chao = FakeChannel("╭»│🎉・chào-mừng")
+    guild = kyo_guild(channels=[general, chao])
+    guild.system_channel = general
+    run_welcome(monkeypatch, guild)
+    assert general.sent == []          # không rơi vào general-chat
+    sent = chao.sent[0]
+    assert sent["content"] == \
+        "🛎️ <@&900> đâu rồi, ra chào bạn mới đi!"
+    allowed = sent["allowed_mentions"].to_dict()
+    assert allowed["roles"] == [900]
+    assert allowed["users"] == [123]
+    assert allowed["parse"] == []      # không everyone/role khác
+
+
+def test_other_guild_join_no_le_tan_tag(monkeypatch):
+    channel = FakeChannel("welcome")
+    guild = fake_guild("Động Yan", role_names=["Lễ Tân"],
+                       channels=[channel])
+    guild.id = 1584611519042162832
+    guild.roles[0].id = 900
+    guild.roles[0].mention = "<@&900>"
+    run_welcome(monkeypatch, guild)
+    sent = channel.sent[0]
+    assert sent["content"] is None
+    assert sent["allowed_mentions"].to_dict()["roles"] == []
+
+
+def test_kyo_join_without_le_tan_role_no_crash(monkeypatch):
+    chao = FakeChannel("chào-mừng")
+    guild = kyo_guild(role_names=(), channels=[chao])
+    run_welcome(monkeypatch, guild)
+    sent = chao.sent[0]
+    assert sent["content"] is None
+    assert "Chào mừng" in sent["embed"].description
+
+
+def _fake_ctx(guild, channel, staff):
+    author = SimpleNamespace(
+        id=123, display_name="Savi", mention="<@123>", guild=guild,
+        display_avatar=SimpleNamespace(url="https://example.com/a.png"),
+        roles=[],
+        guild_permissions=SimpleNamespace(
+            administrator=staff, manage_messages=staff,
+            moderate_members=False))
+    return SimpleNamespace(guild=guild, channel=channel, author=author,
+                           interaction=None)
+
+
+def test_testchao_admin_sends_sample_with_tag(monkeypatch):
+    monkeypatch.setattr(cards, "render_welcome_card",
+                        lambda *a, **k: b"\x89PNG fake")
+    spam = FakeChannel("bot-spam")
+    guild = kyo_guild(channels=[spam])
+    ctx = _fake_ctx(guild, spam, staff=True)
+    cog = SimpleNamespace(send_welcome=Community.send_welcome)
+    asyncio.run(Community.testchao.callback(cog, ctx))
+    sent = spam.sent[0]
+    assert sent["content"] == \
+        "🛎️ <@&900> đâu rồi, ra chào bạn mới đi!"
+    assert sent["allowed_mentions"].to_dict()["roles"] == [900]
+
+
+def test_testchao_regular_member_blocked():
+    import pytest
+    from discord.ext import commands as dcommands
+    from inky.common import is_staff
+    guild = kyo_guild(channels=[])
+    ctx = _fake_ctx(guild, FakeChannel("bot-spam"), staff=False)
+    # staff_only predicate: người thường bị CheckFailure.
+    checks = Community.testchao.checks
+    assert checks, "testchao phải có check staff_only"
+    for check in checks:
+        with pytest.raises(dcommands.CheckFailure):
+            asyncio.run(check(ctx))
+    assert not is_staff(ctx.author)
