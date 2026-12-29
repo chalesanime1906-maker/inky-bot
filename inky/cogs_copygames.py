@@ -1856,8 +1856,8 @@ class CopyGames(commands.Cog):
                 "→ LOVE). Gõ `iydoichu <từ>` để đi; từ đã dùng "
                 "không dùng lại, một người không đi 2 bước liên "
                 "tiếp (vắng người thì sau 20 giây đi tiếp được). "
-                "Bước đúng +450 $ cho par+4 bước đầu, về đích "
-                "+2.000 $. Ván thường kéo dài 10 phút; kênh riêng "
+                "Bước đúng +350 $ cho par+4 bước đầu, về đích "
+                "+1.500 $. Ván thường kéo dài 10 phút; kênh riêng "
                 "bật `iydoichu votan` (quản trị) thì vô tận: "
                 "không hết giờ, gõ thẳng từ 4 chữ hoặc "
                 "`iydoichu <từ>`, về đích tự sang ván mới.",

@@ -614,8 +614,8 @@ QUIZ_QUESTIONS = [
 # Từ 4 chữ cái, mỗi bước đổi đúng 1 chữ thành từ thật, đi từ từ đầu
 # tới từ đích (FINE -> LINE -> LIVE -> LOVE). Kho từ ở assets:
 # dòng * là từ thông dụng dùng làm đầu/đích, còn lại chỉ để nối qua.
-LADDER_STEP_REWARD = 450
-LADDER_FINISH_BONUS = 2000
+LADDER_STEP_REWARD = 350
+LADDER_FINISH_BONUS = 1500
 LADDER_SELF_WAIT = 20  # giây: đi lại một mình sau ngần này nếu vắng người
 _LADDER_PATH = Path(__file__).parent / "assets" / "word_ladder_words.txt"
 _ladder_cache = None
@@ -732,12 +732,12 @@ def ladder_validate(current: str, word: str, used, author_id,
 
 
 def ladder_step_reward(par: int, step_no: int) -> int:
-    """+450 $/bước đúng, chỉ par+4 bước đầu — chống đi vòng farm."""
+    """+350 $/bước đúng, chỉ par+4 bước đầu — chống đi vòng farm."""
     return LADDER_STEP_REWARD if step_no <= par + 4 else 0
 
 
 def ladder_finish_bonus(par: int, steps_used: int) -> int:
-    return LADDER_FINISH_BONUS + max(0, par - steps_used) * 200
+    return LADDER_FINISH_BONUS + max(0, par - steps_used) * 150
 
 
 # -- Boss thế giới ---------------------------------------------------------
