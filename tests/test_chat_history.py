@@ -711,3 +711,23 @@ def test_notify_payload_sync_no_render_no_avatar_fetch(monkeypatch):
     payload = cog._notify_payload(long_msg, "deleted")
     container = container_of(payload["view"])
     assert container["components"][0]["type"] == 10
+
+
+def test_notify_emoji_custom_khong_lo_markup_tho():
+    # Cùng lỗi Tiểu Hy 2026-12-29: escape_markdown chèn gạch chéo
+    # vào tên emoji làm vỡ markup, thẻ log lòi <:ten:id> thô.
+    from inky.cogs_moderation import _escape_keep_markup, _short_text
+    out = _escape_keep_markup(
+        "<:herta_chill:1587340446533816523> **hi** @everyone "
+        "<a:tick4:123> <@42> <#7>")
+    assert "<:herta_chill:1587340446533816523>" in out
+    assert "<a:tick4:123>" in out and "<@42>" in out and "<#7>" in out
+    assert "herta\\_chill" not in out
+    assert "\\*\\*hi\\*\\*" in out
+    quote = Moderation._notify_quote(
+        "<:paimon_01:1432152186535546971> @everyone")
+    assert "<:paimon_01:1432152186535546971>" in quote
+    assert "@\u200beveryone" in quote
+    # Cắt dài không đứt giữa markup.
+    cut = _short_text("x " * 70 + "<:paimon_01:1432152186535546971>", 150)
+    assert "<:paimon" not in cut

@@ -5,6 +5,7 @@ tin hiện/đã xóa/đã sửa, board riêng tư ephemeral/DM, xuất .txt."""
 import asyncio
 import io
 import random
+import re
 import time
 import uuid
 from collections import deque
@@ -58,7 +59,38 @@ HISTORY_NOTIFY_EMOJI = {
 
 def _short_text(text, limit):
     text = " ".join(str(text or "").split())
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    if len(text) <= limit:
+        return text
+    # Cắt không đứt giữa markup emoji/mention (lòi mảnh thô).
+    return re.sub(r"<[^>\s]*$", "", text[:limit - 1]).rstrip() + "…"
+
+
+_MARKUP_RE = re.compile(
+    r"<a?:\w+:\d+>|<@[!&]?\d+>|<#\d+>|<t:\d+(?::[tTdDfFR])?>")
+
+
+def _escape_keep_markup(text):
+    """Escape markdown nhưng giữ markup Discord (emoji custom/
+    mention/kênh/thời gian): escape_markdown chèn dấu gạch chéo vào tên emoji
+    làm vỡ markup, thẻ log lòi <:ten:id> thô (Tiểu Hy 2026-12-29)."""
+    tokens = []
+
+    def _keep(m):
+        tokens.append(m.group(0))
+        return f"\ue000{len(tokens) - 1}\ue001"
+
+    body = _MARKUP_RE.sub(
+        _keep, str(text or "").replace("\ue000", "").replace("\ue001", ""))
+    body = discord.utils.escape_markdown(body)
+    for i, token in enumerate(tokens):
+        body = body.replace(f"\ue000{i}\ue001", token)
+    return body
+
+
+def _code_text(text):
+    """Chữ trong `inline code`: chỉ bỏ backtick, escape ở đây
+    hiện nguyên dấu gạch chéo (username xấu)."""
+    return str(text or "").replace("`", "'").replace("\n", " ")
 
 
 def merge_history(present, events, *, channel_id, member_id=0,
@@ -425,8 +457,9 @@ class Moderation(commands.Cog):
         trung hòa @everyone/@here, giữ xuống dòng."""
         body = str(text or "").strip()
         if len(body) > limit:
-            body = body[:limit - 1].rstrip() + "…"
-        body = discord.utils.escape_markdown(body)
+            body = re.sub(r"<[^>\n]*$", "",
+                          body[:limit - 1]).rstrip() + "…"
+        body = _escape_keep_markup(body)
         return body.replace("@everyone", "@\u200beveryone").replace(
             "@here", "@\u200bhere")
 
@@ -470,13 +503,12 @@ class Moderation(commands.Cog):
         nhảy tin khi sửa. Không file, không render."""
         guild, author = message.guild, message.author
         edited = kind == "edited"
-        esc = discord.utils.escape_markdown
         icon = self.em(HISTORY_NOTIFY_EMOJI[kind], guild)
         sparkles = self.em(HISTORY_NOTIFY_EMOJI["sparkles"], guild)
         status = "ĐÃ CHỈNH SỬA" if edited else "ĐÃ XÓA"
-        display = esc(_short_text(
+        display = _escape_keep_markup(_short_text(
             getattr(author, "display_name", "") or str(author), 60))
-        username = esc(_short_text(
+        username = _code_text(_short_text(
             getattr(author, "name", "") or str(author), 40))
         header = "\n".join(filter(None, [
             f"{icon} **{status}** {sparkles}".strip(),
@@ -703,14 +735,15 @@ class Moderation(commands.Cog):
             lines.append("")
             lines.append(head)
             if e["status"] == "sua":
-                lines.append("Trước: " + esc(_short_text(
+                lines.append("Trước: " + _escape_keep_markup(_short_text(
                     e["before"], 140)) if e["before"]
                     else "Trước: *(trống)*")
-                lines.append("Sau: " + esc(_short_text(
+                lines.append("Sau: " + _escape_keep_markup(_short_text(
                     e["content"], 140)) if e["content"]
                     else "Sau: *(trống)*")
             else:
-                lines.append(esc(_short_text(e["content"], 200))
+                lines.append(_escape_keep_markup(
+                    _short_text(e["content"], 200))
                              if e["content"]
                              else "*(không có chữ)*")
             if e["attachments"]:
