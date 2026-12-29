@@ -137,7 +137,7 @@ HELP_CATEGORIES = [
      "**`/noitu start`** · `iynoitu start` — Mở ván nối từ tiếng Việt\n"
      "**`stop!`** — Đổi sang ván mới ngay\n"
      "**`/goiy <âm>`** · `iygoiy <âm>` · `lygoiy <âm>` — Gợi ý từ nối (tối đa 5 lần/ngày, reset 00:00 giờ VN)\n"
-     "**`/rank`** · `iyrank` — Bảng xếp hạng riêng server này: nối từ / Word Chain / Vua"),
+     "**`/rank`** · `iyrank` — Bảng xếp hạng riêng server này: nối từ / Word Chain / Vua / Đổi Chữ"),
     ("vua", "Vua Tiếng Việt", "Sắp xếp chữ cái thành từ đúng",
      "**`start!`** — Bắt đầu Vua Tiếng Việt, nhìn hình sắp xếp chữ thành từ có nghĩa\n"
      "Đoán đúng mỗi vòng **+500 $**, 60 giây/vòng\n"
@@ -198,7 +198,7 @@ HELP_CATEGORIES = [
      "**`iytienlen [cược]`** — Tiến Lên miền Nam 2-4 người 13 lá, chặt heo bằng đôi thông/tứ quý, 60 giây/lượt\n"
      "**`iywordle [từ]`** — Wordle 5 chữ không dấu 6 lượt, thắng 1.000 $+\n"
      "**`iyhangman [chữ]`** — Đoán chữ/cụm, sai 6 lần thua, thắng 800 $\n"
-     "**`iydoichu [từ]`** · `/wordladder` — Đổi Chữ: nối từ Anh 4 chữ, mỗi bước đổi 1 chữ cái tới đích, bước +100 $, về đích +600 $; kênh riêng `iydoichu votan` vô tận, gõ thẳng từ 4 chữ, về đích tự sang ván mới\n"
+     "**`iydoichu [từ]`** · `/wordladder` — Đổi Chữ: nối từ Anh 4 chữ, mỗi bước đổi 1 chữ cái tới đích, bước +450 $, về đích +2.000 $; kênh riêng `iydoichu votan` vô tận, gõ thẳng từ 4 chữ, về đích tự sang ván mới\n"
      "**`iyquiz`** — Quiz tranh nút, đúng nhanh nhất 500 $\n"
      "**`iyworldboss`** — Boss thế giới cả kênh đánh, pet mạnh đánh đau, thưởng chia theo sát thương\n"
      "**`iybaccarat [cược] [player/banker/tie]`** — Player x2, Banker x1.95, Tie x9\n"

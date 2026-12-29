@@ -1320,7 +1320,8 @@ def test_rank_board_neko_style():
     assert select.placeholder == "Chọn game ranking để hiển thị"
     assert [(o.label, o.value) for o in select.options] == [
         ("Nối Từ tiếng Việt", "vn"), ("Word Chain (tiếng Anh)", "en"),
-        ("Vua Tiếng Việt", "vua")]
+        ("Vua Tiếng Việt", "vua"),
+        ("Đổi Chữ (tiếng Anh)", "ladder")]
     assert all(o.description.startswith("Hiển thị bảng xếp hạng")
                for o in select.options)
 

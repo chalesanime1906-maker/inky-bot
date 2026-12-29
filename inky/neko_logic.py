@@ -50,7 +50,7 @@ def _guild_rank_stats(user: dict, guild_id) -> dict | None:
     """Stats ranking riêng một server trong user record.
 
     Cấu trúc: ``rank_stats[str(guild_id)] = {vn_wins, vn_moves,
-    en_wins, en_moves, vua_wins}``. Không có guild (DM) thì None,
+    en_wins, en_moves, vua_wins, ladder_wins, ladder_moves}``. Không có guild (DM) thì None,
     không cộng ranking.
     """
     if guild_id is None:
@@ -124,11 +124,25 @@ def record_vua_rank_win(user: dict, guild_id=None) -> None:
         stats["vua_wins"] = int(stats.get("vua_wins", 0)) + 1
 
 
+def record_ladder_move(user: dict, guild_id=None,
+                       won: bool = False) -> None:
+    """Cộng 1 nước Đổi Chữ đúng vào ranking của đúng server;
+    ``won`` khi người này là người về đích chốt ván."""
+    stats = _guild_rank_stats(user, guild_id)
+    if stats is not None:
+        stats["ladder_moves"] = \
+            int(stats.get("ladder_moves", 0)) + 1
+        if won:
+            stats["ladder_wins"] = \
+                int(stats.get("ladder_wins", 0)) + 1
+
+
 def ranking_rows(users, game: str, guild_id=None, limit: int = 20,
                  exclude_ids=()):
     """Top người chơi một game trong một server, xếp theo Wins.
 
-    Trả [(user_id, wins, total|None)]; game "vn"/"en"/"vua" (Vua chỉ
+    Trả [(user_id, wins, total|None)]; game "vn"/"en"/"vua"/"ladder"
+    (Vua chỉ
     Wins). Chỉ đọc ``rank_stats[str(guild_id)]`` nên mỗi server một
     bảng riêng; không guild thì rỗng. `exclude_ids` loại chính bot.
     """
@@ -151,6 +165,9 @@ def ranking_rows(users, game: str, guild_id=None, limit: int = 20,
         elif game == "en":
             wins = int(stats.get("en_wins", 0))
             total = int(stats.get("en_moves", 0))
+        elif game == "ladder":
+            wins = int(stats.get("ladder_wins", 0))
+            total = int(stats.get("ladder_moves", 0))
         else:
             wins = int(stats.get("vn_wins", 0))
             total = int(stats.get("vn_moves", 0))

@@ -271,6 +271,8 @@ RANK_GAMES = [
     ("en", "Word Chain (tiếng Anh)",
      "Hiển thị bảng xếp hạng Word Chain (tiếng Anh)"),
     ("vua", "Vua Tiếng Việt", "Hiển thị bảng xếp hạng Vua Tiếng Việt"),
+    ("ladder", "Đổi Chữ (tiếng Anh)",
+     "Hiển thị bảng xếp hạng Đổi Chữ (tiếng Anh)"),
 ]
 
 
@@ -324,7 +326,7 @@ def rank_embed(users, game: str = "vn", guild_id=None,
 
 
 class RankView(BoardView):
-    """Select 3 game ranking trong Container, persistent qua restart.
+    """Select 4 game ranking trong Container, persistent qua restart.
 
     custom_id cố định + đăng ký trong setup_hook để select ở tin cũ
     vẫn bấm được sau restart; ai cũng bấm được. Ack defer ngay trước

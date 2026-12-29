@@ -1177,7 +1177,15 @@ class CopyGames(commands.Cog):
                     room["par"], steps)
             else:
                 self.store.put("copy_rooms", key, room)
-            self._pay(author.id, total)
+            # Trả thưởng + ghi rank Đổi Chữ trong một lần lưu user;
+            # DM/không guild thì record tự bỏ qua, không lỗi.
+            user = self.store.user(int(author.id))
+            if total:
+                nk.add_gold(user, int(total))
+            nk.record_ladder_move(
+                user, guild_id=getattr(guild, "id", None),
+                won=finished)
+            self.store.save_user(user)
         if finished:
             chain_text = " → ".join(w.upper() for w in chain)
             view, file = self.ladder_view(
@@ -1827,8 +1835,8 @@ class CopyGames(commands.Cog):
                 "→ LOVE). Gõ `iydoichu <từ>` để đi; từ đã dùng "
                 "không dùng lại, một người không đi 2 bước liên "
                 "tiếp (vắng người thì sau 60 giây đi tiếp được). "
-                "Bước đúng +100 $ cho par+4 bước đầu, về đích "
-                "+600 $. Ván thường kéo dài 10 phút; kênh riêng "
+                "Bước đúng +450 $ cho par+4 bước đầu, về đích "
+                "+2.000 $. Ván thường kéo dài 10 phút; kênh riêng "
                 "bật `iydoichu votan` (quản trị) thì vô tận: "
                 "không hết giờ, gõ thẳng từ 4 chữ hoặc "
                 "`iydoichu <từ>`, về đích tự sang ván mới.",

@@ -98,16 +98,16 @@ def test_validate_move_reasons():
 
 
 def test_reward_math_anti_farm():
-    # +100 $/bước cho par+4 bước đầu, sau đó 0
-    assert cl.ladder_step_reward(4, 1) == 100
-    assert cl.ladder_step_reward(4, 8) == 100
+    # +450 $/bước cho par+4 bước đầu, sau đó 0
+    assert cl.ladder_step_reward(4, 1) == 450
+    assert cl.ladder_step_reward(4, 8) == 450
     assert cl.ladder_step_reward(4, 9) == 0
-    assert cl.ladder_step_reward(6, 10) == 100
+    assert cl.ladder_step_reward(6, 10) == 450
     assert cl.ladder_step_reward(6, 11) == 0
-    # Thưởng về đích
-    assert cl.ladder_finish_bonus(4, 4) == 600
-    assert cl.ladder_finish_bonus(4, 7) == 600
-    assert cl.ladder_finish_bonus(6, 4) == 800
+    # Thưởng về đích +2.000 $, ít hơn par cộng 200 $/bước
+    assert cl.ladder_finish_bonus(4, 4) == 2000
+    assert cl.ladder_finish_bonus(4, 7) == 2000
+    assert cl.ladder_finish_bonus(6, 4) == 2400
 
 
 def test_board_view_and_buttons():
@@ -126,7 +126,7 @@ def test_board_view_and_buttons():
     # Dòng luật/thưởng đã xoá khỏi board, nằm trong Chi tiết
     assert "Mỗi bước đổi" not in text
     assert "iydoichu <từ>" not in text
-    assert "+100 $" not in text and "+600 $" not in text
+    assert "+450 $" not in text and "+2.000 $" not in text
     assert file is not None and file.filename == "wordladder.png"
     labels = [i.label for i in view.items]
     assert labels == ["Chi tiết"]  # nút Gợi ý/Bỏ ván đã bỏ
@@ -373,7 +373,79 @@ def test_detail_button_has_rules_and_rewards():
     assert args.kwargs["ephemeral"] is True
     assert "đổi đúng 1 chữ cái" in text
     assert "iydoichu <từ>" in text
-    assert "+100 $" in text and "par+4" in text
-    assert "+600 $" in text
+    assert "+450 $" in text and "par+4" in text
+    assert "+2.000 $" in text
     assert "không hết giờ" in text
     assert "về đích tự sang ván mới" in text
+
+
+# -- Rank Đổi Chữ trong iyrank ------------------------------------------
+def test_ladder_ranking_rows_and_select():
+    from inky.cogs_neko import RANK_GAMES, RankView
+    assert [k for k, _l, _d in RANK_GAMES] == \
+        ["vn", "en", "vua", "ladder"]
+    assert dict((k, l) for k, l, _d in RANK_GAMES)["ladder"] == \
+        "Đổi Chữ (tiếng Anh)"
+    view = RankView(SimpleNamespace(store=MemoryStore()))
+    options = view.items[0].options
+    assert [o.value for o in options] == \
+        ["vn", "en", "vua", "ladder"]
+    assert options[-1].label == "Đổi Chữ (tiếng Anh)"
+    users = [
+        {"_id": "999", "rank_stats": {"1": {
+            "ladder_wins": 99, "ladder_moves": 999}}},  # bot, loại
+        {"_id": "111", "rank_stats": {
+            "1": {"ladder_wins": 2, "ladder_moves": 30},
+            "2": {"ladder_wins": 9, "ladder_moves": 90}}},
+        {"_id": "222", "rank_stats": {"1": {
+            "ladder_wins": 2, "ladder_moves": 45}}},
+        {"_id": "333", "rank_stats": {"1": {
+            "ladder_wins": 0, "ladder_moves": 5}}},
+        {"_id": "444", "gold": 100},  # chưa chơi, không lên bảng
+    ]
+    rows = nk.ranking_rows(users, "ladder", guild_id=1,
+                           exclude_ids={999})
+    # Wins trước, hoà Wins thì Total cao hơn đứng trên
+    assert rows == [("222", 2, 45), ("111", 2, 30),
+                    ("333", 0, 5)]
+    # Server khác bảng riêng, DM không có bảng
+    assert nk.ranking_rows(users, "ladder", guild_id=2) == \
+        [("111", 9, 90)]
+    assert nk.ranking_rows(users, "ladder") == []
+
+
+def test_ladder_move_records_rank_per_guild():
+    cog = make_cog()
+    channel = fake_channel()  # guild id 1
+    cog._ladder_set_endless(channel.id, True)
+    endless_room(cog, str(channel.id), start="nose",
+                 target="care", par=4,
+                 chain=["nose", "lose", "lore"])
+
+    async def respond(text, delete_after=None):
+        pass
+
+    # Nước đúng chưa về đích: +1 moves, chưa wins, +450 $
+    asyncio.run(cog._ladder_move(
+        channel, channel.guild, fake_author(7), "core", respond,
+        bare=True))
+    user = cog.store.user(7)
+    assert user["rank_stats"]["1"] == {"ladder_moves": 1}
+    assert user["gold"] == 450
+    # Về đích: +1 moves nữa, +1 wins, bước +450 + thưởng 2.000
+    asyncio.run(cog._ladder_move(
+        channel, channel.guild, fake_author(8), "care", respond,
+        bare=True))
+    finisher = cog.store.user(8)
+    assert finisher["rank_stats"]["1"] == {
+        "ladder_moves": 1, "ladder_wins": 1}
+    assert finisher["gold"] == 2450
+    # DM (không guild): đi được, không ghi rank, không lỗi
+    dm_channel = fake_channel(7777)
+    endless_room(cog, "7777", endless=False,
+                 deadline=time.time() + 600)
+    asyncio.run(cog._ladder_move(
+        dm_channel, None, fake_author(9), "love", respond))
+    dm_user = cog.store.user(9)
+    assert not dm_user.get("rank_stats")
+    assert dm_user["gold"] == 2450
