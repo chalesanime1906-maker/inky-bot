@@ -724,20 +724,13 @@ class CopyGames(commands.Cog):
     def ladder_view(self, room, guild=None, note="",
                     finished=False):
         chain = room.get("chain") or [room["start"]]
-        steps = len(chain) - 1
         lines = [
             f"# {self.em('yan31_sparkles', guild)} Đổi Chữ • "
             f"**{room['start'].upper()} → "
             f"{room['target'].upper()}**",
-            f"Đã đi **{steps} bước** • ngắn nhất "
-            f"**{room['par']} bước**"
-            + ("" if finished else
-               " • vô tận, về đích sang ván mới"
-               if room.get("endless") else
-               f" • hết giờ <t:{int(room['deadline'])}:R>"),
         ]
-        # Dòng luật/thưởng nằm trong nút Chi tiết, board chỉ
-        # giữ tiêu đề + bước/par (Kou: dòng kia khá thừa).
+        # Board chỉ giữ tiêu đề + note sự kiện + ảnh (Kou xoá
+        # dòng bước/par/vô tận/hết giờ, luật nằm trong Chi tiết).
         if note:
             lines.append(note)
         rows = [] if finished else [[

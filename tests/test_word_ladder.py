@@ -122,8 +122,10 @@ def test_board_view_and_buttons():
     view, file = cog.ladder_view(room)
     text = text_of(view)
     assert "FINE → LOVE" in text
-    assert "Đã đi **2 bước**" in text
-    assert "ngắn nhất **3 bước**" in text
+    # Dòng bước/par/hết giờ đã xoá khỏi board (Kou)
+    assert "Đã đi" not in text
+    assert "ngắn nhất" not in text
+    assert "hết giờ" not in text
     # Dòng luật/thưởng đã xoá khỏi board, nằm trong Chi tiết
     assert "Mỗi bước đổi" not in text
     assert "iydoichu <từ>" not in text
@@ -139,6 +141,7 @@ def test_board_view_and_buttons():
                                  finished=True)
     assert view.items == []
     assert "hết giờ" not in text_of(view)
+    assert "về đích" in text_of(view)  # note sự kiện vẫn giữ
 
 
 def test_ladder_image_renders():
@@ -199,7 +202,8 @@ def test_endless_board_text_no_deadline():
     room = endless_room(cog)
     view, _file = cog.ladder_view(room)
     text = text_of(view)
-    assert "vô tận, về đích sang ván mới" in text
+    assert "Đã đi" not in text
+    assert "vô tận, về đích sang ván mới" not in text
     assert "hết giờ" not in text
     assert "Mỗi bước đổi" not in text
     assert "Gõ thẳng từ 4 chữ" not in text
