@@ -616,7 +616,6 @@ QUIZ_QUESTIONS = [
 # dòng * là từ thông dụng dùng làm đầu/đích, còn lại chỉ để nối qua.
 LADDER_STEP_REWARD = 100
 LADDER_FINISH_BONUS = 600
-LADDER_MAX_HINTS = 3
 LADDER_SELF_WAIT = 60  # giây: đi lại một mình sau ngần này nếu vắng người
 _LADDER_PATH = Path(__file__).parent / "assets" / "word_ladder_words.txt"
 _ladder_cache = None
@@ -624,7 +623,7 @@ _ladder_cache = None
 
 def load_ladder():
     """(từ hợp lệ, từ làm đề, kề) — nạp một lần, kề dựng bằng
-    bucket che 1 vị trí nên BFS mở ván/gợi ý đều nhanh."""
+    bucket che 1 vị trí nên BFS mở ván đều nhanh."""
     global _ladder_cache
     if _ladder_cache is None:
         valid, puzzle = set(), []
@@ -656,7 +655,7 @@ def load_ladder():
 def ladder_path(start: str, target: str, banned=()):
     """Đường ngắn nhất start -> target (kể cả 2 đầu) hoặc None.
     ``banned`` là từ đã dùng trong ván, tránh đi lại; hết đường
-    tránh thì thử lại không tránh để gợi ý không bao giờ cụt."""
+    tránh thì thử lại không tránh để đường đi không bao giờ cụt."""
     _valid, _puzzle, adjacency = load_ladder()
     start, target = start.lower(), target.lower()
     if start not in adjacency or target not in adjacency:

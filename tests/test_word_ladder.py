@@ -55,7 +55,7 @@ def test_shortest_paths_match_video():
         assert sum(x != y for x, y in zip(a, b)) == 1
     assert len(cl.ladder_path("nose", "care")) - 1 == 4
     assert len(cl.ladder_path("jane", "stop")) - 1 == 8
-    # Tránh từ đã dùng: gợi ý không chỉ lại đường cũ
+    # Tránh từ đã dùng: đường đi không quay lại đường cũ
     hint_path = cl.ladder_path("live", "love", banned=["fine",
                                                        "line"])
     assert hint_path == ["live", "love"]
@@ -115,7 +115,7 @@ def test_board_view_and_buttons():
     room = {"kind": "wordladder", "channel_id": "1234567890123456789",
             "host": 7, "phase": "play", "start": "fine",
             "target": "love", "par": 3,
-            "chain": ["fine", "line", "live"], "hints": 1,
+            "chain": ["fine", "line", "live"],
             "last_author": 7, "last_at": time.time(),
             "deadline": time.time() + 600, "msg_id": None}
     view, file = cog.ladder_view(room)
@@ -127,7 +127,7 @@ def test_board_view_and_buttons():
     assert "+100 $" in text and "+600 $" in text
     assert file is not None and file.filename == "wordladder.png"
     labels = [i.label for i in view.items]
-    assert labels == ["Gợi ý (còn 2)", "Chi tiết", "Bỏ ván"]
+    assert labels == ["Chi tiết"]  # nút Gợi ý/Bỏ ván đã bỏ
     for item in view.items:
         assert len(item.custom_id) < 100, item.custom_id
     # Board kết thúc: không nút, không dòng hết giờ
@@ -182,7 +182,7 @@ def endless_room(cog, channel_id="4242", **over):
     room = {"kind": "wordladder", "channel_id": channel_id,
             "host": 999, "phase": "play", "start": "fine",
             "target": "love", "par": 3,
-            "chain": ["fine", "line", "live"], "hints": 0,
+            "chain": ["fine", "line", "live"],
             "last_author": 8, "last_at": 0, "endless": True,
             "deadline": None, "msg_id": None}
     room.update(over)
@@ -199,6 +199,7 @@ def test_endless_board_text_no_deadline():
     assert "vô tận, về đích sang ván mới" in text
     assert "hết giờ" not in text
     assert "Gõ thẳng từ 4 chữ" in text
+    assert [i.label for i in view.items] == ["Chi tiết"]
 
 
 def test_toggle_permission_and_persistence():
@@ -262,9 +263,9 @@ def test_endless_finish_auto_opens_next_round():
     assert any("Về đích" in r for r in replies)
     room = cog.store.get(
         "copy_rooms", cog._word_key("wordladder", channel.id))
-    # Ván mới tự mở: đề mới, chuỗi 1 từ, gợi ý reset, vô tận
+    # Ván mới tự mở: đề mới, chuỗi 1 từ, vô tận
     assert room and room["endless"] and room["deadline"] is None
-    assert len(room["chain"]) == 1 and room["hints"] == 0
+    assert len(room["chain"]) == 1
     assert 4 <= room["par"] <= 6
     channel.send.assert_awaited()  # board ván mới
 
@@ -339,3 +340,17 @@ def test_cog_load_reopens_endless_channel():
         "copy_rooms", cog._word_key("wordladder", channel.id))
     assert room and room["endless"] and room["deadline"] is None
     channel.send.assert_awaited()
+
+
+def test_old_hint_quit_buttons_reply_removed():
+    # Bảng cũ còn nút Gợi ý/Bỏ ván bấm vào không lỗi, chỉ báo bỏ.
+    cog = make_cog()
+    for action in ("wlhint", "wlquit"):
+        interaction = SimpleNamespace(
+            guild=None, user=fake_author(7),
+            response=SimpleNamespace(
+                send_message=AsyncMock()))
+        asyncio.run(cog._ladder_button(interaction, action, "4242"))
+        args = interaction.response.send_message.await_args
+        assert "đã bỏ" in args.args[0]
+        assert args.kwargs["ephemeral"] is True

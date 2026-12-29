@@ -725,7 +725,6 @@ class CopyGames(commands.Cog):
                     finished=False):
         chain = room.get("chain") or [room["start"]]
         steps = len(chain) - 1
-        hints_left = cl.LADDER_MAX_HINTS - int(room.get("hints", 0))
         lines = [
             f"# {self.em('yan31_sparkles', guild)} Đổi Chữ • "
             f"**{room['start'].upper()} → "
@@ -748,15 +747,8 @@ class CopyGames(commands.Cog):
         if note:
             lines.append(note)
         rows = [] if finished else [[
-            self._btn(0, "wlhint", f"Gợi ý (còn {hints_left})",
-                      guild, "yan31_star", arg=room["channel_id"],
-                      style=discord.ButtonStyle.primary,
-                      disabled=hints_left <= 0),
             self._btn(0, "wlhelp", "Chi tiết", guild,
                       "yan36_open_book", arg=room["channel_id"]),
-            self._btn(0, "wlquit", "Bỏ ván", guild, "yan22_flag",
-                      arg=room["channel_id"],
-                      style=discord.ButtonStyle.danger),
         ]]
         png = ladder_image(chain, room["target"], room["par"])
         view = BoardView(timeout=None).set_board(
@@ -856,7 +848,7 @@ class CopyGames(commands.Cog):
                 start, target, par = cl.ladder_new_puzzle(self.rng)
                 endless = self._ladder_is_endless(ctx.channel.id)
                 room.update(start=start, target=target, par=par,
-                            chain=[start], hints=0,
+                            chain=[start],
                             last_author=None, last_at=0,
                             endless=endless,
                             deadline=None if endless
@@ -1060,7 +1052,7 @@ class CopyGames(commands.Cog):
                     "guesses": [], "letters": [], "wrong": 0,
                     "locked": [], "msg_id": None,
                     "start": start, "target": target, "par": par,
-                    "chain": [start], "hints": 0,
+                    "chain": [start],
                     "last_author": None, "last_at": 0,
                     "endless": endless,
                     "deadline": None if endless
@@ -1842,65 +1834,14 @@ class CopyGames(commands.Cog):
                 "không dùng lại, một người không đi 2 bước liên "
                 "tiếp (vắng người thì sau 60 giây đi tiếp được). "
                 "Bước đúng +100 $ cho par+4 bước đầu, về đích "
-                "+600 $. Gợi ý tối đa 3 lần/ván, chỉ người bấm "
-                "thấy. Ván thường kéo dài 10 phút; kênh riêng "
+                "+600 $. Ván thường kéo dài 10 phút; kênh riêng "
                 "bật `iydoichu votan` (quản trị) thì vô tận: "
                 "gõ thẳng từ 4 chữ, về đích tự sang ván mới.",
                 ephemeral=True)
-        key = self._word_key("wordladder", chan)
-        async with self._lock(key):
-            room = self.store.get("copy_rooms", key)
-            if not room:
-                return await interaction.response.send_message(
-                    "Ván Đổi Chữ đã kết thúc.", ephemeral=True)
-            if action == "wlhint":
-                if int(room.get("hints", 0)) >= cl.LADDER_MAX_HINTS:
-                    return await interaction.response.send_message(
-                        "Ván này hết gợi ý rồi.", ephemeral=True)
-                path = cl.ladder_path(room["chain"][-1],
-                                      room["target"],
-                                      banned=room["chain"])
-                if not path or len(path) < 2:
-                    return await interaction.response.send_message(
-                        "Chưa tìm được gợi ý, thử hướng khác nhé.",
-                        ephemeral=True)
-                room["hints"] = int(room.get("hints", 0)) + 1
-                self.store.put("copy_rooms", key, room)
-                left = cl.LADDER_MAX_HINTS - room["hints"]
-                await ack_interaction(interaction, ephemeral=True)
-                await interaction.followup.send(
-                    f"Gợi ý: đi **{path[1].upper()}** (còn "
-                    f"{len(path) - 1} bước nữa tới đích, ván còn "
-                    f"{left} gợi ý).", ephemeral=True)
-                view, file = self.ladder_view(room, guild)
-                await self._edit_room_msg(room, view, file)
-                return
-            # wlquit: chủ ván hoặc quản trị mới bỏ được
-            perms = getattr(interaction.user, "guild_permissions",
-                            None)
-            if interaction.user.id != room["host"] and not (
-                    perms and perms.manage_messages):
-                return await interaction.response.send_message(
-                    "Chỉ chủ ván hoặc quản trị bỏ ván được.",
-                    ephemeral=True)
-            self.store.delete("copy_rooms", key)
-            path = cl.ladder_path(room["start"], room["target"]) \
-                or [room["start"], room["target"]]
-            await ack_interaction(interaction)
-            view, file = self.ladder_view(
-                room, guild,
-                note=(f"{interaction.user.mention} đã bỏ ván. "
-                      "Đường ngắn nhất: " + " → ".join(
-                          w.upper() for w in path)),
-                finished=True)
-            await interaction.edit_original_response(
-                **board_kwargs(view, [file]))
-            quit_endless = bool(room.get("endless"))
-        if quit_endless:
-            # Bỏ ván ở kênh vô tận cũng tự sang ván mới.
-            channel = interaction.channel or \
-                self.bot.get_channel(int(chan))
-            await self._ladder_next(channel, guild)
+        # Bảng cũ còn nút Gợi ý/Bỏ ván: hai nút đã bỏ theo
+        # yêu cầu, bấm vào chỉ báo nhẹ, không lỗi.
+        return await interaction.response.send_message(
+            "Nút này đã bỏ rồi.", ephemeral=True)
 
     async def _quiz_answer(self, interaction, arg):
         chan, _, idx = arg.rpartition("_")
