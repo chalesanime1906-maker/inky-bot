@@ -127,14 +127,14 @@ def kyo_guild(role_names=("Lễ Tân",), channels=None):
     return guild
 
 
-def test_kyo_join_tags_le_tan_in_chao_mung_channel(monkeypatch):
+def test_kyo_join_tags_le_tan_in_general_chat_channel(monkeypatch):
     general = FakeChannel("╭»│💬・general-chat")
     chao = FakeChannel("╭»│🎉・chào-mừng")
     guild = kyo_guild(channels=[general, chao])
     guild.system_channel = general
     run_welcome(monkeypatch, guild)
-    assert general.sent == []          # không rơi vào general-chat
-    sent = chao.sent[0]
+    assert chao.sent == []             # không còn gửi chào-mừng
+    sent = general.sent[0]
     assert sent["content"] == \
         "🛎️ <@&900> đâu rồi, ra chào bạn mới đi!"
     allowed = sent["allowed_mentions"].to_dict()

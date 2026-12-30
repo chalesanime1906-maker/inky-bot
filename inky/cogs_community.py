@@ -28,14 +28,15 @@ LE_TAN_ROLE_NAME = "Lễ Tân"
 
 
 def find_welcome_channel(guild):
-    """Kênh chào: KYO CLUB nhắm #chào-mừng trước (kênh hệ thống
-    của KYO là general-chat, rơi vào đó là sai kênh), rồi mới
-    tới kênh welcome theo env/tên, cuối cùng kênh hệ thống."""
+    """Kênh chào: KYO CLUB gửi vào #general-chat (kênh chat chính,
+    Kou chốt 2026-12-30; chào-mừng đã có bot chào khác), thiếu
+    general-chat mới rơi về #chào-mừng. Server khác: kênh welcome
+    theo env/tên, cuối cùng kênh hệ thống."""
     if getattr(guild, "id", None) == KYO_GUILD_ID:
-        for ch in guild.text_channels:
-            name = ch.name.lower()
-            if "chào-mừng" in name or "chao-mung" in name:
-                return ch
+        for wanted in ("general-chat", "chào-mừng", "chao-mung"):
+            for ch in guild.text_channels:
+                if wanted in ch.name.lower():
+                    return ch
     return find_channel(guild, "welcome") or guild.system_channel
 
 
