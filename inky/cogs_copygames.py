@@ -315,12 +315,12 @@ class CopyGames(commands.Cog):
             self._ensure_task(room["_id"])
         for boss in self.store.list_all("copy_boss"):
             self._ensure_task("boss:" + boss["_id"])
-        # Kênh Đổi Chữ vô tận: restart xong kênh nào chưa có ván
-        # thì tự mở ván mới, kênh đang dở ván chơi tiếp.
+        # Kênh Đổi Chữ vô tận: restart xong kênh chưa có ván thì
+        # tự mở ván mới, ván đang dở còn đường thì chơi tiếp,
+        # ván đã cụt (kẹt từ trước khi có luật này) thì thay ván
+        # mới luôn trong _ladder_reopen.
         for chan in self._ladder_endless_channels():
-            if not self.store.get(
-                    "copy_rooms", self._word_key("wordladder", chan)):
-                asyncio.create_task(self._ladder_reopen(chan))
+            asyncio.create_task(self._ladder_reopen(chan))
 
     @property
     def emoji(self):
@@ -1058,8 +1058,49 @@ class CopyGames(commands.Cog):
             self._ensure_task(key)
         return room
 
+    async def _ladder_dead_close(self, channel, guild, room,
+                                 respond=None, mover=None,
+                                 reward=0):
+        """Chốt ván cụt đường (phòng đã xóa khỏi store trước khi
+        gọi): sửa board cũ thành board kết thúc, báo một câu,
+        kênh vô tận thì sang ván mới ngay."""
+        chain = room["chain"]
+        last, target = chain[-1].upper(), room["target"].upper()
+        chain_text = " → ".join(w.upper() for w in chain)
+        if mover is not None:
+            note = (f"{mover.mention} đi **{last}**"
+                    + (f" (+{reward:,} $)" if reward else "")
+                    + f" nhưng cụt đường, không còn lối tới "
+                      f"**{target}** mà không dùng lại từ cũ.\n"
+                      f"{chain_text}")
+            text = (self.rng.choice(cl.LADDER_DEAD_LINES).format(
+                        mention=mover.mention)
+                    + f" **{last}** cụt đường rồi, không còn lối "
+                    f"tới **{target}** mà không dùng lại từ cũ "
+                    "nên ván này chốt tại đây.")
+        else:
+            note = (f"Cụt đường ở **{last}**, không còn lối tới "
+                    f"**{target}** mà không dùng lại từ cũ.\n"
+                    f"{chain_text}")
+            text = (f"Ván cũ cụt đường ở **{last}**, không còn "
+                    f"lối tới **{target}** mà không dùng lại từ "
+                    "cũ nên chốt ván này.")
+        view, file = self.ladder_view(room, guild, note,
+                                      finished=True)
+        await self._edit_room_msg(room, view, file)
+        text += (" Ván mới lên luôn đây." if room.get("endless")
+                 else " Gõ `iydoichu` mở ván mới nhé.")
+        if respond is not None:
+            await respond(text)
+        elif channel is not None:
+            await channel.send(text)
+        if room.get("endless"):
+            await self._ladder_next(channel, guild)
+
     async def _ladder_reopen(self, channel_id):
-        """Restart: kênh vô tận chưa có ván thì tự mở lại."""
+        """Restart: kênh vô tận chưa có ván thì tự mở lại, ván
+        đang dở đã cụt đường thì chốt và thay ván mới, ván còn
+        đường thì để chơi tiếp."""
         try:
             channel = self.bot.get_channel(int(channel_id))
             if channel is None:
@@ -1067,10 +1108,23 @@ class CopyGames(commands.Cog):
                     int(channel_id))
         except Exception:
             return  # kênh đã xóa/không vào được: bỏ qua
+        guild = getattr(channel, "guild", None)
+        key = self._word_key("wordladder", channel_id)
+        async with self._lock(key):
+            room = self.store.get("copy_rooms", key)
+            if room and not cl.ladder_dead_end(
+                    room["chain"], room["target"]):
+                return  # ván còn đường, chơi tiếp
+            if room:
+                self.store.delete("copy_rooms", key)
+            else:
+                room = None
+        if room:
+            await self._ladder_dead_close(channel, guild, room)
+            return
         host = self.bot.user.id if getattr(self.bot, "user",
                                            None) else 0
-        await self._open_ladder_round(
-            channel, getattr(channel, "guild", None), host, True)
+        await self._open_ladder_round(channel, guild, host, True)
 
     async def _ladder_next(self, channel, guild):
         """Ván vô tận vừa chốt: tự sang ván mới ngay."""
@@ -1128,6 +1182,19 @@ class CopyGames(commands.Cog):
         độ từ trần (thả tick thay vì nhắn); on_invalid() chạy
         khi từ trần sai (thả dấu X như nối từ, không nhắn)."""
         key = self._word_key("wordladder", channel.id)
+        # Ván kẹt cụt từ trước (chưa qua restart để thay): người
+        # đi tiếp kích hoạt chốt ván + sang ván mới thay vì ăn X.
+        async with self._lock(key):
+            stale = self.store.get("copy_rooms", key)
+            if stale and cl.ladder_dead_end(
+                    stale["chain"], stale["target"]):
+                self.store.delete("copy_rooms", key)
+            else:
+                stale = None
+        if stale:
+            await self._ladder_dead_close(
+                channel, guild, stale, respond=respond)
+            return
         async with self._lock(key):
             room = self.store.get("copy_rooms", key)
             if not room:
@@ -1178,12 +1245,17 @@ class CopyGames(commands.Cog):
             steps = len(chain) - 1
             reward = cl.ladder_step_reward(room["par"], steps)
             finished = word == room["target"]
+            # Đi vào ngõ cụt (không còn đường tới đích mà không
+            # dùng lại từ cũ) thì chốt ván luôn, khỏi kẹt kênh.
+            dead = not finished and cl.ladder_dead_end(
+                chain, room["target"])
             total = reward
-            if finished:
+            if finished or dead:
                 # Xóa phòng trước khi trả thưởng chống trả đôi.
                 self.store.delete("copy_rooms", key)
-                total = reward + cl.ladder_finish_bonus(
-                    room["par"], steps)
+                if finished:
+                    total = reward + cl.ladder_finish_bonus(
+                        room["par"], steps)
             else:
                 self.store.put("copy_rooms", key, room)
             # Trả thưởng + ghi rank Đổi Chữ trong một lần lưu user;
@@ -1214,6 +1286,11 @@ class CopyGames(commands.Cog):
                    if room.get("endless") else ""))
             if room.get("endless"):
                 await self._ladder_next(channel, guild)
+            return
+        if dead:
+            await self._ladder_dead_close(
+                channel, guild, room, respond=respond,
+                mover=author, reward=reward)
             return
         note = (f"{author.mention} đi **{word.upper()}**"
                 + (f" (+{reward:,} $)" if reward else
@@ -1860,7 +1937,9 @@ class CopyGames(commands.Cog):
                 "+1.500 $. Ván thường kéo dài 10 phút; kênh riêng "
                 "bật `iydoichu votan` (quản trị) thì vô tận: "
                 "không hết giờ, gõ thẳng từ 4 chữ hoặc "
-                "`iydoichu <từ>`, về đích tự sang ván mới.",
+                "`iydoichu <từ>`, về đích tự sang ván mới. "
+                "Đi vào ngõ cụt không còn đường tới đích thì "
+                "ván chốt luôn và sang ván mới.",
                 ephemeral=True)
         # Bảng cũ còn nút Gợi ý/Bỏ ván: hai nút đã bỏ theo
         # yêu cầu, bấm vào chỉ báo nhẹ, không lỗi.

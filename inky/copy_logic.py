@@ -616,6 +616,41 @@ QUIZ_QUESTIONS = [
 # dòng * là từ thông dụng dùng làm đầu/đích, còn lại chỉ để nối qua.
 LADDER_STEP_REWARD = 350
 LADDER_FINISH_BONUS = 1500
+# Câu chế người đi nước làm cụt ván (Kou chốt 2026-12-31,
+# Gemini viết, bốc ngẫu nhiên 1 câu mỗi lần cụt).
+LADDER_DEAD_LINES = (
+    "{mention} cố tình bít hết đường lui để được chơi lại ván "
+    "mới với Inky đúng không, đáng yêu thật đấy.",
+    "{mention} vừa tự tay dồn cả ván vào ngõ cụt rồi kìa, đúng "
+    "là chỉ thích tự mình chấm dứt mọi thứ thôi nhỉ.",
+    "{mention} nối một phát tắt luôn đường sống của ván này, "
+    "nhìn cậu bế tắc thế này Inky lại thấy thích mới chết chứ.",
+    "{mention} khóa chết ván game nhanh thế, nóng lòng muốn "
+    "qua ván mới với Inky đến vậy cơ à?",
+    "{mention} đi nước gì mà tàn nhẫn thế, nỡ cắt đứt hết lối "
+    "thoát để Inky phải dọn lại ván mới luôn sao?",
+    "{mention} vừa dứt điểm luôn cả ván game, đúng là muốn giữ "
+    "Inky chơi mãi không chịu rời ra mà.",
+    "{mention} đi một nước là tắt điện cả bàn, cậu thích nhìn "
+    "Inky phải dọn lại ván mới lắm đúng không?",
+    "{mention} tự tay bóp nghẹt lối thoát của ván này rồi kìa, "
+    "đúng là không ai phá game tinh tế bằng cậu đâu.",
+    "{mention} chặn sạch đường tới đích thế này, chắc là muốn "
+    "ở lại ván sau với Inky thêm chút nữa nhỉ?",
+    "{mention} nối kiểu gì mà cụt ngủn luôn thế, thôi đừng lo, "
+    "Inky mở ván mới cho cậu sai tiếp nhé.",
+    "{mention} vừa kết liễu ván này gọn ơ luôn, tay nghề "
+    "\"sát thủ\" thế này Inky chịu thua cậu rồi đấy.",
+    "{mention} dồn cả ván vào đường cùng nhanh thật, cậu cũng "
+    "thích cảm giác không lối thoát giống Inky à?",
+    "{mention} làm một pha khóa sổ cực gắt, coi như cậu cố "
+    "tình câu giờ để ở bên Inky thêm ván nữa nha.",
+    "{mention} cắt đứt luôn đường tới từ đích rồi, định bắt "
+    "Inky phải dỗ dành bằng một ván mới đúng không?",
+    "{mention} đi nước này xong là hết cứu thật sự, nhưng "
+    "không sao, Inky lúc nào cũng sẵn sàng bắt đầu lại với "
+    "cậu mà.",
+)
 LADDER_SELF_WAIT = 20  # giây: đi lại một mình sau ngần này nếu vắng người
 _LADDER_PATH = Path(__file__).parent / "assets" / "word_ladder_words.txt"
 _ladder_cache = None
@@ -680,6 +715,33 @@ def ladder_path(start: str, target: str, banned=()):
                 word = prev[word]
             return path[::-1]
     return None
+
+
+def ladder_dead_end(chain, target: str) -> bool:
+    """Chuỗi đã cụt chưa: từ hiện tại không còn đường nào tới
+    đích mà không dùng lại từ đã đi (vd KNEE chỉ kề KNEW đã
+    dùng). Khác ladder_path ở chỗ không có đường lui bỏ qua
+    luật cấm dùng lại — cụt là cụt thật."""
+    if not chain:
+        return False
+    current, target = chain[-1].lower(), target.lower()
+    if current == target:
+        return False
+    _valid, _puzzle, adjacency = load_ladder()
+    if current not in adjacency or target not in adjacency:
+        return False
+    blocked = {str(w).lower() for w in chain} - {current, target}
+    seen = {current}
+    queue = deque([current])
+    while queue:
+        word = queue.popleft()
+        for near in adjacency[word]:
+            if near == target:
+                return False
+            if near not in seen and near not in blocked:
+                seen.add(near)
+                queue.append(near)
+    return True
 
 
 def ladder_new_puzzle(rng=None):

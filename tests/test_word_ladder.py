@@ -520,3 +520,139 @@ def test_ladder_move_records_rank_per_guild():
     dm_user = cog.store.user(9)
     assert not dm_user.get("rank_stats")
     assert dm_user["gold"] == 1850
+
+
+# -- Cụt đường: chốt ván, sang ván mới ------------------------------------
+def test_dead_end_detection():
+    # Ván thật bị kẹt ở KYO CLUB: KNEE chỉ kề KNEW đã dùng
+    assert cl.ladder_dead_end(
+        ["knit", "knot", "know", "knew", "knee"], "spas")
+    # Còn đường (KNOT -> SNOT -> SPOT -> SPAT -> SPAS): chưa cụt
+    assert not cl.ladder_dead_end(["knit", "knot"], "spas")
+    assert not cl.ladder_dead_end(
+        ["fine", "line", "live"], "love")
+    # Pool câu chế: 15 câu Gemini, câu nào cũng tag người chơi
+    assert len(cl.LADDER_DEAD_LINES) == 15
+    assert all(line.startswith("{mention} ")
+               for line in cl.LADDER_DEAD_LINES)
+    # Đã về đích thì không tính cụt
+    assert not cl.ladder_dead_end(
+        ["fine", "line", "live", "love"], "love")
+
+
+def test_move_into_dead_end_opens_next_round():
+    cog = make_cog()
+    channel = fake_channel()
+    cog._ladder_set_endless(channel.id, True)
+    endless_room(cog, str(channel.id), start="knit",
+                 target="spas", par=5,
+                 chain=["knit", "knot", "know"])
+    replies = []
+
+    async def respond(text, delete_after=None):
+        replies.append(text)
+
+    cog._edit_room_msg = AsyncMock()
+    asyncio.run(cog._ladder_move(
+        channel, channel.guild, fake_author(7), "knew", respond,
+        bare=True))
+    # Bước đúng vẫn ăn 350 $, ván chốt vì cụt ngay ở KNEW
+    # (KNEE/ANEW đều không tới được SPAS nữa), ván mới tự mở,
+    # kèm câu chế người nối cụt
+    assert len(replies) == 1
+    assert any(replies[0].startswith(
+        line.format(mention="<@7>"))
+        for line in cl.LADDER_DEAD_LINES)
+    assert replies[0].endswith(
+        "**KNEW** cụt đường rồi, không còn lối tới **SPAS** "
+        "mà không dùng lại từ cũ nên ván này chốt tại đây. "
+        "Ván mới lên luôn đây.")
+    assert cog.store.user(7)["gold"] == 350
+    board = text_of(cog._edit_room_msg.await_args.args[1])
+    assert "cụt đường" in board
+    assert "KNIT → KNOT → KNOW → KNEW" in board
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    assert room and room["endless"] and len(room["chain"]) == 1
+    channel.send.assert_awaited()  # board ván mới
+
+
+def test_stale_dead_room_replaced_on_next_move():
+    # Ván kẹt sẵn từ trước: đi tiếp (kể cả từ sai như SNEE)
+    # kích hoạt chốt ván cũ + sang ván mới, không ăn X oan
+    cog = make_cog()
+    channel = fake_channel()
+    cog._ladder_set_endless(channel.id, True)
+    endless_room(cog, str(channel.id), start="knit",
+                 target="spas", par=5,
+                 chain=["knit", "knot", "know", "knew", "knee"])
+    replies = []
+
+    async def respond(text, delete_after=None):
+        replies.append(text)
+
+    cog._edit_room_msg = AsyncMock()
+    asyncio.run(cog._ladder_move(
+        channel, channel.guild, fake_author(7), "snee", respond,
+        bare=True))
+    assert replies == [
+        "Ván cũ cụt đường ở **KNEE**, không còn lối tới "
+        "**SPAS** mà không dùng lại từ cũ nên chốt ván này. "
+        "Ván mới lên luôn đây."]
+    assert not cog.store.user(7).get("gold")
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    assert room and len(room["chain"]) == 1
+    assert room["start"] != "knit" or room["target"] != "spas" \
+        or len(room["chain"]) == 1
+
+
+def test_cog_load_replaces_dead_endless_room():
+    cog = make_cog()
+    channel = fake_channel()
+    cog._ladder_set_endless(channel.id, True)
+    endless_room(cog, str(channel.id), start="knit",
+                 target="spas", par=5,
+                 chain=["knit", "knot", "know", "knew", "knee"])
+    cog.bot.get_channel = lambda cid: channel
+
+    async def scenario():
+        await cog.cog_load()
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+    asyncio.run(scenario())
+    room = cog.store.get(
+        "copy_rooms", cog._word_key("wordladder", channel.id))
+    assert room and room["endless"] and len(room["chain"]) == 1
+    # Báo chốt ván cũ + board ván mới
+    assert channel.send.await_count >= 2
+    assert "cụt đường" in channel.send.await_args_list[0].args[0]
+
+
+def test_dead_end_normal_round_ends_without_auto_open():
+    cog = make_cog()
+    channel = fake_channel()
+    endless_room(cog, str(channel.id), start="knit",
+                 target="spas", par=5, endless=False,
+                 deadline=time.time() + 600,
+                 chain=["knit", "knot", "know"])
+    replies = []
+
+    async def respond(text, delete_after=None):
+        replies.append(text)
+
+    cog._edit_room_msg = AsyncMock()
+    asyncio.run(cog._ladder_move(
+        channel, channel.guild, fake_author(7), "knew", respond))
+    assert len(replies) == 1
+    assert replies[0].endswith(
+        "**KNEW** cụt đường rồi, không còn lối tới **SPAS** "
+        "mà không dùng lại từ cũ nên ván này chốt tại đây. "
+        "Gõ `iydoichu` mở ván mới nhé.")
+    assert any(replies[0].startswith(
+        line.format(mention="<@7>"))
+        for line in cl.LADDER_DEAD_LINES)
+    assert cog.store.get(
+        "copy_rooms",
+        cog._word_key("wordladder", channel.id)) is None
